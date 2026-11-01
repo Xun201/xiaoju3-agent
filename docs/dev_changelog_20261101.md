@@ -117,3 +117,9 @@
 - **验收**：IAB 真渲染 26 断言全 PASS（三态截图×3+滚动红线 scrollTop 恒 0+120 条种子 4.6ms+徽标 8/82/30+勾选掉落+reopen 回流）；三道闸 [PASS]（三源 SHA 15e61ae6…+APK 内特征码 已深度思考×7/todo-group-head×4/性能标记×1+DOM 命中+截图）；全仓 3149+5 全绿（新锚 14：增量 append/手风琴布局流/stick40/三态时序/纯逻辑×2 node 真执行/徽标/零 DOM/动画类/挪窝重建/灰字样式/内联同步/纯度）。
 - **交付**：dist/phone/xiaoju3-phone-v2.4.6-ui25.apk（4.99MB）+桌面「小橘手机端_2.4.6-交互升级.apk」；.bak-20261101-m25 四件（mobile.js/html/css+tests）。
 - **挂账（诚实清单）**：①真机 WebView 手风琴动画平滑度未验（headless Chromium 已验机制）②"今日到期"分组待 todos schema 增到期字段后并入 ③批量操作/左滑手势属 M2.7 批不越界 ④压缩包内 xj3-m25-perf 标记对 gate2/3 的长期语义=打包特征码，非运行时开关。
+
+## 晚段：V1/V2 榫卯裁决落档（队长拍板，M2.7 施工单定稿）
+
+- **V1 五刀**：X-XJ3-Via 打标（唯一新增，手机物理不可伪造）→before_request 识别→**提权指令族对中继一律 403（中继只能聊天绝不能提权）**→20 裸奔端点补挂 get_level 装饰器→高危词族复用儿童锁挂起+/approve。
+- **V2**：aiohttp middleware+复用 in_cooldown/backoff_hours 形态 30 行固定窗（单 IP 失败 5 次锁定+/pair 限频）。
+- **流水线整编**：M2.6 协议版本并入 M2.7 同批（三端同步纪律），Mobile v1.1.0 一次出货；M2.5 包（2.4.6-交互升级）桌面已就位待队长验收 UI。
