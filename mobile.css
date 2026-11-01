@@ -170,36 +170,45 @@ button:disabled { cursor: default; }
     color: #fff;
 }
 
-/* ---------- 思维链折叠条（默认收起；点击展开/收起） ---------- */
-.think-card { width: fit-content; max-width: 80%; }
+/* ---------- M2.5 思维链卡（DeepSeek 风格三态：流式→0.8s 自动折叠→手风琴） ----------
+ * 头行=灰 12px（"🧠 思考中…" / "已深度思考 · 用时 X.X 秒"）+▸chevron；
+ * 正文=浅灰 12px pre-wrap 流式直出（增量 append 文本节点，不整块重排）；
+ * 手风琴=.think-acc grid-template-rows 0fr→1fr 过渡——布局流内展开推开
+ * 下方正式回复，绝不遮挡（无 overlay/绝对定位）。 */
+.think-card { width: fit-content; max-width: 86%; }
 .think-toggle {
-    min-height: 44px;              /* 触控目标 ≥44px */
+    min-height: 40px;
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 12px;
+    gap: 6px;
+    padding: 0 8px;
     border: none;
-    border-radius: var(--radius-card);
-    background: var(--fill);
+    border-radius: var(--radius-btn);
+    background: transparent;
     color: var(--text-2);
-    font-size: 13px;               /* 次要文字 13px */
+    font-size: 12px;               /* 队长红线：思考头行灰 12px */
 }
 .think-toggle:active { transform: scale(0.97); }
 .think-chevron { transition: transform 0.2s ease; }
-.think-toggle.is-open .think-chevron { transform: rotate(180deg); }
-.think-body {
-    margin-top: 4px;
-    padding: 10px 14px;
+.think-toggle.is-open .think-chevron { transform: rotate(90deg); }   /* ▸→▾ */
+.think-acc {
+    display: grid;
+    grid-template-rows: 0fr;       /* 收起（0 高度，布局流内） */
+    transition: grid-template-rows 0.28s ease;
+}
+.think-acc.is-open { grid-template-rows: 1fr; }
+.think-acc-inner { overflow: hidden; min-height: 0; }
+.think-stream {
+    margin-top: 2px;
+    padding: 8px 12px;
     background: var(--bg-chat);
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-}
-.think-steps {
-    margin: 0;
-    padding-left: 18px;
-    font-size: 13px;
-    color: var(--text-2);
-    line-height: 1.7;
+    font-size: 12px;               /* 浅灰推理 12px 实时直出 */
+    color: #94a3b8;                /* 浅灰（推理次文本，slate-400） */
+    line-height: 1.6;
+    white-space: pre-wrap;         /* 流式文本按原样换行 */
+    word-break: break-word;
 }
 
 /* ---------- HITL 确认卡（按钮纵排全宽 ≥44px；UI 文档 §三） ---------- */
@@ -436,7 +445,8 @@ button:disabled { cursor: default; }
     .stream { padding-top: 12px; }
 }
 
-/* ==================== MA2 流式态补强（think 骨架/错误气泡/来源标签/HITL 结果） ==================== */
+/* ==================== MA2 流式态补强（think 骨架/错误气泡/来源标签/HITL 结果；
+ * M2.5：骨架改 div 形态挂在 .think-stream 内，think-line 列表形态退役） ==================== */
 .think-skeleton {
     height: 12px;
     border-radius: 6px;
@@ -444,15 +454,12 @@ button:disabled { cursor: default; }
     background-size: 200% 100%;
     animation: think-pulse 1.2s ease-in-out infinite;
     margin: 6px 0;
-    list-style: none;
 }
-.think-skeleton:first-child { width: 82%; }
-.think-skeleton:last-child { width: 58%; }
+.think-skeleton:last-child { width: 72%; }
 @keyframes think-pulse {
     0% { background-position: 200% 0; }
     100% { background-position: -200% 0; }
 }
-.think-line { list-style: none; font-size: 13px; color: #475569; line-height: 1.5; }
 .bubble--error {
     border: 1px solid rgba(220, 38, 38, 0.25);
     background: #fef2f2;
@@ -556,6 +563,64 @@ button:disabled { cursor: default; }
     border: 1px solid var(--primary);
     border-radius: 6px;
     padding: 1px 6px;
+}
+
+/* ==================== M2.5 待办三组抽屉（今天/进行中/已完成，队长令） ====================
+ * 组头=组名+数量徽标（微信未读红点风：今天=橙红/进行中=蓝/已完成=灰）+
+ * chevron 旋转；已完成默认收起（收起组零 DOM，展开才建条目）；
+ * 勾选完成=is-dropping 300ms 掉落 → 挪入已完成组 is-landing 落位动画。 */
+.todo-group { margin: 4px 0 10px; }
+.todo-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;              /* 触控目标 ≥44px */
+    padding: 8px 6px;
+    border: none;
+    border-radius: var(--radius-btn);
+    background: var(--fill);
+    color: var(--text-1);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+}
+.todo-group-title { flex: 1; }
+.todo-badge {
+    flex: 0 0 auto;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;          /* 红点风胶囊 */
+    font-size: 12px;
+    font-weight: 700;
+    color: #fff;
+}
+.todo-badge--today { background: #f97316; }        /* 今天=橙红 */
+.todo-badge--ongoing { background: var(--primary); }  /* 进行中=蓝 */
+.todo-badge--done { background: #94a3b8; }         /* 已完成=灰 */
+.todo-badge--zero { display: none; }               /* 0 条不显徽标（红点风口径） */
+.todo-chevron { flex: 0 0 auto; transition: transform 0.2s ease; color: var(--text-2); }
+.todo-group-head.is-open .todo-chevron { transform: rotate(90deg); }
+.todo-items[hidden] { display: none; }
+.todo-row {
+    transition: transform 0.3s ease, opacity 0.3s ease;   /* 掉落/落位基础过渡 */
+}
+.todo-row.is-dropping {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);       /* "掉"出旧组 */
+}
+.todo-row.is-landing { animation: todo-land 0.3s ease; }
+@keyframes todo-land {
+    0% { opacity: 0; transform: translateY(-14px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .todo-row { transition: none; }
+    .todo-row.is-landing { animation: none; }
 }
 .quick-grid {
     display: grid;

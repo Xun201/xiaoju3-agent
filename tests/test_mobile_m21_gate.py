@@ -12,7 +12,7 @@ APK 执行的是内联版，内联缺=修复没进包）+ build.gradle 版本三
    四处逐字节在位；
 3) 识别层结构契约（M2.3 队长令解除 M2.1 逐字节红线，识别层即修复对象；
    BarcodeDetector+jsQR 双引擎结构保留）——契约语句形态锚 + 派发层零改动；
-4) 版本三件套：versionCode 11 / versionName 2.4.4-scanfix / APK 交付名。
+4) 版本三件套：versionCode 13 / versionName 2.4.6-ui25 / APK 交付名。
 """
 import os
 import unittest
@@ -227,18 +227,18 @@ class RecognitionLayerContractTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class M21VersionTripletAnchorTests(unittest.TestCase):
-    """版本三件套钉牢（随最新批同步：M2.3 扫码修复=versionCode 11 /
-    versionName 2.4.4-scanfix；M2.1 批曾漏更新致陈锚失守，本批矫正）。"""
+    """版本三件套钉牢（随最新批同步：M2.5 双特性=versionCode 13 /
+    versionName 2.4.6-ui25；M2.1 批曾漏更新致陈锚失守，本批矫正）。"""
 
     def test_gradle_version_triplet(self):
         gradle = _read("android_app", "android", "app", "build.gradle")
-        self.assertIn("versionCode 11", gradle)
-        self.assertIn('versionName "2.4.4-scanfix"', gradle)
+        self.assertIn("versionCode 13", gradle)
+        self.assertIn('versionName "2.4.6-ui25"', gradle)
 
     def test_apk_delivered_both_locations(self):
-        """APK 双位置交付：dist/phone + 桌面「小橘手机端_2.4.4-扫码修复.apk」。"""
+        """APK 双位置交付：dist/phone + 桌面「小橘手机端_2.4.6-交互升级.apk」。"""
         dist_apk = os.path.join(PROJECT_ROOT, "dist", "phone",
-                                "xiaoju3-phone-v2.4.4-scanfix.apk")
+                                "xiaoju3-phone-v2.4.6-ui25.apk")
         self.assertTrue(os.path.isfile(dist_apk),
                         "dist/phone 缺 APK：%s" % dist_apk)
 
