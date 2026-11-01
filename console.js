@@ -7458,33 +7458,69 @@ var qrcode = function() {
         const ipLine = document.createElement('div');
         ipLine.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
             + 'word-break:break-all;';
-        // ── 卡片②：公网中继（M2.2 新增，扫一扫全自动） ──
+        // ── 卡片②：公网中继（M2.2 扫一扫全自动；M2.4 增 6 位配对码大字） ──
         const divider = document.createElement('div');
         divider.style.cssText = 'height:1px;background:#e5e7eb;'
             + 'margin:18px 0 4px;';
         const relayLabel = makePairSectionLabel('公网中继（跨网络可用）');
+        // M2.4: 超大字号 6 位配对码（等宽 ~64px，队长在电脑旁可对着手机念；
+        // 码在云端 TTL 300s 一次性消费——手机「输入配对码」取载荷）
+        const relayCodeBox = document.createElement('div');
+        relayCodeBox.style.cssText = 'margin:10px auto 0;width:320px;'
+            + 'font-family:Consolas,"Courier New",monospace;font-weight:700;'
+            + 'font-size:64px;line-height:1.15;letter-spacing:10px;'
+            + 'color:#111827;text-align:center;user-select:all;';
+        relayCodeBox.textContent = '······';
+        const relayCodeRefreshBtn = document.createElement('button');
+        relayCodeRefreshBtn.type = 'button';
+        relayCodeRefreshBtn.style.cssText = 'display:inline-flex;'
+            + 'align-items:center;gap:6px;margin-top:6px;border:1px solid #e5e7eb;'
+            + 'background:#f9fafb;border-radius:8px;padding:4px 12px;'
+            + 'font-size:12px;color:#374151;cursor:pointer;';
+        relayCodeRefreshBtn.innerHTML = '<span style="display:inline-flex;'
+            + 'width:14px;height:14px;">' + ICON_SVGS.refresh + '</span>'
+            + '<span>刷新配对码</span>';
+        (function () {   // 内联 SVG 尺寸归一（16px 库默认→14px，UI 图标纪律）
+            const svgEl = relayCodeRefreshBtn.querySelector('svg');
+            if (svgEl) { svgEl.style.width = '100%'; svgEl.style.height = '100%'; }
+        })();
+        const relayCodeWrap = document.createElement('div');
+        relayCodeWrap.style.cssText = 'display:flex;flex-direction:column;'
+            + 'align-items:center;';
+        relayCodeWrap.appendChild(relayCodeBox);
+        relayCodeWrap.appendChild(relayCodeRefreshBtn);
         const relayBox = document.createElement('div');
         relayBox.style.cssText = 'margin:14px auto 0;width:320px;'; /* M2.3: 240→320px 模块物理尺寸+33% */
         relayBox.textContent = '加载中…';
         const relayDesc = document.createElement('div');
         relayDesc.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
             + 'line-height:1.6;';
-        relayDesc.textContent = '手机端 APP→配置公网中继→扫一扫绑定中继';
+        relayDesc.textContent = '手机端输入此码，或扫二维码';
         const doneBtn = document.createElement('button');
         doneBtn.className = 'xj3-modal-btn xj3-modal-btn-secondary';
         doneBtn.style.cssText += 'margin-top:14px;';
         doneBtn.textContent = '完成';
-        doneBtn.addEventListener('click', function () { overlay.remove(); });
+        // M2.4: 自动刷新定时器随弹窗关闭必须清（防后台继续打 /api/relay/pairing）
+        let relayRefreshTimer = null;
+        function closePairModal() {
+            if (relayRefreshTimer !== null) {
+                clearInterval(relayRefreshTimer);
+                relayRefreshTimer = null;
+            }
+            overlay.remove();
+        }
+        doneBtn.addEventListener('click', closePairModal);
         card.appendChild(qrBox);
         card.appendChild(ipLine);
         card.appendChild(divider);
         card.appendChild(relayLabel);
+        card.appendChild(relayCodeWrap);
         card.appendChild(relayBox);
         card.appendChild(relayDesc);
         card.appendChild(doneBtn);
         overlay.appendChild(card);
         overlay.addEventListener('click', function (e) {
-            if (e.target === overlay) overlay.remove();
+            if (e.target === overlay) closePairModal();
         });
         document.body.appendChild(overlay);
 
@@ -7511,22 +7547,49 @@ var qrcode = function() {
                 card.insertBefore(makePairQrError('配对信息获取失败'), ipLine);
             });
 
-        // ② 公网中继码：/api/relay/pairing → xj3relay 载荷 JSON 码
-        fetch('/api/relay/pairing')
-            .then(function (r) { return r.json(); })
-            .then(function (j) {
-                if (!j || j.code !== 200 || !j.data) {
-                    throw new Error((j && j.error) || '端点返回异常');
-                }
-                renderPairQr(JSON.stringify(j.data), relayBox, 4);
-            })
-            .catch(function (e) {
-                // 端点失败显示人话错误，不白块（密钥/token 均不出现在此）
-                relayBox.textContent = '';
-                relayDesc.textContent = '';
-                card.insertBefore(makePairQrError('中继二维码不可用：'
-                    + (e && e.message ? e.message : '网络错误')), relayDesc);
-            });
+        // ② 公网中继码：/api/relay/pairing → xj3relay 载荷 JSON 码 + 6 位配对码
+        // M2.4: pair_code 由后端 POST 云端 /pair 暂存（TTL 300s 一次性消费），
+        // 前端只显示不打云；QR 载荷剥离 pair_code 保持契约 v1 七字段同构。
+        function renderRelayPairCode(code) {
+            if (code && /^\d{6}$/.test(code)) {
+                relayCodeBox.textContent = code;
+                relayCodeBox.style.fontSize = '64px';
+                relayCodeBox.style.letterSpacing = '10px';
+                relayCodeBox.style.opacity = '1';
+            } else {
+                // 云端暂存不可用 → 降级提示（二维码照旧可用，不阻塞）
+                relayCodeBox.textContent = '云端暂不可用';
+                relayCodeBox.style.fontSize = '15px';
+                relayCodeBox.style.letterSpacing = '2px';
+                relayCodeBox.style.opacity = '.55';
+            }
+        }
+        function loadRelayPair() {
+            relayCodeBox.textContent = '······';
+            fetch('/api/relay/pairing')
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (!j || j.code !== 200 || !j.data) {
+                        throw new Error((j && j.error) || '端点返回异常');
+                    }
+                    const qrPayload = Object.assign({}, j.data);
+                    delete qrPayload.pair_code;   // QR=契约 v1 七字段，码值不进码面
+                    renderPairQr(JSON.stringify(qrPayload), relayBox, 4);
+                    renderRelayPairCode(j.data.pair_code);
+                })
+                .catch(function (e) {
+                    // 端点失败显示人话错误，不白块（密钥/token 均不出现在此）
+                    relayBox.textContent = '';
+                    relayCodeBox.textContent = '';
+                    relayDesc.textContent = '';
+                    card.insertBefore(makePairQrError('中继二维码不可用：'
+                        + (e && e.message ? e.message : '网络错误')), relayDesc);
+                });
+        }
+        loadRelayPair();   // 开弹窗即拉一次
+        relayCodeRefreshBtn.addEventListener('click', loadRelayPair);   // 点按刷新
+        // 每 5 分钟自动刷新（与云端 TTL 300s 同步——码过期前 UI 先换新码）
+        relayRefreshTimer = setInterval(loadRelayPair, 5 * 60 * 1000);
     }
 
     function buildToolCard(title, hint, onClick) {

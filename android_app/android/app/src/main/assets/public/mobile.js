@@ -160,8 +160,12 @@
         });
     }
 
-    /* ==================== 2. 消息流 stick-to-bottom（MA1 原样） ==================== */
+    /* ==================== 2. 消息流 stick-to-bottom（MA1 原样） ====================
+     * M2.5 滚动红线（队长令）：思维链流式出字只允许"真正贴底"时跟随——
+     * nearBottom(px) 参数化阈值，思维链走 40px 紧口径（上滑看历史时新字
+     * 静默追加，绝不拉回底部）；普通消息流维持 80px 旧口径不变。 */
     var FOLLOW_THRESHOLD = 80;
+    var THINK_FOLLOW_THRESHOLD = 40;   /* M2.5：思维链流式跟随的贴底判定 */
     var following = true;
 
     function streamAppend(row) {
@@ -178,10 +182,11 @@
         return stream;
     }
 
-    function nearBottom() {
+    function nearBottom(px) {
         var s = streamEl();
         if (!s) { return true; }   /* 无流=默认跟随（不做强制滚动） */
-        return s.scrollHeight - s.scrollTop - s.clientHeight <= FOLLOW_THRESHOLD;
+        var th = (px === undefined) ? FOLLOW_THRESHOLD : px;
+        return s.scrollHeight - s.scrollTop - s.clientHeight <= th;
     }
 
     function scrollToBottom(smooth) {
@@ -1314,6 +1319,42 @@
         if (RELAY.degraded) { return '中继不可达（已回退直连，30s 自动重连）'; }
         return '正在建立加密隧道…';
     }
+    /* ---- M2.4 六位配对码取码（次选通道：电脑弹 6 位码 → 手机输入领养） ----
+     * 契约（与 QR 载荷同构）：GET https://<中继>/pair/<6位码> → 200
+     * {'v':1,'type':'xj3relay','url':…,'account':…,'device_id':…,'token':…,
+     * 'fp':…}；未找到/过期 → 404 {'error':'PAIR_NOT_FOUND'}；码 TTL 300s
+     * 一次性消费（取走即删）。直连云中继 HTTPS（不经隧道——隧道本身要靠
+     * 配对建立，鸡生蛋）；自签证书由 networkSecurityConfig 内嵌信任（M2.2
+     * 已就位）。取到载荷即复用 adoptRelayPayload 领养四键（QR 同路零改动）。 */
+    function pairCodeUrl(code, relayAddr) {
+        var c = String(code || '').replace(/\D+/g, '').slice(0, 6);
+        var src = String(relayAddr || '').trim().replace(/\/+$/, '');
+        if (!src) { src = RELAY_DEFAULT_URL; }   /* 未配置缺省=队长拍板地址 */
+        var host = src.replace(/^(wss|ws|https?):\/\//, '');
+        var scheme = /^(ws|http):\/\//.test(src) ? 'http' : 'https';
+        return scheme + '://' + host + '/pair/' + c;
+    }
+    function pairCodeConnect(code, relayAddr) {
+        /* 取码+领养一体：200 同构载荷 → adoptRelayPayload（写四键+自动开+
+         * toast+0.8s 后整体重生）；404/网络失败/载荷畸形一律 {ok:false}
+         * 上抛给调用方出人话提示。返回 Promise<结果对象>（验收/冒烟口）。 */
+        var c = String(code || '').replace(/\D+/g, '').slice(0, 6);
+        if (!/^\d{6}$/.test(c)) {
+            return Promise.resolve({ ok: false, reason: 'format' });
+        }
+        var url = pairCodeUrl(c, relayAddr);
+        return fetch(url, { method: 'GET' }).then(function (r) {
+            if (r.status !== 200) { return { ok: false, reason: 'notfound', status: r.status, url: url }; }
+            return r.json().then(function (doc) {
+                if (!adoptRelayPayload(JSON.stringify(doc))) {
+                    return { ok: false, reason: 'badpayload', url: url };
+                }
+                return { ok: true, url: url };
+            });
+        }).catch(function () {
+            return { ok: false, reason: 'network', url: url };
+        });
+    }
     function renderRelaySection(inGate) {
         var card = el('div', 'panel-card');
         var head = el('div', 'panel-line', '中继模式（跨公网加密隧道）');
@@ -1349,6 +1390,61 @@
             scanBtn.addEventListener('click', function () { openPairScanner(); });
         }
         card.appendChild(scanBtn);
+        /* M2.4 次选通道（队长拍板层级：扫一扫→6 位码→高级折叠）：扫一扫
+         * 大按钮正下方=「输入电脑上的 6 位配对码」输入框+【连接】钮。码=6 位
+         * 数字（inputmode=numeric 弹数字键盘+maxlength 6+非数字即剥），大
+         * 字号居中（跨屋檐抬头可读）；提交→pairCodeConnect 取同构载荷→
+         * 复用 adoptRelayPayload 领养（QR 同路零改动）；404/网络失败=人话
+         * 提示'配对码无效或已过期，请刷新电脑上的码'（one-time 码 TTL 300s）。
+         * 中继地址取高级框当前值（未动过=RELAY.url/门内预填），空则缺省。 */
+        var pairLabel = el('div', 'panel-line', '输入电脑上的 6 位配对码');
+        pairLabel.style.cssText = 'font-size:12px;color:#6b7280;margin-top:10px;';
+        card.appendChild(pairLabel);
+        var pairRow = el('div', 'panel-line');
+        pairRow.style.cssText = 'display:flex;gap:8px;align-items:stretch;margin-top:4px;';
+        var pairInput = el('input', 'hitl-input');
+        pairInput.type = 'text';
+        pairInput.setAttribute('inputmode', 'numeric');
+        pairInput.setAttribute('maxlength', '6');
+        pairInput.setAttribute('pattern', '[0-9]*');
+        pairInput.setAttribute('autocomplete', 'one-time-code');
+        pairInput.setAttribute('aria-label', '输入电脑上的 6 位配对码');
+        pairInput.placeholder = '6 位数字';
+        pairInput.style.cssText = 'flex:1;min-width:0;font-size:22px;font-weight:600;'
+            + 'letter-spacing:6px;text-align:center;';
+        pairInput.addEventListener('input', function () {
+            pairInput.value = String(pairInput.value).replace(/\D+/g, '').slice(0, 6);
+        });
+        pairRow.appendChild(pairInput);
+        var pairBtn = el('button', 'panel-btn', '连接');
+        pairBtn.type = 'button';
+        pairBtn.setAttribute('aria-label', '用 6 位配对码连接中继');
+        pairBtn.style.cssText = 'flex:none;font-weight:600;';
+        var pairHint = el('div', 'panel-hint', '');
+        pairHint.style.cssText = 'display:none;margin-top:4px;';
+        function pairSubmit() {
+            var code = String(pairInput.value || '');
+            pairHint.style.display = 'none';
+            if (!/^\d{6}$/.test(code)) {
+                pairHint.textContent = '请输入 6 位数字配对码';
+                pairHint.style.display = '';
+                return;
+            }
+            pairBtn.disabled = true;
+            pairBtn.textContent = '取码中…';
+            var addr = String(urlInput.value || '').trim() || RELAY.url || RELAY_DEFAULT_URL;
+            pairCodeConnect(code, addr).then(function (r) {
+                if (r.ok) { return; }   /* adopt 已 toast，0.8s 后整体重生 */
+                pairBtn.disabled = false;
+                pairBtn.textContent = '连接';
+                pairHint.textContent = '配对码无效或已过期，请刷新电脑上的码';
+                pairHint.style.display = '';
+            });
+        }
+        pairBtn.addEventListener('click', pairSubmit);
+        pairRow.appendChild(pairBtn);
+        card.appendChild(pairRow);
+        card.appendChild(pairHint);
         var row = el('label', 'panel-line');
         row.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;';
         var chk = el('input');
@@ -1400,6 +1496,9 @@
             accInput.disabled = true;
             saveBtn.disabled = true;
             saveBtn.style.opacity = '0.5';
+            pairInput.disabled = true;   /* M2.4：6 位码通道同守硬前置①（置灰不白屏） */
+            pairBtn.disabled = true;
+            pairBtn.style.opacity = '0.5';
             card.appendChild(el('div', 'panel-hint',
                 '中继初始化失败，已停用（' + (RELAY.lastErr || 'sodium 未就绪') + '）——其余功能不受影响'));
         } else {
@@ -1424,7 +1523,7 @@
         adv.appendChild(meta);
         card.appendChild(adv);
         card.appendChild(el('div', 'panel-hint',
-            '扫电脑端二维码=自动绑定（领养编号+令牌并自动开启）；'
+            '扫电脑端二维码或输入电脑弹出的 6 位配对码=自动绑定（领养编号+令牌并自动开启）；'
             + '隧道=招手→密钥交付→XChaCha20 端到端加密，中继服务器只见密文；'
             + '断链 30s 内自动回退直连并周期重连。'));
         return card;
@@ -1508,8 +1607,9 @@
 
     /* ==================== 8. 消息构建器（镜像 console.js appendUserMessage L3838 /
      *                        appendBotMessage L4765 的移动端精简形态） ==================== */
-    var ICON_BRAIN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/><path d="M17.997 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.464"/><path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.464"/><path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/></svg>';
-    var ICON_CHEV = '<svg class="think-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+    /* M2.5：ICON_BRAIN 退役——思考头行标识走内容文字"🧠"（内容标识 */
+    /* 豁免，沿用桌面先例）；折叠态头行=纯文字"已深度思考"+▸chevron SVG。 */
+    var ICON_CHEV = '<svg class="think-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>';
     var ICON_CLIP = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>';
     var ICON_CHECK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
     var ICON_X = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
@@ -1544,47 +1644,67 @@
         return { think: think, body: body || (think !== null ? '（已思考完毕）' : text) };
     }
 
-    function buildThinkStatic(thinkText, elapsedLabel) {
-        /* 静态折叠卡（done 后形态）：默认收起、点击展开 */
-        var row = document.createElement('div');
-        row.className = 'msg-row msg-row--them';
-        var card = document.createElement('div');
-        card.className = 'think-card';
-        var btn = document.createElement('button');
+    /* ==================== 8.2 M2.5 思维链卡（DeepSeek 风格三态，队长令） ====================
+     * 三态：流式（灰 12px"🧠 思考中…"+浅灰推理实时直出）→ 完成 0.8s 自动折叠
+     * 成"已深度思考 · 用时 X.X 秒"+▸箭头 → 点击手风琴展开（布局流内推开下方
+     * 正式回复，绝不遮挡）。
+     * 结构（全部普通文档流，无 overlay/绝对定位）：
+     *   .think-card > button.think-toggle（头行）+ .think-acc > .think-acc-inner
+     *   > .think-stream（浅灰 12px pre-wrap 推理正文）
+     * 手风琴机制=.think-acc 的 grid-template-rows 0fr→1fr 过渡（展开=推开
+     * 下方内容而非浮层遮盖）；▸chevron 展开时旋转 90°朝下。
+     * 红线：①流式增量 append 文本节点（createTextNode 只增不整块重排）
+     * ②stick-to-bottom 仅当距底 <THINK_FOLLOW_THRESHOLD(40px)——上滑看
+     * 历史时新字静默追加绝不拉底 ③完成后 THINK_COLLAPSE_MS(800ms) 自动折叠。 */
+    var THINK_COLLAPSE_MS = 800;
+
+    function buildThinkCard() {
+        var row = el('div', 'msg-row msg-row--them');
+        var card = el('div', 'think-card');
+        var btn = el('button', 'think-toggle');
         btn.type = 'button';
-        btn.className = 'think-toggle';
         btn.setAttribute('aria-expanded', 'false');
-        btn.innerHTML = ICON_BRAIN + '<span>' + escapeHtml(
-            elapsedLabel || '已思考') + '</span>' + ICON_CHEV;
-        var bodyEl = document.createElement('div');
-        bodyEl.className = 'think-body';
-        bodyEl.hidden = true;
-        var ol = document.createElement('ol');
-        ol.className = 'think-steps';
-        String(thinkText || '').split('\n').forEach(function (line) {
-            var t = line.replace(/^\s+/, '').replace(/^[-*\d.、\s]+/, '');
-            if (!t) { return; }
-            var li = document.createElement('li');
-            li.textContent = t;
-            ol.appendChild(li);
-        });
-        if (!ol.children.length) {
-            var li = document.createElement('li');
-            li.textContent = '（无分步内容）';
-            ol.appendChild(li);
-        }
-        bodyEl.appendChild(ol);
+        var label = el('span', 'think-label', '');
+        btn.appendChild(label);
+        btn.insertAdjacentHTML('beforeend', ICON_CHEV);
+        var acc = el('div', 'think-acc');           /* 手风琴外壳（grid-rows 过渡） */
+        var inner = el('div', 'think-acc-inner');   /* overflow:hidden 裁剪层 */
+        var stream = el('div', 'think-stream');     /* 浅灰推理正文（pre-wrap） */
+        inner.appendChild(stream);
+        acc.appendChild(inner);
+        card.appendChild(btn);
+        card.appendChild(acc);
+        row.appendChild(card);
+        var api = {
+            row: row, card: card, btn: btn, label: label,
+            acc: acc, inner: inner, stream: stream, open: false,
+            setOpen: function (open) {
+                api.open = !!open;
+                acc.classList.toggle('is-open', api.open);
+                btn.classList.toggle('is-open', api.open);
+                btn.setAttribute('aria-expanded', String(api.open));
+            },
+            toggle: function () { api.setOpen(!api.open); }
+        };
         btn.addEventListener('click', function () {
-            var open = bodyEl.hidden;
-            bodyEl.hidden = !open;
-            btn.classList.toggle('is-open', open);
-            btn.setAttribute('aria-expanded', String(open));
+            api.toggle();
             followIfPinned();
         });
-        card.appendChild(btn);
-        card.appendChild(bodyEl);
-        row.appendChild(card);
-        return row;
+        return api;
+    }
+
+    function thinkElapsedLabel(startedAt) {
+        var secs = Math.max(0, (Date.now() - startedAt) / 1000);
+        return '已深度思考 · 用时 ' + secs.toFixed(1) + ' 秒';
+    }
+
+    function buildThinkStatic(thinkText, elapsedLabel) {
+        /* 静态折叠卡（历史/bus_reply 用）：与流式卡同一手风琴形态，
+         * 默认收起、点击展开推开下方内容（M2.5 前形态退役）。 */
+        var c = buildThinkCard();
+        c.label.textContent = elapsedLabel || '已深度思考';
+        c.stream.textContent = String(thinkText || '').trim() || '（无推理内容）';
+        return c.row;
     }
 
     function appendBotMessage(text, source) {
@@ -1593,7 +1713,7 @@
         var row = document.createElement('div');
         row.className = 'msg-row msg-row--them';
         if (parts.think !== null) {
-            row.appendChild(buildThinkStatic(parts.think, '已思考'));
+            row.appendChild(buildThinkStatic(parts.think, ''));   /* M2.5：默认"已深度思考" */
         }
         var b = document.createElement('div');
         b.className = 'bubble bubble--them';
@@ -1635,55 +1755,44 @@
         return e;
     }
 
-    /* 乐观挂载 think 卡：骨架→think delta 逐行→done 折叠（桌面 .think-live 移动形态） */
+    /* 乐观挂载 think 卡（M2.5 形态）：头行"🧠 思考中…"+浅灰推理流式直出。
+     * addText=增量 append 文本节点（只增不整块重排，页面零跳动）；跟随仅当
+     * 距底 <THINK_FOLLOW_THRESHOLD(40px)——用户上滑看历史时新字静默追加。 */
     function ensureLiveThink() {
-        var row = el('div', 'msg-row msg-row--them');
-        var card = el('div', 'think-card think-card--live');
-        var btn = el('button', 'think-toggle is-open');
-        btn.type = 'button';
-        btn.setAttribute('aria-expanded', 'true');
-        btn.innerHTML = ICON_BRAIN + '<span class="think-label">🧠 小橘正在思考…</span>' + ICON_CHEV;
-        var bodyEl = el('div', 'think-body');
-        var ol = el('ol', 'think-steps');
-        var sk1 = el('li', 'think-skeleton');
-        var sk2 = el('li', 'think-skeleton');
-        ol.appendChild(sk1);
-        ol.appendChild(sk2);
-        bodyEl.appendChild(ol);
-        btn.addEventListener('click', function () {
-            var open = bodyEl.hidden;
-            bodyEl.hidden = !open;
-            btn.classList.toggle('is-open', open);
-            btn.setAttribute('aria-expanded', String(open));
-            followIfPinned();
-        });
-        card.appendChild(btn);
-        card.appendChild(bodyEl);
-        row.appendChild(card);
-        streamAppend(row);
+        var c = buildThinkCard();
+        c.card.classList.add('think-card--live');
+        c.label.textContent = '🧠 思考中…';
+        c.setOpen(true);                          /* 流式态=默认展开（推理直出可见） */
+        var sk = el('div', 'think-skeleton');
+        c.stream.appendChild(sk);
+        streamAppend(c.row);
         followIfPinned();
+        var firstText = true;
         return {
-            row: row, card: card, btn: btn, label: btn.querySelector('.think-label'),
-            ol: ol, startedAt: Date.now(),
-            addLine: function (text) {
-                if (sk1.parentNode) { sk1.remove(); sk2.remove(); }
-                var t = String(text || '').replace(/^\s+/, '').replace(/^[-*\d.、\s]+/, '');
-                if (!t) { return; }
-                ol.appendChild(el('li', 'think-line', t));
-                while (ol.children.length > 40) { ol.removeChild(ol.firstChild); }
-                followIfPinned();
+            row: c.row, card: c.card, btn: c.btn, label: c.label,
+            stream: c.stream, startedAt: Date.now(),
+            addText: function (delta) {
+                var s = String(delta == null ? '' : delta);
+                if (!s) { return; }
+                if (firstText) { sk.remove(); firstText = false; }  /* 首字退役骨架 */
+                c.stream.appendChild(document.createTextNode(s));   /* 增量 append，绝不重排既有内容 */
+                if (nearBottom(THINK_FOLLOW_THRESHOLD)) { scrollToBottom(false); }
             },
             finish: function () {
-                var secs = Math.round((Date.now() - this.startedAt) / 100) / 10;
-                this.label.textContent = '已思考（' + secs + ' 秒）';
-                if (sk1.parentNode) { sk1.remove(); sk2.remove(); }
                 var self = this;
-                setTimeout(function () {
-                    bodyEl.hidden = true;
-                    self.btn.classList.remove('is-open');
-                    self.btn.setAttribute('aria-expanded', 'false');
+                if (firstText) { sk.remove(); firstText = false; }
+                this.label.textContent = thinkElapsedLabel(this.startedAt);
+                setTimeout(function () {              /* 完成后 0.8s 自动折叠 */
+                    c.setOpen(false);
                     followIfPinned();
-                }, 1500);
+                }, THINK_COLLAPSE_MS);
+            },
+            fillIfEmpty: function (text) {           /* legacy 单帧路径：流式没接到字时兜底补全 */
+                if (firstText && text) {
+                    sk.remove();
+                    firstText = false;
+                    c.stream.textContent = String(text);
+                }
             }
         };
     }
@@ -1797,9 +1906,9 @@
         function handleEvent(etype, data) {
             if (etype === 'think' && data && data.delta) {
                 accThink += data.delta;
-                think.addLine(data.delta);
+                think.addText(data.delta);
             } else if (etype === 'tool' && data && data.name) {
-                think.addLine('调用工具：' + data.name);
+                think.addText('调用工具：' + data.name + '\n');
             } else if (etype === 'answer' && data && data.delta) {
                 accAnswer += data.delta;
                 ensureAnswer().textContent = accAnswer;
@@ -1807,13 +1916,14 @@
             } else if (etype === 'done') {
                 finished = true;
                 var parts = splitThinkBlock((data && data.reply) || accAnswer);
-                var row = answerEl ? answerEl.parentNode.parentNode : null;
-                /* 乐观卡退役：done 后由静态折叠卡接位（E2E 实锤：不移除
-                 * 会留"正在思考…"僵尸卡） */
-                if (think.row && think.row.parentNode) { think.row.remove(); }
-                if (parts.think !== null && row) {
-                    var stat = buildThinkStatic(parts.think, '已思考');
-                    row.parentNode.insertBefore(stat, row);
+                /* M2.5：乐观卡原位转正（不再移除+重建静态卡——那是 done 瞬间
+                 * 的整块重排跳动源）。零思考（无流式字且最终回复无 <think>）
+                 * 才退役整卡；流式没接到字而回复带 <think> 时兜底补全正文。 */
+                if (!accThink && parts.think === null) {
+                    if (think.row && think.row.parentNode) { think.row.remove(); }
+                } else {
+                    if (parts.think !== null) { think.fillIfEmpty(parts.think); }
+                    think.finish();   /* 0.8s 后自动折叠成"已深度思考 · 用时 X.X 秒" */
                 }
                 if (answerEl) {
                     answerEl.innerHTML = renderFinal(parts.body);
@@ -2057,7 +2167,168 @@
         }, 2600);
     }
 
-    /* ---- 待办面板：/api/todos + done/reopen ---- */
+    /* ---- M2.5 待办三组抽屉（今天/进行中/已完成，队长令） ----
+     * 分组=纯函数（零后端改动，用既有字段）：已完成=status≠pending；未完成按
+     * created_at（SQLite CURRENT_TIMESTAMP=UTC）换算本地日——今天创建→「今天」
+     * 组（todos schema 无到期字段，「今日到期」口径不适用，挂账），否则→「进行中」。
+     * 红线：①组头=组名+数量徽标（今天=橙红/进行中=蓝/已完成=灰，微信未读红点风）
+     * ②已完成默认收起 ③勾选完成→300ms 掉落动画挪入已完成组+徽标同步
+     * ④性能=DocumentFragment 整组批量挂载+收起组零 DOM（展开才建）+PERF_TAG。 */
+    var TODO_GROUP_DEFS = [
+        { key: 'today', label: '今天', badge: 'todo-badge--today', openByDefault: true },
+        { key: 'ongoing', label: '进行中', badge: 'todo-badge--ongoing', openByDefault: true },
+        { key: 'done', label: '已完成', badge: 'todo-badge--done', openByDefault: false },
+    ];
+    var PERF_TAG = 'xj3-m25-perf-docfrag-lazy';   /* 性能标记（打包三道闸特征码） */
+    var TODO_ANIM_MS = 300;                       /* 掉落/落位动画时长 */
+    var ICON_CHEV_TODO = '<svg class="todo-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>';
+
+    function localYmd(d) {
+        return d.getFullYear() + '-' + (d.getMonth() + 1 < 10 ? '0' : '') + (d.getMonth() + 1)
+            + '-' + (d.getDate() < 10 ? '0' : '') + d.getDate();
+    }
+
+    function todoGroupKey(t, todayYmd) {
+        if (!t) { return 'ongoing'; }
+        if (t.status !== 'pending') { return 'done'; }
+        /* created_at=UTC"YYYY-MM-DD HH:MM:SS"——补 Z 换算本地日再比对；
+         * 解析失败归「进行中」（绝不静默丢条目）。 */
+        var raw = String(t.created_at || '');
+        var d = null;
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(raw)) {
+            var iso = raw.replace(' ', 'T');
+            if (!/Z$|[+\-]\d{2}:?\d{2}$/.test(raw)) { iso += 'Z'; }
+            d = new Date(iso);
+        }
+        return (d && !isNaN(d.getTime()) && localYmd(d) === todayYmd) ? 'today' : 'ongoing';
+    }
+
+    function groupTodos(todos, nowTs) {
+        var todayYmd = localYmd(new Date(nowTs === undefined ? Date.now() : nowTs));
+        var groups = { today: [], ongoing: [], done: [] };
+        (todos || []).forEach(function (t) {
+            groups[todoGroupKey(t, todayYmd)].push(t);
+        });
+        return groups;
+    }
+
+    var todoPanelState = { open: { today: true, ongoing: true, done: false } };
+
+    function refreshTodoBadge(entry) {
+        if (!entry.badge) { return; }
+        entry.badge.textContent = String(entry.items.length);
+        entry.badge.classList.toggle('todo-badge--zero', !entry.items.length);
+    }
+
+    function buildTodoGroupHead(entry, ctx) {
+        var g = entry.def;
+        var head = el('button', 'todo-group-head');
+        head.type = 'button';
+        var open = !!todoPanelState.open[g.key];
+        if (open) { head.classList.add('is-open'); }
+        head.setAttribute('aria-expanded', String(open));
+        var badge = el('span', 'todo-badge ' + g.badge);
+        entry.badge = badge;
+        head.appendChild(el('span', 'todo-group-title', g.label));
+        head.appendChild(badge);
+        head.insertAdjacentHTML('beforeend', ICON_CHEV_TODO);
+        refreshTodoBadge(entry);
+        head.addEventListener('click', function () { toggleTodoGroup(entry, ctx); });
+        entry.wrap.appendChild(head);
+    }
+
+    function buildTodoGroupItems(entry, ctx) {
+        /* 按需渲染：仅在组展开时调用（收起组零 DOM 红线）；
+         * DocumentFragment 整组一次挂载=单 reflow（100+条不卡顿红线）。 */
+        var g = entry.def;
+        var listEl = el('div', 'todo-items');
+        entry.listEl = listEl;
+        var frag = document.createDocumentFragment();
+        entry.items.forEach(function (t) {
+            frag.appendChild(todoRowEl(t, g.key === 'done', function (row) {
+                onTodoRowClick(row, t, entry, ctx);
+            }));
+        });
+        listEl.appendChild(frag);
+        entry.wrap.appendChild(listEl);
+    }
+
+    function toggleTodoGroup(entry, ctx) {
+        var g = entry.def;
+        var open = !todoPanelState.open[g.key];
+        todoPanelState.open[g.key] = open;
+        var head = entry.wrap.querySelector('.todo-group-head');
+        if (head) {
+            head.classList.toggle('is-open', open);
+            head.setAttribute('aria-expanded', String(open));
+        }
+        if (open && !entry.listEl) { buildTodoGroupItems(entry, ctx); }   /* 展开才建 DOM */
+        if (entry.listEl) { entry.listEl.hidden = !open; }
+    }
+
+    function todoRowEl(t, done, onClick) {
+        var row = el('button', 'todo-row' + (done ? ' todo-row--done' : ''));
+        row.type = 'button';
+        row.appendChild(el('span', 'todo-dot'));
+        row.appendChild(el('span', 'todo-text', String(t.content || t.text || t.title || '')));
+        if (t.priority) { row.appendChild(el('span', 'todo-pri', String(t.priority))); }
+        if (onClick) { row.addEventListener('click', function () { onClick(row); }); }
+        return row;
+    }
+
+    function todoPost(id, action, cb) {
+        fetch(BASE + '/api/todos/' + id + '/' + action, { method: 'POST' })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (j && j.code === 200) { cb(null); }
+                else { cb((j && j.error) || '操作失败'); }
+            })
+            .catch(function () { cb('网络异常'); });
+    }
+
+    function onTodoRowClick(row, t, entry, ctx) {
+        if (row.dataset.busy) { return; }
+        var toDone = entry.def.key !== 'done';
+        row.dataset.busy = '1';
+        if (toDone) { row.classList.add('is-dropping'); }   /* 300ms 掉落动画（正反馈） */
+        todoPost(t.id, toDone ? 'done' : 'reopen', function (err) {
+            if (err) {
+                row.classList.remove('is-dropping');
+                delete row.dataset.busy;
+                toast(err, true);
+                return;
+            }
+            setTimeout(function () {          /* 掉落动画走完再挪窝（300ms） */
+                row.classList.remove('is-dropping');
+                delete row.dataset.busy;
+                moveTodoRow(row, t, entry, ctx, toDone);
+            }, toDone ? TODO_ANIM_MS : 0);
+        });
+    }
+
+    function moveTodoRow(row, t, fromEntry, ctx, toDone) {
+        t.status = toDone ? 'done' : 'pending';
+        var toKey = toDone ? 'done' : todoGroupKey(t, localYmd(new Date()));
+        var toEntry = ctx.groups[toKey];
+        var i = fromEntry.items.indexOf(t);
+        if (i >= 0) { fromEntry.items.splice(i, 1); }
+        toEntry.items.unshift(t);
+        refreshTodoBadge(fromEntry);          /* 旧组徽标 -1 */
+        refreshTodoBadge(toEntry);            /* 新组徽标 +1 */
+        if (row.parentNode) { row.parentNode.removeChild(row); }
+        /* 目标组收起=零 DOM 纪律：只退役行+徽标计数；展开=落入组顶+落位动画。
+         * 落位件=新建行（绑定目标组闭包）——复用旧行会带着旧组的点击闭包
+         * （旧组 key 已失真，再点一次=同根重复完成实锤），必须重建。 */
+        if (todoPanelState.open[toKey] && toEntry.listEl) {
+            var newRow = todoRowEl(t, toDone, function (r2) {
+                onTodoRowClick(r2, t, toEntry, ctx);
+            });
+            toEntry.listEl.insertBefore(newRow, toEntry.listEl.firstChild);
+            newRow.classList.add('is-landing');
+            setTimeout(function () { newRow.classList.remove('is-landing'); }, TODO_ANIM_MS + 20);
+        }
+    }
+
     function renderTodoPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/todos').then(function (r) { return r.json(); })
@@ -2068,40 +2339,24 @@
                     return;
                 }
                 var todos = res.data.todos || [];
-                var groups = [
-                    { key: 'pending', label: '未完成', items: todos.filter(function (t) { return t.status === 'pending'; }) },
-                    { key: 'done', label: '已完成', items: todos.filter(function (t) { return t.status !== 'pending'; }) },
-                ];
-                groups.forEach(function (g) {
-                    if (!g.items.length) { return; }
-                    body.appendChild(el('div', 'panel-group', g.label + '（' + g.items.length + '）'));
-                    g.items.forEach(function (t) {
-                        var row = el('button', 'todo-row' + (g.key === 'done' ? ' todo-row--done' : ''));
-                        row.type = 'button';
-                        var dot = el('span', 'todo-dot');
-                        var txt = el('span', 'todo-text', String(t.content || t.text || t.title || ''));
-                        row.appendChild(dot);
-                        row.appendChild(txt);
-                        if (t.priority) {
-                            row.appendChild(el('span', 'todo-pri', String(t.priority)));
-                        }
-                        row.addEventListener('click', function () {
-                            var isDone = g.key === 'done';
-                            var action = isDone ? 'reopen' : 'done';
-                            fetch(BASE + '/api/todos/' + t.id + '/' + action, { method: 'POST' })
-                                .then(function (r) { return r.json(); })
-                                .then(function (j) {
-                                    if (j && j.code === 200) { renderTodoPanel(body); }
-                                    else { toast((j && j.error) || '操作失败', true); }
-                                })
-                                .catch(function () { toast('网络异常', true); });
-                        });
-                        body.appendChild(row);
-                    });
-                });
                 if (!todos.length) {
                     body.appendChild(el('div', 'panel-hint', '待办清单是空的——对我说"记个待办"就行。'));
+                    return;
                 }
+                var groups = groupTodos(todos, Date.now());
+                body.dataset.perf = PERF_TAG;
+                var ctx = { body: body, groups: {} };
+                var frag = document.createDocumentFragment();   /* 整面板单次挂载 */
+                TODO_GROUP_DEFS.forEach(function (g) {
+                    var wrap = el('div', 'todo-group');
+                    wrap.dataset.group = g.key;
+                    var entry = { def: g, wrap: wrap, items: groups[g.key], badge: null, listEl: null };
+                    ctx.groups[g.key] = entry;
+                    frag.appendChild(wrap);
+                    buildTodoGroupHead(entry, ctx);
+                    if (todoPanelState.open[g.key]) { buildTodoGroupItems(entry, ctx); }
+                });
+                body.appendChild(frag);
             })
             .catch(function () { body.textContent = '待办加载失败（网络异常）'; });
     }
@@ -2357,6 +2612,11 @@
         parsePairingPayload: parsePairingPayload,
         parseRelayPayload: parseRelayPayload,       /* M2.2：xj3relay 载荷契约 v1 解析（验收/冒烟） */
         adoptRelayPayload: adoptRelayPayload,       /* M2.2：扫码领养四键（验收/冒烟） */
+        pairCodeUrl: pairCodeUrl,                   /* M2.4：6 位码取码 URL 构造（验收/冒烟） */
+        pairCodeConnect: pairCodeConnect,           /* M2.4：取码+领养一体（复用 adopt 链，验收/冒烟） */
+        groupTodos: groupTodos,                     /* M2.5：待办三组分组纯函数（验收/冒烟） */
+        renderTodoPanel: renderTodoPanel,           /* M2.5：待办面板直驱（IAB 冒烟计时） */
+        todoPanelState: todoPanelState,             /* M2.5：三组展开态（只读快照用） */
         diag: DIAG,
         relayState: function () {   /* 只读快照（验收/冒烟用，不含密钥本体） */
             return {

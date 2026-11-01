@@ -106,3 +106,14 @@
 - **确定项（M2.7 执行）**：V3 全新 master_secret 轮换（旧 token 全废，含聊天泄漏面；轮换后手机重配对走六位码）/V4 分型心跳（手机 30s 主动 ping+Phone 超时 90s+PC 维持 15s）/V5 局域网优先（0.5s 探活直连，不通再中继）。agent_events decision 条目入库。
 - **待定项（呈方案待队长选，不代决）**：V1 零鉴权暴露四级方案（桥接白名单/会话 capability/网关二次因子/5003 全面鉴权）+V2 限流三级方案（Python 原生/Nginx 前置/fail2ban）——详见会话呈报表。
 - 时序：V3/V4/V5 随 M2.7 实施流水线清场后串行（同文件纪律）。
+
+## 傍晚一段：M2.5 双特性实装（思维链三态 + 待办三组抽屉，v2.4.6-ui25/v13）
+
+- **背景与目标**：队长产品红线双特性——A 思维链 DeepSeek 风格（流式灰字不跳版/0.8s 自动折叠"已深度思考·用时X.X秒"/手风琴布局流展开绝不遮挡/绝对禁止强制滚动）；B 待办治乱（105 条未完成 → 今天/进行中/已完成三组抽屉+数量徽标+勾选掉落动画+100+条不卡顿）。
+- **候选取舍**：手风琴实现三选一——max-height 过渡（需量高，内容变即失准）/@keyframes 撑高（不可中断）/grid-template-rows 0fr→1fr 过渡（Chrome 107+ 原生插值，免量高）→ 取 grid 方案，Chromium 实测 computed 收起=0px/展开=内容高，旧 WebView 不支持则瞬时跳变（布局流仍正确，可接受降级）。流式出字两选一——逐行 li append（旧形态，40 行截断=整块重排跳动源）vs 单容器 pre-wrap 文本节点 append（只增不重排）→ 取后者，斩掉截断循环。
+- **实装要点**：①ensureLiveThink 全形态重写（🧠 思考中…+浅灰 12px #94a3b8 直出；done 原位转正不移除重建——旧"移除+插静态卡"正是 done 瞬间跳动源）②stick 红线=nearBottom(px) 参数化，思维链 40px 紧口径（普通流 80px 不变），上滑后新字静默追加 ③THINK_COLLAPSE_MS=800 ④待办分组纯函数 groupTodos（created_at=UTC 补 Z 换算本地日；schema 无到期字段，"今日到期"口径挂账）⑤三组抽屉 DocumentFragment 整组挂载+收起组零 DOM（展开才建）+is-dropping/is-landing 300ms 动画+三色徽标（橙红/蓝/灰）。
+- **排雷两枚（IAB 抓获）**：①流式卡漏 setOpen(true)（展开态从未生效）②挪窝复用旧行=带旧组 key 闭包，再点一次同根重复完成（done 徽标 31→32 实锤）——修为落位件 todoRowEl 重建绑定目标组闭包，立锚 9 防回潮。
+- **工具坑**：Git Bash grep 模式以 "</script>" 起头被 MSYS 路径转换吞匹配（python count 实锤 5 处）——判文件完整性勿信单工具，双工具口径核对。M2.4 遗留：mobile.html 尾部 </script> 丢 4 空格缩进打断 m2_build_mobile.py 抽取锚——补缩进后内联链恢复全绿。
+- **验收**：IAB 真渲染 26 断言全 PASS（三态截图×3+滚动红线 scrollTop 恒 0+120 条种子 4.6ms+徽标 8/82/30+勾选掉落+reopen 回流）；三道闸 [PASS]（三源 SHA 15e61ae6…+APK 内特征码 已深度思考×7/todo-group-head×4/性能标记×1+DOM 命中+截图）；全仓 3149+5 全绿（新锚 14：增量 append/手风琴布局流/stick40/三态时序/纯逻辑×2 node 真执行/徽标/零 DOM/动画类/挪窝重建/灰字样式/内联同步/纯度）。
+- **交付**：dist/phone/xiaoju3-phone-v2.4.6-ui25.apk（4.99MB）+桌面「小橘手机端_2.4.6-交互升级.apk」；.bak-20261101-m25 四件（mobile.js/html/css+tests）。
+- **挂账（诚实清单）**：①真机 WebView 手风琴动画平滑度未验（headless Chromium 已验机制）②"今日到期"分组待 todos schema 增到期字段后并入 ③批量操作/左滑手势属 M2.7 批不越界 ④压缩包内 xj3-m25-perf 标记对 gate2/3 的长期语义=打包特征码，非运行时开关。

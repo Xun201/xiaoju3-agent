@@ -154,11 +154,63 @@ RELAY_SERVER_CERT_FP = ("FD:1A:B7:69:57:05:AF:EA:FA:C0:D8:16:E4:AE:F7:B8"
 # 载荷契约 v1：{"v":1,"type":"xj3relay",url,account,device_id,token,fp}
 RELAY_PAIRING_PAYLOAD_VERSION = 1
 RELAY_PAIRING_PAYLOAD_TYPE = "xj3relay"
+# ---- M2.4 任务①（2026-11-01）：6 位数字配对码（云端暂存，手机输入取载荷）----
+# 码=TTL 300s 一次性消费；云端不可达降级 pair_code=None 二维码照旧。
+RELAY_PAIR_ADMIN_SALT = "PAIR-ADMIN"   # 管理令牌 salt（镜像 _dev/relay/server.py
+                                       # PAIR_ADMIN_SALT——测试锚双断言防漂移）
+RELAY_PAIR_CODE_HTTP_TIMEOUT = 6.0     # 云端暂存 POST 超时（不可达快速降级）
+
+
+def _generate_pair_code():
+    """6 位数字配对码（secrets 均匀采样 0..999999，前导零允许——队长契约）。"""
+    import secrets as _secrets
+    return "%06d" % _secrets.randbelow(1000000)
+
+
+def _pair_code_post_json(url, body, headers, ssl_ctx, timeout):
+    """薄运输层：POST JSON → (status, parsed_json)；网络/解析异常向上抛。
+
+    独立成函数 = 测试 mock 锚（tests/test_relay_pairing.py mock 云侧零网络）。
+    """
+    import json as _json
+    import urllib.request as _urllib_request
+    req = _urllib_request.Request(url, data=_json.dumps(body).encode("utf-8"),
+                                  headers=headers, method="POST")
+    with _urllib_request.urlopen(req, context=ssl_ctx, timeout=timeout) as resp:
+        return resp.status, _json.loads(resp.read().decode("utf-8"))
+
+
+def _push_pair_code_to_cloud(env, ws_url, secret, payload):
+    """把配对载荷暂存云端 /pair/<6位码>（M2.4 任务①）。成功返回码字符串。
+
+    流程：生成 6 位码 → 管理令牌=SHA256(secret||PAIR-ADMIN)（云侧 server.py
+    token_matches 同口径）→ wss://→https:// 拼 POST 地址 → CA=XIAOJU3_TUNNEL_
+    CAFILE（缺省 <根>/_dev/relay/cloud/relay_cert.pem，tunnel_client cafile
+    同款信任锚）→ POST。任何失败抛异常由调用方降级（pair_code=None 不阻塞）。
+    """
+    import ssl as _ssl
+    import tunnel_client   # 与 /api/relay/pairing 主流程同一条延迟导入链
+    code = _generate_pair_code()
+    admin_token = tunnel_client.derive_register_token(secret, RELAY_PAIR_ADMIN_SALT)
+    https_url = re.sub(r"(?i)^wss://", "https://", ws_url.rstrip("/")) \
+        + "/pair/" + code
+    headers = {"Content-Type": "application/json", "X-Relay-Token": admin_token}
+    ssl_ctx = None
+    if https_url.startswith("https://"):
+        cafile = env.get("XIAOJU3_TUNNEL_CAFILE") or os.path.join(
+            tunnel_client._ROOT, "_dev", "relay", "cloud", "relay_cert.pem")
+        ssl_ctx = _ssl.create_default_context(cafile=cafile)
+        ssl_ctx.check_hostname = False   # IP 直连自签：信任锚=cafile 文件本身
+    status, resp = _pair_code_post_json(https_url, payload, headers, ssl_ctx,
+                                        RELAY_PAIR_CODE_HTTP_TIMEOUT)
+    if status != 200 or not (isinstance(resp, dict) and resp.get("ok")):
+        raise ValueError("云端 /pair 暂存被拒: status=%s resp=%r" % (status, resp))
+    return code
 
 
 @app.route('/api/relay/pairing')
 def api_relay_pairing():
-    """中继配对二维码载荷（M2.2 任务①）。
+    """中继配对二维码载荷 + 6 位配对码（M2.2 任务① + M2.4 任务①）。
 
     签发流程：读 master_secret（XIAOJU3_TUNNEL_SECRET 指向的文件，缺省
     <仓库根>/_dev/relay/secret.key——与云中继服务器同源）→ 签发
@@ -168,11 +220,17 @@ def api_relay_pairing():
     派生无状态，服务器端 token_matches 对任何历史签发对恒通过——同编号
     同 token 幂等）。
 
+    M2.4 增量：载荷组好后另生成 6 位数字码（前导零允许）POST 云端
+    /pair/<code> 暂存（TTL 300s 一次性消费），响应 data 加 pair_code 字段；
+    云端不可达/拒绝 → pair_code=None 且二维码载荷七字段照旧（降级不阻塞——
+    二维码路径零改动）。QR 载荷仍=七字段（前端剥离 pair_code 后再编 QR）。
+
     🔴 安全：master_secret 与 relay_crypto 内部字段绝不进响应——返回体只含
-    载荷七字段；token 只在后端算（密钥永不进前端）。
+    载荷七字段 + pair_code；token 只在后端算（密钥永不进前端）。
 
     绝不 500（collab 端点先例）：全包 try——secret 缺失/损坏等一切异常
-    → 503 + 中文人话 error，前端显示原因不白块。
+    → 503 + 中文人话 error，前端显示原因不白块（云端暂存失败不在 503 之列，
+    走 pair_code=None 降级）。
     """
     import secrets as _secrets
     try:
@@ -192,7 +250,16 @@ def api_relay_pairing():
                    "url": url, "account": account,
                    "device_id": device_id, "token": token,
                    "fp": RELAY_SERVER_CERT_FP}
-        return jsonify({"code": 200, "data": payload})
+        # —— M2.4: 云端暂存 6 位码（失败降级 pair_code=None，二维码照旧）——
+        pair_code = None
+        try:
+            pair_code = _push_pair_code_to_cloud(env, url, secret, payload)
+        except Exception as push_err:
+            print("[relay-pairing] 云端 /pair 暂存降级（pair_code=None，"
+                  "二维码照旧）: %r" % push_err)
+        data = dict(payload)
+        data["pair_code"] = pair_code
+        return jsonify({"code": 200, "data": data})
     except Exception as e:
         return jsonify({"code": 503,
                         "error": "中继配对信息生成失败（%s）——请检查电脑端 "
