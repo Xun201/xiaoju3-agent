@@ -79,7 +79,7 @@ class RelayKeyGuardAnchorTests(unittest.TestCase):
     def test_relay_switch_writes_then_reload(self):
         """切换规则（零断层写死）：保存钮=双键落盘后 location.reload() 一次性
         重拉历史——写键必须先于 reload（顺序锚），杜绝热切双态混跑。"""
-        section = _span(self.js, "function renderRelaySection() {", "installTransportFetch();")
+        section = _span(self.js, "function renderRelaySection(inGate) {", "installTransportFetch();")
         save = _span(section, "saveBtn.addEventListener('click', function () {",
                      "var meta = el('div', 'panel-hint',")
         set_on = save.index("localStorage.setItem('xj3_relay_on'")
@@ -190,7 +190,7 @@ class SodiumFallbackAnchorTests(unittest.TestCase):
 
     def test_settings_controls_disabled_when_dead(self):
         """设置面板：sodiumOk===false → 开关/地址/保存钮全置灰+提示（不白屏）。"""
-        section = _span(self.js, "function renderRelaySection() {", "installTransportFetch();")
+        section = _span(self.js, "function renderRelaySection(inGate) {", "installTransportFetch();")
         code = _code_only(section)
         for token in ("chk.disabled = true", "urlInput.disabled = true",
                       "saveBtn.disabled = true", "中继初始化失败，已停用"):
@@ -255,12 +255,12 @@ class DegradeAnchorTests(unittest.TestCase):
 
 
 class VersionTripletAnchorTests(unittest.TestCase):
-    """版本号三件套：versionCode 7 / versionName 2.4.0-m2 / APK 交付名。"""
+    """版本号三件套：versionCode 8 / versionName 2.4.1-m2fix / APK 交付名。"""
 
     def test_gradle_version_triplet(self):
         gradle = _read("android_app", "android", "app", "build.gradle")
-        self.assertIn("versionCode 7", gradle)
-        self.assertIn('versionName "2.4.0-m2"', gradle)
+        self.assertIn("versionCode 8", gradle)
+        self.assertIn('versionName "2.4.1-m2fix"', gradle)
 
 
 # ---------------------------------------------------------------------------

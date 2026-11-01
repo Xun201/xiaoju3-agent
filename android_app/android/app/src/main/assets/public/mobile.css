@@ -118,6 +118,14 @@ button:disabled { cursor: default; }
     font-weight: 500;
 }
 
+/* M2 中继状态横幅：蓝紫底与失联橙区分（隧道状态≠主机失联）；叠在连接横幅
+   之下（+连接横幅高度，避免双横幅互相遮挡） */
+.conn-banner--relay {
+    top: calc(46px + env(safe-area-inset-top, 0px));
+    background: #3b4a9f;
+    z-index: 69;
+}
+
 /* ---------- 消息流：flex:1 独立滚动 ---------- */
 .stream-wrap {
     flex: 1;
@@ -601,6 +609,102 @@ button:disabled { cursor: default; }
 @keyframes mic-pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.25; }
+}
+
+/* ==================== M2.1 扫码全屏（体验对齐微信/支付宝，2026-11-01 队长令） ====================
+ * 配对门「扫码连接」点开的全屏扫码器：识别层（getUserMedia+BarcodeDetector）
+ * 在 mobile.js 零改动，本块只管皮——全屏黑底+video 铺满+顶部白字+右上角 X+
+ * 四角取景框（仪式感）。z-index 99999=全应用最高（盖过配对门 9999）。 */
+.pair-scan {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    background: #000;
+}
+.pair-scan__video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;               /* 铺满全屏（微信同款裁切） */
+    display: block;
+    background: #000;
+}
+.pair-scan__top {
+    position: absolute;
+    top: calc(18px + env(safe-area-inset-top, 0px));
+    left: 0;
+    right: 0;
+    text-align: center;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+}
+.pair-scan__close {
+    position: absolute;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: 12px;
+    width: 40px;                     /* 触控目标 ≥40px */
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.45);
+    border: none;
+    border-radius: 50%;
+    color: #fff;
+}
+.pair-scan__frame {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(72vw, 300px);
+    height: min(72vw, 300px);
+    border-radius: 14px;
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);   /* 框外压暗（取景仪式感） */
+    pointer-events: none;
+}
+.pair-scan__corner {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    border: 3px solid #fff;
+}
+.pair-scan__corner--tl { left: -1px;  top: -1px;    border-right: none;  border-bottom: none;  border-radius: 14px 0 0 0; }
+.pair-scan__corner--tr { right: -1px; top: -1px;    border-left: none;   border-bottom: none;  border-radius: 0 14px 0 0; }
+.pair-scan__corner--bl { left: -1px;  bottom: -1px; border-right: none;  border-top: none;     border-radius: 0 0 0 14px; }
+.pair-scan__corner--br { right: -1px; bottom: -1px; border-left: none;   border-top: none;     border-radius: 0 0 14px 0; }
+.pair-scan__beam {
+    position: absolute;
+    left: 8%;
+    right: 8%;
+    top: 10%;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, #7db3ff, transparent);
+    animation: pair-scan-beam 2.2s ease-in-out infinite;
+}
+@keyframes pair-scan-beam {
+    0%, 100% { top: 10%; }
+    50%      { top: calc(90% - 2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .pair-scan__beam { animation: none; }
+}
+.pair-scan__hint {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: calc(14% + env(safe-area-inset-bottom, 0px));
+    text-align: center;
+    color: #e5e7eb;
+    font-size: 13px;
+    line-height: 1.6;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
 }
 
 /* ==================== 能力分级门控（2026-10-31 队长指令：L2/L0 自适应降级） ====================
