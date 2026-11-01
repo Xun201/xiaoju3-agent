@@ -791,14 +791,38 @@
         showPairGate();
     }
     function pairGateCloseOnRelayUp() {
-        /* M2.1（L2）：中继隧道一旦可用（relayUsable）=探活/历史/发送全能
-         * 走隧道，主界面能力齐备——配对门自动关闭进主界面。典型场景：用户
-         * 在门内保存中继配置→reload→隧道握手完成那一瞬（wave_ack 分支调
-         * 用此处）。门不存在时=无操作（幂等）。 */
+        /* M2.1（L2）：中继隧道一旦可用=探活/历史/发送全能走隧道，
+         * 配对门自动关闭进主界面。
+         * M2.10.6 队长令：历史未渲染完不许关门——如果渲染失败，门保留
+         * 并显示红字错误（绝不门关了底下白屏）。 */
         if (!relayUsable()) { return; }
         var gate = document.getElementById('mPairGate');
         if (gate) {
-            pairGateDismissed = true;   /* 门已自动通过，周期探活不再弹回 */
+            /* 检查历史是否已渲染（mStream 有子节点） */
+            var s = document.getElementById('mStream');
+            if (s && s.children.length === 0 && !historyLoaded) {
+                console.warn('[pairGate] 隧道通了但历史未渲染——延迟 2s 再关门');
+                setTimeout(function () {
+                    var s2 = document.getElementById('mStream');
+                    if (s2 && s2.children.length > 0) {
+                        pairGateDismissed = true;
+                        gate.remove();
+                    } else {
+                        console.error('[pairGate] 2s 后历史仍未渲染——门保留+红字提示');
+                        var err = gate.querySelector('.pair-gate-error');
+                        if (!err) {
+                            err = document.createElement('div');
+                            err.className = 'pair-gate-error';
+                            err.style.cssText = 'color:#ef4444;font-size:13px;'
+                                + 'padding:8px;margin-top:8px;text-align:center;';
+                            gate.querySelector('.pair-card').appendChild(err);
+                        }
+                        err.textContent = '⚠ 连接成功但聊天记录加载失败——请截图 vConsole Log 面板';
+                    }
+                }, 2000);
+                return;
+            }
+            pairGateDismissed = true;
             gate.remove();
         }
     }
@@ -2298,13 +2322,16 @@
          * 直接 fire-and-forget 发 history 请求，拿到 200 立刻渲染 DOM。 */
         historyLoading = true;
         var histTimeout = setTimeout(function () { historyLoading = false; }, 8000);
-        fetch(BASE + '/api/history').then(function (r) { return r.json(); })
+        fetch(BASE + '/api/history').then(function (r) {
+                console.log('[history] HTTP 状态:', r.status, 'ok:', r.ok, '有json:', typeof r.json);
+                return r.json();
+            })
             .then(function (res) {
                 historyLoading = false;
                 console.log('[history] 响应:', JSON.stringify(res).substring(0, 200),
                             '| code=' + (res && res.code), '| data=' + !!res, '| messages=' + (res && res.data && res.data.messages ? res.data.messages.length : 'N/A'));
                 if (!res || res.code !== 200 || !res.data || !res.data.messages) {
-                    console.warn('[history] 判据不符——不渲染（code=' + (res && res.code) + ' hasData=' + !!res + '）');
+                    console.warn('[history] 判据不符——不渲染（code=' + (res && res.code) + '）');
                     return;
                 }
                 historyLoaded = true;
@@ -2314,15 +2341,46 @@
                 var start = Math.max(0, n - HIST_PAGE_SIZE);
                 historyRendered = n - start;
                 var frag = document.createDocumentFragment();
-                if (start > 0) { frag.appendChild(buildHistMoreBtn(start)); }   /* 未渲染余量=start */
+                if (start > 0) { frag.appendChild(buildHistMoreBtn(start)); }
                 for (var i = start; i < n; i++) { frag.appendChild(histRowEl(historyAll[i])); }
                 var s = streamEl();
-                if (!s) { return; }
-                if (s.firstChild) { s.insertBefore(frag, s.firstChild); }   /* 已有消息（草稿补发先行）→历史垫底 */
+                if (!s) {
+                    /* M2.10.6 队长令：streamEl 为 null 也不能静默——暴力找容器 */
+                    console.error('[history] streamEl()=null！mStream 不在 DOM？尝试 querySelector 兜底');
+                    s = document.querySelector('#mStream') || document.querySelector('.stream')
+                        || document.querySelector('main');
+                    if (!s) {
+                        console.error('[history] 所有容器选择器均 null——DOM 结构异常');
+                        return;
+                    }
+                    console.log('[history] 兜底容器找到:', s.tagName, s.id || s.className);
+                }
+                if (s.firstChild) { s.insertBefore(frag, s.firstChild); }
                 else { s.appendChild(frag); }
                 followIfPinned();
+                console.log('[history] 渲染完成：' + historyRendered + ' 条已插入 DOM，容器子节点=' + s.children.length);
             })
-            .catch(function () { historyLoading = false; /* 历史失败不阻塞主流程（探活横幅已示警） */ });
+            .catch(function (err) {
+                historyLoading = false;
+                /* M2.10.6 队长令：catch 绝不静默——打出完整错误+暴力兜底 */
+                console.error('[history] 渲染异常：', err && err.message ? err.message : String(err),
+                              err && err.stack ? '\n' + String(err.stack).substring(0, 400) : '');
+                /* 暴力兜底：如果拿到了数据但正常渲染失败，用 innerHTML 硬塞 */
+                if (historyAll && historyAll.length > 0) {
+                    var s2 = document.getElementById('mStream');
+                    if (s2 && s2.children.length === 0) {
+                        console.warn('[history] 暴力兜底：innerHTML 硬塞第一句');
+                        var first = historyAll[historyAll.length - 1];
+                        var who = first && first.role === 'user' ? '你' : '小橘';
+                        var txt = (first && first.content || '').substring(0, 100);
+                        s2.innerHTML = '<div style="padding:12px;margin:8px;border-radius:12px;'
+                            + 'background:' + (who === '你' ? '#e0e7ff' : '#f0fdf4') + '">'
+                            + '<b>' + who + '：</b>' + txt + '</div>'
+                            + '<div style="text-align:center;color:#9ca3af;font-size:12px;padding:8px">'
+                            + '⚠ 渲染异常，已暴力兜底显示最后一条（共' + historyAll.length + '条）</div>';
+                    }
+                }
+            });
     }
 
     function loadEarlierHistory() {
