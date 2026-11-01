@@ -1062,15 +1062,15 @@
         wsSend({ type: 'signal', to: peer, signal_type: 'wave',
                  payload: { pk: u8ToB64(RELAY.identityPk), fp: RELAY.fp,
                             hello: RELAY.deviceId + ' 请求加密会话' } });
-        /* 招手无人应（PC 未回 wave_ack）：20s 重招，最多 3 轮后静默待 presence */
-        if (RELAY.waveRetry === undefined) { RELAY.waveRetry = 0; }
-        if (RELAY.waveRetry < 3) {
-            RELAY.waveRetry += 1;
-            clearTimeout(RELAY.waveTimer);
-            RELAY.waveTimer = setTimeout(function () {
-                if (RELAY.on && RELAY.state !== 'up' && RELAY.ws) { relayWaveTo(peer); }
-            }, 20000);
-        }
+        /* M2.10.5 队长令：wave_ack 5 秒无回应→显示"等待电脑上线"+持续重试
+         * （原 20s×3 轮后静默——PC 隧道下线时手机无声死掉=配对门反复弹） */
+        clearTimeout(RELAY.waveTimer);
+        RELAY.waveTimer = setTimeout(function () {
+            if (RELAY.on && RELAY.state !== 'up' && RELAY.ws) {
+                relayBanner('正在等待电脑上线…（电脑端小橘需保持运行）');
+                relayWaveTo(peer);   /* 持续重招，不限次数 */
+            }
+        }, 5000);
     }
 
     function relayHandleData(frame) {
