@@ -338,9 +338,17 @@
      * 体感即"永久离线"。本节按 22b0d12 既有形态回迁：扫码主路径
      * （getUserMedia 后摄+BarcodeDetector）+手输折叠兜底+xiaoju3://connect
      * 载荷解析+逐候选探活（XJ3Net.probeBase 唯一实现，首个 ok 落键重载）。
-     * jsQR 逐帧兜底未回迁：mobile.html 全内联零外部脚本（打包纪律），
-     * 安卓 System WebView 现代版本 BarcodeDetector 原生可用；缺席时
-     * 明示走手动输入，不装死。 */
+     * M2.3 扫码修复（2026-11-01 队长真机两码全灭实锤，识别层开放重修）：
+     * ① jsQR 1.4.0 兜底回迁内联（_dev/js/jsQR.js 经 m2_build_mobile.py 内联
+     *    段 0.5，全内联零外链纪律不变）——BarcodeDetector 在无 GMS 的国产
+     *    WebView 常缺席，缺席即全灭是本次主根因；
+     * ② 双引擎串联保留（BarcodeDetector 有则先→同帧 jsQR 兜底，谁先命中
+     *    谁出货）——console.js:22b0d12 既有结构回归；
+     * ③ 相机流约束升格 1280x720 下限+1920 ideal+后摄（逐级放宽防过约束）；
+     * ④ 解码画布=视频原生帧整帧（长边 cap 1280 只降不升），与 CSS 显示
+     *    几何（object-fit:cover）完全解耦；
+     * ⑤ 相册兜底（微信同款）：右下角【相册】→ file input → 同一双引擎
+     *    解码 → 命中走既有分发（xj3relay/xiaoju3://connect 两分支零改动）。 */
     function parsePairingPayload(text) {
         /* 解析二维码载荷：xiaoju3://connect?ips=a,b&port=5003（新）/
          * http://ip:port 直填（兼容手输）。返回候选 base 列表。 */
@@ -423,14 +431,32 @@
         var hint = document.createElement('div');
         hint.className = 'pair-scan__hint';
         hint.textContent = '打开后请稍候——首次会请求相机权限';
+        /* M2.3 相册兜底（微信同款）：右下角【相册】按钮 + 隐藏 file input——
+         * 相机识别不了/二维码在截图里时，从相册选图走同一双引擎解码。 */
+        var albumBtn = document.createElement('button');
+        albumBtn.type = 'button';
+        albumBtn.className = 'pair-scan__album';
+        albumBtn.setAttribute('aria-label', '从相册识别二维码');
+        albumBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" '
+            + 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            + 'stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" '
+            + 'height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>'
+            + '<path d="M21 15l-5-5L5 21"/></svg><span>相册</span>';
+        var albumInput = document.createElement('input');
+        albumInput.type = 'file';
+        albumInput.accept = 'image/*';
+        albumInput.style.display = 'none';
         overlay.appendChild(video);
         overlay.appendChild(frame);
         overlay.appendChild(topHint);
         overlay.appendChild(closeBtn);
         overlay.appendChild(hint);
+        overlay.appendChild(albumBtn);
+        overlay.appendChild(albumInput);
         document.body.appendChild(overlay);
         var stopped = false;
         var streamRef = null;
+        var SCAN_MAX_EDGE = 1280;   /* 解码画布长边上限（整帧、只降不升） */
         function stop() {
             stopped = true;
             if (streamRef) { streamRef.getTracks().forEach(function (t) { t.stop(); }); }
@@ -440,8 +466,8 @@
         function onDecode(text) {
             if (stopped) { return; }
             /* M2.2 派发层只加这一优先分支：xj3relay 中继码→领养四键自动
-             * 开启（识别层 getUserMedia+BarcodeDetector 一行不动）；其余
-             * 形态走既有 parsePairingPayload 局域网码链（零改动）。 */
+             * 开启；其余形态走既有 parsePairingPayload 局域网码链（零改动）。
+             * M2.3 识别层重修，本派发层结构保持不变。 */
             if (adoptRelayPayload(text)) { stop(); return; }
             var candidates = parsePairingPayload(text);
             if (candidates.length) {
@@ -451,44 +477,131 @@
                 hint.textContent = '二维码不是小橘的配对码，请重试';
             }
         }
+        /* 双引擎（M2.3 回迁）：BarcodeDetector 有则先（原生快），无论其
+         * 存在与否同帧必试 jsQR（纯 JS，无 GMS 依赖）——谁先命中谁出货。
+         * 实时视频帧与相册图共用本入口，两路径行为一致。 */
+        var Detector = window.BarcodeDetector || null;
+        var detectorRef = null;
+        if (Detector) {
+            try { detectorRef = new Detector({ formats: ['qr_code'] }); }
+            catch (e) { detectorRef = null; }
+        }
+        function decodeCanvas(cv, cb) {
+            var done = false;
+            function finish(t) { if (!done) { done = true; cb(t); } }
+            function jsqrPass() {
+                if (typeof jsQR !== 'function') { finish(null); return; }
+                try {
+                    var c2 = cv.getContext('2d', { willReadFrequently: true });
+                    var d = c2.getImageData(0, 0, cv.width, cv.height);
+                    var found = jsQR(d.data, d.width, d.height);
+                    finish(found && found.data ? found.data : null);
+                } catch (e) { finish(null); }
+            }
+            if (detectorRef) {
+                try {
+                    detectorRef.detect(cv).then(function (bars) {
+                        var t = bars && bars.length ? bars[0].rawValue : null;
+                        if (t) { finish(t); return; }
+                        jsqrPass();
+                    }).catch(function () { jsqrPass(); });
+                    return;
+                } catch (e) { /* 同步炸（个别 WebView 实现）→ 落 jsQR */ }
+            }
+            jsqrPass();
+        }
+        function decodeImageFile(file) {
+            /* 相册兜底解码路径：file → Image → 解码画布（同一 SCAN_MAX_EDGE
+             * cap 1280）→ decodeCanvas 双引擎 → 命中走 onDecode 既有分发。 */
+            if (!file) { return; }
+            hint.textContent = '正在识别相册图片…';
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            function fail(msg) {
+                URL.revokeObjectURL(url);
+                hint.textContent = msg;
+            }
+            img.onload = function () {
+                try {
+                    var w = img.naturalWidth, h = img.naturalHeight;
+                    var scale = Math.min(1, SCAN_MAX_EDGE / Math.max(w, h));
+                    var cv = document.createElement('canvas');
+                    cv.width = Math.max(1, Math.round(w * scale));
+                    cv.height = Math.max(1, Math.round(h * scale));
+                    cv.getContext('2d', { willReadFrequently: true })
+                        .drawImage(img, 0, 0, cv.width, cv.height);
+                    decodeCanvas(cv, function (text) {
+                        URL.revokeObjectURL(url);
+                        if (text) { onDecode(text); return; }
+                        hint.textContent = '相册图片里没找到小橘的配对码，请换一张';
+                    });
+                } catch (e) { fail('相册图片读取失败，请换一张'); }
+            };
+            img.onerror = function () { fail('相册图片读取失败，请换一张'); };
+            img.src = url;
+        }
+        albumBtn.addEventListener('click', function () { albumInput.click(); });
+        albumInput.addEventListener('change', function () {
+            var f = albumInput.files && albumInput.files[0];
+            albumInput.value = '';   /* 清值=同名重选可再触发 change */
+            decodeImageFile(f);
+        });
         function run() {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                hint.textContent = '此设备不支持相机，请手动输入地址';
+                hint.textContent = '此设备不支持相机，请用相册或手动输入';
                 return;
             }
+            /* 相机流约束（M2.3）：1280x720 下限+1920x1080 ideal+后摄——
+             * 无分辨率请求时 WebView 默认给 640x480 级低清流，密集中继码
+             * 模块糊成一团；逐级放宽防个别设备过约束直接失败。 */
             navigator.mediaDevices.getUserMedia(
-                { video: { facingMode: 'environment' }, audio: false })
+                { video: { facingMode: 'environment',
+                           width: { min: 1280, ideal: 1920 },
+                           height: { min: 720, ideal: 1080 } }, audio: false })
+                .catch(function () {
+                    return navigator.mediaDevices.getUserMedia(
+                        { video: { facingMode: 'environment' }, audio: false });
+                })
+                .catch(function () {
+                    return navigator.mediaDevices.getUserMedia(
+                        { video: true, audio: false });
+                })
                 .then(function (s) {
                     streamRef = s;
                     video.srcObject = s;
                     return video.play();
                 })
                 .then(function () {
-                    var Detector = window.BarcodeDetector || null;
-                    var detector = null;
-                    if (Detector) {
-                        try { detector = new Detector({ formats: ['qr_code'] }); }
-                        catch (e) { detector = null; }
-                    }
-                    if (!detector) {
-                        hint.textContent = '此 WebView 不支持扫码识别，请手动输入地址';
+                    if (!detectorRef && typeof jsQR !== 'function') {
+                        hint.textContent = '此 WebView 不支持扫码识别，请用相册或手动输入';
                         return;
                     }
+                    var canvas = document.createElement('canvas');
+                    var ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    hint.textContent = '相机已就绪（' + (video.videoWidth || '?')
+                        + '×' + (video.videoHeight || '?') + '），对准二维码';
                     (function loop() {
                         if (stopped) { return; }
-                        if (video.readyState >= 2) {
-                            detector.detect(video).then(function (bars) {
-                                var text = bars && bars.length ? bars[0].rawValue : null;
+                        if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+                            /* 解码画布=视频原生帧整帧（长边 cap 1280，只降不升），
+                             * 坐标零 CSS 参与——object-fit:cover 只改显示不改帧，
+                             * 解码循环与 UI 容器几何完全解耦。 */
+                            var w = video.videoWidth, h = video.videoHeight;
+                            var scale = Math.min(1, SCAN_MAX_EDGE / Math.max(w, h));
+                            canvas.width = Math.max(1, Math.round(w * scale));
+                            canvas.height = Math.max(1, Math.round(h * scale));
+                            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                            decodeCanvas(canvas, function (text) {
                                 if (text) { onDecode(text); return; }
                                 setTimeout(loop, 180);
-                            }).catch(function () { setTimeout(loop, 180); });
+                            });
                             return;
                         }
                         setTimeout(loop, 180);
                     })();
                 })
                 .catch(function () {
-                    hint.textContent = '相机打开失败（权限未授予）——请用手动输入';
+                    hint.textContent = '相机打开失败（权限未授予）——可用相册或手动输入';
                 });
         }
         run();

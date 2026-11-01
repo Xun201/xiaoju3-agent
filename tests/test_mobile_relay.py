@@ -255,13 +255,13 @@ class DegradeAnchorTests(unittest.TestCase):
 
 
 class VersionTripletAnchorTests(unittest.TestCase):
-    """版本号三件套：versionCode 10 / versionName 2.4.3-qrpair（M2.2 扫码
-    绑定中继批；2.4.2-syncfix/v9 期间此锚曾陈旧失守，本批随构建同步钉牢）。"""
+    """版本号三件套：versionCode 11 / versionName 2.4.4-scanfix（M2.3 扫码
+    修复批；2.4.2-syncfix/v9 期间此锚曾陈旧失守，每批随构建同步钉牢）。"""
 
     def test_gradle_version_triplet(self):
         gradle = _read("android_app", "android", "app", "build.gradle")
-        self.assertIn("versionCode 10", gradle)
-        self.assertIn('versionName "2.4.3-qrpair"', gradle)
+        self.assertIn("versionCode 11", gradle)
+        self.assertIn('versionName "2.4.4-scanfix"', gradle)
 
 
 # ---------------------------------------------------------------------------

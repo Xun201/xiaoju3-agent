@@ -706,6 +706,24 @@ button:disabled { cursor: default; }
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
     pointer-events: none;
 }
+.pair-scan__album {                  /* M2.3 相册兜底（微信同款右下角入口） */
+    position: absolute;
+    right: 20px;
+    bottom: calc(4% + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 12px 20px;
+    min-height: 44px;                /* 触控目标 ≥44px */
+    background: rgba(15, 23, 42, 0.55);
+    border: none;
+    border-radius: 999px;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+}
 
 /* ==================== 能力分级门控（2026-10-31 队长指令：L2/L0 自适应降级） ====================
  * 纯手机端（探活不可达，body 能力属性=降级态）：隐藏"没有电脑根本用不了"的

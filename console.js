@@ -7416,10 +7416,15 @@ var qrcode = function() {
     function renderPairQr(payloadText, boxEl, cellSize) {
         // 复用 vendored qrcode-generator（库区既在，不新引依赖）；
         // 密集码（JSON 载荷）由 svg 自适应宽度兜底防溢出。
-        const qr = qrcode(0, 'M');
+        // M2.3 扫码修复强化（2026-11-01 队长真机两码扫不出实锤）：
+        // 纠错级 M→H（手机斜拍/屏幕摩尔纹可救回 30% 码面）+静区 margin
+        // 2→4 模块（QR 规范静区=4 模块，不足时解码器定位图形被背景吃掉）；
+        // 展示宽度 240→320px（模块物理尺寸+33%）。qrcode-generator 原生
+        // 支持 'L'/'M'/'Q'/'H' 四级（库区 QRErrorCorrectionLevel），无需换库。
+        const qr = qrcode(0, 'H');
         qr.addData(payloadText);
         qr.make();
-        boxEl.innerHTML = qr.createSvgTag({ cellSize: cellSize, margin: 2 });
+        boxEl.innerHTML = qr.createSvgTag({ cellSize: cellSize, margin: 4 });
         const svgEl = boxEl.querySelector('svg');
         if (svgEl) {
             svgEl.style.width = '100%';
@@ -7448,7 +7453,7 @@ var qrcode = function() {
         card.appendChild(msgEl);
         card.appendChild(makePairSectionLabel('局域网直连（同一 WiFi / Tailscale）'));
         const qrBox = document.createElement('div');
-        qrBox.style.cssText = 'margin:14px auto 0;width:240px;';
+        qrBox.style.cssText = 'margin:14px auto 0;width:320px;';   /* M2.3: 240→320px 模块物理尺寸+33% */
         qrBox.textContent = '加载中…';
         const ipLine = document.createElement('div');
         ipLine.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
@@ -7459,7 +7464,7 @@ var qrcode = function() {
             + 'margin:18px 0 4px;';
         const relayLabel = makePairSectionLabel('公网中继（跨网络可用）');
         const relayBox = document.createElement('div');
-        relayBox.style.cssText = 'margin:14px auto 0;width:240px;';
+        relayBox.style.cssText = 'margin:14px auto 0;width:320px;'; /* M2.3: 240→320px 模块物理尺寸+33% */
         relayBox.textContent = '加载中…';
         const relayDesc = document.createElement('div');
         relayDesc.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
