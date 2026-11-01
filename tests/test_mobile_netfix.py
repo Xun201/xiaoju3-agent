@@ -118,7 +118,7 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
     def test_guard_is_apk_only(self):
         """浏览器同源托管（/console/mobile.html）BASE='' 是合法形态——
         守卫必须 inApk() 门控，不许把网页端也拉进配对门。"""
-        for stmt in ("function loadHistory() {\n        if (historyLoaded) { return; }",
+        for stmt in ("function loadHistory() {\n        if (historyLoaded || historyLoading) { return; }",
                      "if (!BASE && inApk() && !RELAY.on) { return; }"):
             self.assertIn(stmt, self.js)
         self.assertIn("function inApk() {", self.js)

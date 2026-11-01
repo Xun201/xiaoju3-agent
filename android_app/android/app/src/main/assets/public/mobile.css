@@ -170,11 +170,12 @@ button:disabled { cursor: default; }
     color: #fff;
 }
 
-/* ---------- M2.5 思维链卡（DeepSeek 风格三态：流式→0.8s 自动折叠→手风琴） ----------
- * 头行=灰 12px（"🧠 思考中…" / "已深度思考 · 用时 X.X 秒"）+▸chevron；
- * 正文=浅灰 12px pre-wrap 流式直出（增量 append 文本节点，不整块重排）；
- * 手风琴=.think-acc grid-template-rows 0fr→1fr 过渡——布局流内展开推开
- * 下方正式回复，绝不遮挡（无 overlay/绝对定位）。 */
+/* ---------- M2.5→M2.7 思维链（队长真机截图急修：真流式直出） ----------
+ * 流式期=.think-live 浅灰小字（#9ca3af 13px）逐字直出消息流——无骨架屏/
+ * 无占位符/无折叠容器/无"思考中"头行（M2.5 骨架形态退役删除）；
+ * done 后 0.8s 收起为 .think-card 手风琴（头行"已深度思考 · 用时 X.X 秒"
+ * +▸chevron）；手风琴=.think-acc grid-template-rows 0fr→1fr 过渡——布局流
+ * 内展开推开下方正式回复，绝不遮挡（无 overlay/绝对定位）。 */
 .think-card { width: fit-content; max-width: 86%; }
 .think-toggle {
     min-height: 40px;
@@ -204,10 +205,21 @@ button:disabled { cursor: default; }
     background: var(--bg-chat);
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    font-size: 12px;               /* 浅灰推理 12px 实时直出 */
-    color: #94a3b8;                /* 浅灰（推理次文本，slate-400） */
+    font-size: 13px;               /* 浅灰推理回看块 13px（与流式直出同口径） */
+    color: #9ca3af;                /* 浅灰（推理次文本，gray-400 队长拍板色） */
     line-height: 1.6;
     white-space: pre-wrap;         /* 流式文本按原样换行 */
+    word-break: break-word;
+}
+/* M2.7⑧ 真流式直出层：think 帧内容逐字 append 的唯一容器——浅灰小字
+ * (#9ca3af 13px) pre-wrap，无卡片壳无折叠，裸贴消息流。 */
+.think-live {
+    width: fit-content;
+    max-width: 86%;
+    font-size: 13px;
+    color: #9ca3af;
+    line-height: 1.6;
+    white-space: pre-wrap;
     word-break: break-word;
 }
 
@@ -445,21 +457,9 @@ button:disabled { cursor: default; }
     .stream { padding-top: 12px; }
 }
 
-/* ==================== MA2 流式态补强（think 骨架/错误气泡/来源标签/HITL 结果；
- * M2.5：骨架改 div 形态挂在 .think-stream 内，think-line 列表形态退役） ==================== */
-.think-skeleton {
-    height: 12px;
-    border-radius: 6px;
-    background: linear-gradient(90deg, #eceff4 25%, #f6f8fb 50%, #eceff4 75%);
-    background-size: 200% 100%;
-    animation: think-pulse 1.2s ease-in-out infinite;
-    margin: 6px 0;
-}
-.think-skeleton:last-child { width: 72%; }
-@keyframes think-pulse {
-    0% { background-position: 200% 0; }
-    100% { background-position: -200% 0; }
-}
+/* ==================== MA2 流式态补强（错误气泡/来源标签/HITL 结果）。
+ * M2.7⑧：think 骨架屏样式整块退役删除（队长真机截图急修——流式期绝不
+ * 出现任何占位结构，think 帧逐字直出 .think-live 浅灰小字）。 ==================== */
 .bubble--error {
     border: 1px solid rgba(220, 38, 38, 0.25);
     background: #fef2f2;
@@ -637,6 +637,64 @@ button:disabled { cursor: default; }
     background: var(--bg-drawer);
     color: var(--primary);
 }
+
+/* ==================== M2.7⑥ 待办手势（队长令：左滑删除/右滑完成） ====================
+ * .todo-swipe=手势包装层（定位壳+overflow 裁剪）；hint 层垫底随滑动渐显
+ * （左=红删除/右=绿完成）；行本体跟手 translateX（阻尼封顶），松手提交
+ * 或弹回。与既有抽屉动画协同：is-dropping/is-landing 不变，另增
+ * is-deleting（左滑出+淡出）。 */
+.todo-swipe {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-btn);
+    margin: 6px 0;
+}
+.todo-swipe .todo-row {
+    margin: 0;
+    width: 100%;
+    position: relative;
+    z-index: 1;
+    background: var(--bg-drawer);
+}
+.todo-swipe-hint {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 18px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #fff;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+.todo-swipe-hint--del { justify-content: flex-start; background: var(--danger); }
+.todo-swipe-hint--done { justify-content: flex-end; background: var(--ok); }
+.todo-swipe.is-swipe-del .todo-swipe-hint--del,
+.todo-swipe.is-swipe-done .todo-swipe-hint--done { opacity: 1; }
+.todo-swipe .todo-row.is-deleting {
+    opacity: 0;
+    transform: translateX(-64%) scale(0.98);
+    transition: transform 0.18s ease, opacity 0.18s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .todo-swipe .todo-row.is-deleting { transition: none; }
+}
+
+/* ==================== M2.7⑤ 历史分页（加载更早按钮） ==================== */
+.hist-more-row { justify-content: center; }
+.hist-more-btn {
+    min-height: 40px;
+    padding: 0 18px;
+    border: 1px dashed var(--border);
+    border-radius: 999px;
+    background: var(--bg-drawer);
+    color: var(--text-2);
+    font-size: 13px;
+}
+.hist-more-btn:active { transform: scale(0.97); }
 
 /* 吐司（轻提示）：z 最高，底部悬浮不挡输入条 */
 .toast {

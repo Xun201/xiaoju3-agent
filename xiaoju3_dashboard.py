@@ -57,6 +57,7 @@
 三接口按文档 §9.1 口径均无鉴权（X-API-Key 门禁为规划项 🔜）。
 """
 import glob
+import functools
 import logging
 import os
 import sys
@@ -75,7 +76,7 @@ import paths  # 双根路径锚（方案 §1）：资源根=静态托管基准�
 import vision_tools  # 仅用 preheat_openai_async（拍板①）；随 main→tools 链已加载，零额外开销
 import psutil
 import requests
-from flask import Flask, Response, jsonify, render_template_string, request, send_from_directory
+from flask import Flask, Response, g, jsonify, render_template_string, request, send_from_directory
 
 from agent_state.state_manager import state_manager  # 待办清单存储（2026-10-04）
 import brain  # 流式路由用 brain.smart_ask_stream（C2）；同步链仍用下方 smart_ask 具名导入
@@ -97,6 +98,131 @@ except Exception:
     pass
 
 app = Flask(__name__)
+
+
+# ==================== M2.7 V1：中继来源识别与收紧（2026-11-01 队长榫卯裁决） ====================
+# ①桥接打标：tunnel_client.handle_http_op 是 X-XJ3-Via: relay 唯一注入点（密文
+# 隧道内层，手机不可伪造）；②before_request 识别打请求级标记 g.relay——
+# **只收紧不放宽**：本地/LAN 请求恒 False=行为零变化；③聊天提权/裁决指令族
+# 对 relay 来源一律 403；④高危端点族挂 _relay_forbidden（本机维持现状，LAN 信任）；
+# ⑤relay×高危词族 → 挂起队列+本机 /approve 裁决（复刻 main 儿童锁形态）。
+RELAY_VIA_HEADER = "X-XJ3-Via"   # 与 tunnel_client.RELAY_VIA_HEADER 镜像（测试锚双断言）
+RELAY_VIA_VALUE = "relay"
+
+
+@app.before_request
+def _relay_source_mark():
+    """请求级中继来源标记（V1-②）：X-XJ3-Via 精确等于 "relay" 才置 True。
+
+    只收紧不放宽——本钩子只设标记不放行任何东西；伪造头最多让伪造者自己
+    被收紧（高危端点 403），不可能换来任何放宽。"""
+    try:
+        via = (request.headers.get(RELAY_VIA_HEADER) or "").strip().lower()
+    except Exception:
+        via = ""
+    g.relay = (via == RELAY_VIA_VALUE)
+
+
+def _relay_forbidden(fn):
+    """V1-④：高危端点中继来源 403 装饰器（settings_api.get_level 同款函数顶
+    门禁范式；本机/LAN 请求维持现状——LAN 信任口径）。"""
+    @functools.wraps(fn)
+    def _relay_guard(*args, **kwargs):
+        if getattr(g, "relay", False):
+            return jsonify({"code": 403,
+                            "error": "该操作不允许来自中继连接（仅限本机/局域网）"}), 403
+        return fn(*args, **kwargs)
+    return _relay_guard
+
+
+# V1-③：提权指令族（/register //lv4_auth //sudo //coder_auth）+裁决族（/approve
+# //deny——中继不得自批挂起请求）。词边界收紧防 /registerX 误伤。
+_RELAY_ELEVATION_RE = re.compile(
+    r"^/(register|lv4_auth|sudo|coder_auth|approve|deny)(\s|$)")
+
+
+def _relay_elevation_denied(user_msg):
+    """V1-③纯判定：中继来源×提权/裁决指令族 → True（调用方回 403）。"""
+    if not getattr(g, "relay", False):
+        return False
+    return bool(_RELAY_ELEVATION_RE.match((user_msg or "").strip()))
+
+
+def _relay_elevation_403():
+    """V1-③统一回包：403+人话（绝不静默——手机端能看见原因）。"""
+    return jsonify({"code": 403,
+                    "error": "提权/裁决指令不允许来自中继连接——中继只能聊天，"
+                             "请在电脑端控制台操作"}), 403
+
+
+# ---- V1-⑤：中继高危挂起队列（复刻 main.py 儿童锁 _pending_child_requests 形态）----
+_pending_relay_requests = {}       # token -> {"message","expires"}；单队列（clear 后单槽）
+RELAY_PENDING_TTL = 300            # 5 分钟裁决窗（儿童锁 CHILD_LOCK_REQUEST_TTL 同口径）
+
+
+def _relay_pending_suspend(user_msg):
+    """中继×高危词族命中 → 挂起（单队列：新请求顶掉旧请求，儿童锁同款）。
+
+    危险词判定复用 brain._danger_cloud_hit 纯函数（删/文件/桌面/系统等族）；
+    返回挂起提示文案（调用方以单帧 done / JSON 返回，绝不执行）。"""
+    import random as _random
+    token = f"{_random.randint(0, 999999):06d}"
+    while token in _pending_relay_requests:
+        token = f"{_random.randint(0, 999999):06d}"
+    _pending_relay_requests.clear()   # 单队列：同一时刻一个请求（main.py:535 同款）
+    _pending_relay_requests[token] = {
+        "message": user_msg,
+        "expires": time.time() + RELAY_PENDING_TTL,
+    }
+    print(f"🔒 [M2.7] 中继高危请求已挂起（token={token}）：{user_msg[:60]!r}"
+          "——请在本机控制台 /approve 或 /deny 裁决")
+    try:   # 本地气泡通知（ui_events bus_reply 先例；失败仅打印不影响主链）
+        import ui_events
+        ui_events.publish("bus_reply",
+                          reply=f"🔒 中继高危请求待审批（5 分钟内有效）：{user_msg[:60]}",
+                          source="🔒 审批")
+    except Exception:
+        pass
+    return ("🔒 该操作包含高危动作，已挂起待审批——请在本机电脑端控制台发送 "
+            "/approve（批准）或 /deny（拒绝）裁决，5 分钟内有效。")
+
+
+def _relay_pending_adjudicate(user_msg):
+    """本机 /approve //deny 裁决中继挂起请求（V1-⑤；中继来源已在 chat 端 403）。
+
+    命中返回回复文本；非裁决指令或队列空返回 None（调用方继续走儿童锁等
+    既有链路——两队列互不干扰，先中继后儿童锁）。"""
+    text = (user_msg or "").strip()
+    if text not in ("/approve", "/deny"):
+        return None
+    entry = next(iter(_pending_relay_requests.values()), None) \
+        if _pending_relay_requests else None
+    if entry is None:
+        return None   # 队列空 → 让儿童锁链路接手（其自带"当前没有待确认请求"文案）
+    _pending_relay_requests.clear()   # 单队列：裁决即清空（main.handle_child_command 同款）
+    if text == "/deny":
+        print("🔒 [M2.7] 本机已拒绝中继挂起请求。")
+        return "✅ 已拒绝该中继挂起请求。"
+    if time.time() > entry["expires"]:
+        return "❌ 中继挂起请求已超时（5 分钟），已自动拒绝。"
+    msg = entry["message"]
+    print(f"🔒 [M2.7] 本机已批准中继挂起请求，以主人级执行：{msg[:60]!r}")
+    try:   # 批准=主人级代为执行（main.handle_child_command /approve 同款临时提权）
+        pm = main.permission_manager
+        prev = pm.current_level
+        try:
+            pm.current_level = "Lv.4"
+            result = smart_ask(msg, [], user_id="owner")
+        finally:
+            pm.current_level = prev
+        reply = result[0] if isinstance(result, tuple) else result
+    except Exception as e:
+        print(f"⚠️ [M2.7] 中继挂起请求执行异常: {e}")
+        return f"⚠️ 已批准但执行出错：{e}"
+    return f"✅ 已批准并执行中继请求「{msg[:40]}」：{sanitize_for_web(reply)}"
+
+
+
 
 
 def _local_lan_ips():
@@ -209,6 +335,7 @@ def _push_pair_code_to_cloud(env, ws_url, secret, payload):
 
 
 @app.route('/api/relay/pairing')
+@_relay_forbidden
 def api_relay_pairing():
     """中继配对二维码载荷 + 6 位配对码（M2.2 任务① + M2.4 任务①）。
 
@@ -279,6 +406,7 @@ def _desktop():
 
 
 @app.route('/api/desktop/record/start', methods=['POST'])
+@_relay_forbidden
 def api_desktop_record_start():
     """开始录制桌面操作（body: {name, trigger}）。"""
     payload = request.get_json(silent=True) or {}
@@ -291,6 +419,7 @@ def api_desktop_record_start():
 
 
 @app.route('/api/desktop/record/stop', methods=['POST'])
+@_relay_forbidden
 def api_desktop_record_stop():
     """停止录制并保存技能。"""
     try:
@@ -301,6 +430,7 @@ def api_desktop_record_stop():
 
 
 @app.route('/api/desktop/record/status')
+@_relay_forbidden
 def api_desktop_record_status():
     """录制状态轮询（录制中 1.5s 一次）。"""
     try:
@@ -311,6 +441,7 @@ def api_desktop_record_status():
 
 
 @app.route('/api/desktop/skills')
+@_relay_forbidden
 def api_desktop_skills():
     """技能库清单。"""
     try:
@@ -322,6 +453,7 @@ def api_desktop_skills():
 
 
 @app.route('/api/desktop/skills/run', methods=['POST'])
+@_relay_forbidden
 def api_desktop_skill_run():
     """回放技能（真实执行鼠标键盘；敏感窗口在 desktop_tools 内硬拦截）。"""
     payload = request.get_json(silent=True) or {}
@@ -871,6 +1003,7 @@ def api_history():
 
 
 @app.route("/api/history", methods=["DELETE"])
+@_relay_forbidden
 def api_history_delete():
     """清空控制台聊天历史：返回清空后的空列表结构。"""
     _clear_console_history()
@@ -979,76 +1112,151 @@ def api_todos():
     })
 
 
+# ==================== M2.7 时间戳防冲突（五雷之三，2026-11-01 秘书令+队长令） ====================
+# 双端（控制台/手机 LAN 直连）写同一条待办：写请求带 ts（客户端时钟，秒或毫秒
+# 皆可——只比较数值大小）；服务端 last-write-wins 显式化：ts 旧于已存 → 409
+# 绝不静默覆盖。无 ts（本机控制台现状调用）→ 直通维持现状。
+def _todo_lww_gate(key, body):
+    """写前门禁：body 带 ts 且 <= 已存 last-write → 409 Response；否则 None 放行。"""
+    ts = body.get("ts") if isinstance(body, dict) else None
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+        return None
+    stored = state_manager.get_meta(f"lww:{key}")
+    if stored is not None and float(stored) >= float(ts):
+        return jsonify({"code": 409,
+                        "error": "该待办已被更新的修改写过（last-write-wins），"
+                                 "请刷新最新状态后重试"}), 409
+    return None
+
+
+def _todo_lww_commit(key, body):
+    """写后落 last-write（只记客户端 ts——客户端时钟单调口径；写失败不落）。"""
+    ts = body.get("ts") if isinstance(body, dict) else None
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0:
+        try:
+            state_manager.set_meta(f"lww:{key}", str(float(ts)))
+        except Exception as e:
+            print(f"⚠️ [M2.7] todos last-write 落库失败（不影响本次写）: {e}")
+
+
+def _todo_write_ts():
+    """请求写时间戳（body JSON 优先，query ?ts= 兜底——DELETE 族用）。"""
+    body = request.get_json(silent=True) or {}
+    if isinstance(body.get("ts"), (int, float)):
+        return body
+    q = request.args.get("ts")
+    if q:
+        try:
+            return {"ts": float(q)}
+        except ValueError:
+            pass
+    return {}
+
+
 @app.route("/api/todos/<int:todo_id>/pin", methods=["POST"])
+@_relay_forbidden
 def api_todo_pin(todo_id):
     """固定优先级开关（2026-10-30 队长拍板）：pin=1 不参与老化/梯队递补，
-    永远待在当前档。body {"pin": bool}；零静默假成功。"""
+    永远待在当前档。body {"pin": bool}；零静默假成功。M2.7：带 ts 走 LWW 门。"""
     body = request.get_json(silent=True) or {}
+    blocked = _todo_lww_gate(f"todo:{todo_id}", body)
+    if blocked is not None:
+        return blocked
     pin = body.get("pin")
     if not isinstance(pin, bool):
         return jsonify({"code": 400, "error": "pin 必须是布尔"}), 400
     changed = state_manager.set_todo_pin(todo_id, pin)
     if not changed:
         return jsonify({"code": 404, "error": f"待办 id={todo_id} 不存在"}), 404
+    _todo_lww_commit(f"todo:{todo_id}", body)
     print(f"📌 [待办] id={todo_id} 固定优先级={'开' if pin else '关'}")
     return jsonify({"code": 200, "data": {"id": todo_id, "pin": pin}})
 
 
 @app.route("/api/todos/collapsed_groups", methods=["POST"])
+@_relay_forbidden
 def api_todo_collapsed_groups():
     """保存折叠分区列表（2026-10-04 尾巴 I：分区折叠持久化；
-    低危 UI 状态写端点，安全口径同 api_todo_done）。"""
+    低危 UI 状态写端点，安全口径同 api_todo_done）。M2.7：带 ts 走 LWW 门。"""
     body = request.get_json(silent=True) or {}
+    blocked = _todo_lww_gate("collapsed_groups", body)
+    if blocked is not None:
+        return blocked
     groups = body.get("collapsed_groups")
     if not isinstance(groups, list):
         return jsonify({"code": 400, "error": "collapsed_groups 必须是数组"}), 400
     saved = state_manager.save_todo_collapsed_groups(groups)
+    _todo_lww_commit("collapsed_groups", body)
     return jsonify({"code": 200, "data": {"ok": True, "collapsed_groups": saved}})
 
 
 @app.route("/api/todos/<int:todo_id>/note", methods=["POST"])
+@_relay_forbidden
 def api_todo_note(todo_id):
     """保存待办说明（2026-10-05 #239 待办说明折叠：编辑模式的 textarea
-    保存入口；低危 UI 状态写端点，安全口径同 api_todo_done）。"""
+    保存入口；低危 UI 状态写端点，安全口径同 api_todo_done）。M2.7：ts LWW。"""
     body = request.get_json(silent=True) or {}
+    blocked = _todo_lww_gate(f"todo:{todo_id}", body)
+    if blocked is not None:
+        return blocked
     note = body.get("note")
     if not isinstance(note, str):
         return jsonify({"code": 400, "error": "note 必须是字符串"}), 400
     todo = state_manager.set_todo_note(todo_id, note)
     if todo is None:
         return jsonify({"code": 404, "error": f"待办 #{todo_id} 不存在"}), 404
+    _todo_lww_commit(f"todo:{todo_id}", body)
     return jsonify({"code": 200, "data": {"ok": True, "todo": todo}})
 
 
 @app.route("/api/todos/<int:todo_id>/done", methods=["POST"])
+@_relay_forbidden
 def api_todo_done(todo_id):
     """标记待办完成。安全注记（设计稿 §6 如实口径）：dashboard 现绑
     0.0.0.0（§11 遗留④加固候选未落地），LAN 内可匿名调本端点——影响面=
-    标记待办完成（低危）；127.0.0.1 加固落地后自动收窄。"""
+    标记待办完成（低危）；127.0.0.1 加固落地后自动收窄。M2.7：带 ts 走
+    LWW 门（旧写 409 防双端覆盖）。"""
+    body = request.get_json(silent=True) or {}
+    blocked = _todo_lww_gate(f"todo:{todo_id}", body)
+    if blocked is not None:
+        return blocked
     todo = state_manager.complete_todo(todo_id)
     if not todo:
         return jsonify({"code": 404, "data": {"ok": False}}), 404
+    _todo_lww_commit(f"todo:{todo_id}", body)
     return jsonify({"code": 200, "data": {"ok": True, "todo": todo}})
 
 
 @app.route("/api/todos/<int:todo_id>/reopen", methods=["POST"])
+@_relay_forbidden
 def api_todo_reopen(todo_id):
     """把已完成待办翻回未完成（2026-10-04 尾巴 1：复选框取消钩；
-    与 done 端点对称的低危写端点，安全口径同 api_todo_done）。"""
+    与 done 端点对称的低危写端点，安全口径同 api_todo_done）。M2.7：ts LWW。"""
+    body = request.get_json(silent=True) or {}
+    blocked = _todo_lww_gate(f"todo:{todo_id}", body)
+    if blocked is not None:
+        return blocked
     todo = state_manager.reopen_todo(todo_id)
     if not todo:
         return jsonify({"code": 404, "data": {"ok": False}}), 404
+    _todo_lww_commit(f"todo:{todo_id}", body)
     return jsonify({"code": 200, "data": {"ok": True, "todo": todo}})
 
 
 @app.route("/api/todos/<int:todo_id>/priority", methods=["POST"])
+@_relay_forbidden
 def api_todo_priority(todo_id):
     """设置待办优先级（2026-10-04 尾巴 C：前端 P0/P1/P2 pill；
-    低危写端点，安全口径同 api_todo_done；非法 priority 归一 P1）。"""
+    低危写端点，安全口径同 api_todo_done；非法 priority 归一 P1）。
+    M2.7：带 ts 走 LWW 门。"""
     body = request.get_json(silent=True) or {}
+    blocked = _todo_lww_gate(f"todo:{todo_id}", body)
+    if blocked is not None:
+        return blocked
     todo = state_manager.set_todo_priority(todo_id, body.get("priority"))
     if not todo:
         return jsonify({"code": 404, "data": {"ok": False}}), 404
+    _todo_lww_commit(f"todo:{todo_id}", body)
     # 时间老化（2026-10-07 拍板④）：手动改档清 effective——手动意图覆盖
     # 自动老化，显示立即回归新设档位
     state_manager.clear_effective_priority(todo_id)
@@ -1056,14 +1264,20 @@ def api_todo_priority(todo_id):
 
 
 @app.route("/api/todos/<int:todo_id>", methods=["DELETE"])
+@_relay_forbidden
 def api_todo_delete(todo_id):
     """硬删单条待办（2026-10-05 #238：前端垃圾桶仅对已完成项显示、
     window.confirm 二次确认后调用。HTTP 方法用 DELETE 与写系 POST
     区分；安全口径同 api_todo_done（LAN 匿名可达为 §11 遗留④，
-    127.0.0.1 加固落地后自动收窄）。"""
+    127.0.0.1 加固落地后自动收窄）。M2.7：?ts= 或 body ts 走 LWW 门。"""
+    body = _todo_write_ts()
+    blocked = _todo_lww_gate(f"todo:{todo_id}", body)
+    if blocked is not None:
+        return blocked
     ok = state_manager.delete_todo(todo_id)
     if not ok:
         return jsonify({"code": 404, "data": {"ok": False}}), 404
+    _todo_lww_commit(f"todo:{todo_id}", body)
     return jsonify({"code": 200, "data": {"ok": True}})
 
 
@@ -1075,6 +1289,7 @@ def api_collab_history():
 
 
 @app.route("/api/collab/send", methods=["POST"])
+@_relay_forbidden
 def api_collab_send():
     """老板发言/拍板（HITL 卡片与输入框）：写 TASK_BUS [老板拍板] 节 +
     collab_msg 推送回显。空消息 400，零静默假成功。"""
@@ -1123,6 +1338,7 @@ def api_first_run_installer_report():
 
 
 @app.route("/api/first_run/complete", methods=["POST"])
+@_relay_forbidden
 def api_first_run_complete():
     """首装完成落盘（安装器方案步 A4a）：
     - env 子集直调 save_env_file（A2 四防线：39 键白名单硬边界、单槽备份、
@@ -1246,6 +1462,7 @@ def api_proactive_config():
 # ==================== 小工具面板只读 API（#UI 批 2，2026-10-14） ====================
 
 @app.route("/api/memory/list")
+@_relay_forbidden
 def api_memory_list():
     """长期记忆清单（小工具面板「记忆查看」卡，只读）。
 
@@ -1283,6 +1500,7 @@ def api_memory_list():
 
 
 @app.route("/api/memory/delete", methods=["POST"])
+@_relay_forbidden
 def api_memory_delete():
     """删除单条长期记忆（#363 记忆管理面板一期，队长 2026-10-30 拍板）。
 
@@ -1490,6 +1708,7 @@ def _stt_t2s(text):
 
 
 @app.route("/api/stt/start", methods=["POST"])
+@_relay_forbidden
 def api_stt_start():
     """开始录音（系统默认输入设备；sounddevice InputStream 后台回调采集，
     pyaudio 兜底）。幂等语义（2026-10-26 生产实锤：webview 响应迟滞时前端
@@ -1538,6 +1757,7 @@ def api_stt_start():
 
 
 @app.route("/api/stt/stop", methods=["POST"])
+@_relay_forbidden
 def api_stt_stop():
     """停止录音+本地转写：frames→np.float32/32768→Whisper（语言中文优先）
     →文字。空音频/静音 → 空串文案（不报错——用户可能误触）。
@@ -1594,6 +1814,7 @@ def api_stt_stop():
 
 
 @app.route("/api/attach_upload", methods=["POST"])
+@_relay_forbidden
 def api_attach_upload():
     """移动端附件上传（MA3，2026-10-31 队长指令：附件按钮接活）：
     手机浏览器 FormData 上传文件内容 → 落临时文件 → 复用 doc_ingest
@@ -1654,6 +1875,7 @@ def api_attach_upload():
 
 
 @app.route("/api/stt/transcribe", methods=["POST"])
+@_relay_forbidden
 def api_stt_transcribe():
     """移动端语音转写（MA2.1，2026-10-31 队长指令：语音按钮必须活）：
     手机浏览器 MediaRecorder 录音（webm/opus）→ 上传 → PyAV 解码 16k →
@@ -1708,6 +1930,7 @@ def api_stt_transcribe():
 
 
 @app.route("/api/pet_pref", methods=["GET"])
+@_relay_forbidden
 def api_pet_pref_get():
     """桌宠开关读取（2026-10-28 队长拍板默认关）：ui_pref.json 的
     desktop_pet_enabled 字段，缺席=False。前端启动据此决定是否注入
@@ -1726,6 +1949,7 @@ def api_pet_pref_get():
 
 
 @app.route("/api/pet_pref", methods=["POST"])
+@_relay_forbidden
 def api_pet_pref_set():
     """桌宠开关写入：ui_pref.json 读改写（tmp+replace 原子落盘）。与桌面
     进程的 set_layout_pref 共享文件——两侧都低频用户操作，读改写竞态窗口
@@ -1760,6 +1984,7 @@ def api_pet_pref_set():
 
 
 @app.route("/api/plugins/toggle", methods=["POST"])
+@_relay_forbidden
 def api_plugins_toggle():
     """插件启停开关（插件管理面板，2026-10-28）：{name, enabled} →
     plugin_loader.set_enabled（持久禁用集+原子换装，工具白名单/意图即时
@@ -1926,6 +2151,7 @@ def _doc_attach_replace(stash):
 
 
 @app.route("/api/knowledge/doc/remount", methods=["POST"])
+@_relay_forbidden
 def api_knowledge_doc_remount():
     """历史文档一键重挂为附件（知识库文档管理器 2026-10-26）：知识库清单
     里点文档 → 重新走上传同链挂为下一次对话的注入上下文（📎 芯片复活）。
@@ -1989,6 +2215,7 @@ def api_knowledge_doc_remount():
 
 
 @app.route("/api/knowledge/doc/delete", methods=["POST"])
+@_relay_forbidden
 def api_knowledge_doc_delete():
     """彻底删除知识库文档（知识库文档管理器 2026-10-26）：DELETE 该
     doc_path 全部切片行——text 与 embedding BLOB 同行同删（向量即列，
@@ -2049,6 +2276,7 @@ def _take_screenshot():
 
 
 @app.route("/api/screenshot/stage", methods=["POST"])
+@_relay_forbidden
 def api_screenshot_stage():
     """暂存划选 PNG（前端 js_api snip_now 拿到路径后调用）。"""
     data = request.get_json(silent=True) or {}
@@ -2086,6 +2314,7 @@ def _vision_reply_for(shot_path, question):
 
 
 @app.route("/api/doc_upload", methods=["POST"])
+@_relay_forbidden
 def api_doc_upload():
     """UI 三期上传入口（2026-10-26 队长纠偏：附件直读≠建知识库）——前端
     文件选择器拿到的绝对路径 → doc_ingest._extract_text 解析全文（pdf/
@@ -2142,6 +2371,7 @@ def api_doc_upload():
 
 
 @app.route("/api/plugin_debug")
+@_relay_forbidden
 def api_plugin_debug():
     """插件总线 frozen 诊断（#348 三期侦察，只读零副作用）。
 
@@ -2291,6 +2521,25 @@ def api_chat():
         user_msg = data.get("message", "")
         if not user_msg:
             return jsonify({"code": 400, "error": "消息不能为空"})
+
+        # 🛡️ M2.7 V1-③（2026-11-01 榫卯裁决）：中继来源×提权/裁决指令族一律
+        # 403——中继只能聊天绝不能提权；/approve //deny 为本机裁决专属（中继
+        # 不得自批自己的挂起请求）。
+        if _relay_elevation_denied(user_msg):
+            return _relay_elevation_403()
+        # 🧑‍⚖️ M2.7 V1-⑤：本机 /approve //deny 优先裁决中继挂起队列（队列空
+        # 返回 None 继续走儿童锁等既有链路——两队列互不干扰）
+        relay_verdict = _relay_pending_adjudicate(user_msg)
+        if relay_verdict is not None:
+            return jsonify({"code": 200,
+                            "data": {"reply": sanitize_for_web(relay_verdict),
+                                     "source": "🔒 审批"}})
+        # 🛡️ M2.7 V1-⑤：中继×高危词族（brain._danger_cloud_hit 纯函数）→
+        # 挂起队列+「已挂起待审批」回复（绝不执行；本机 /approve 裁决）。
+        if getattr(g, "relay", False) and brain._danger_cloud_hit(user_msg):
+            return jsonify({"code": 200,
+                            "data": {"reply": _relay_pending_suspend(user_msg),
+                                     "source": "🔒 审批"}})
 
         # 🚌 统一指令分发总线（切片 a，2026-10-28）：控制台适配层——强拦截
         # 任务（选股/幂运算钓饵）秒回提示+后台推送（ui_events 气泡），与
@@ -2499,11 +2748,30 @@ def api_chat_stream():
     user_msg = data.get("message", "")
     if not user_msg:
         return jsonify({"code": 400, "error": "消息不能为空"}), 400
+    # 🛡️ M2.7 V1-③（与 api_chat 同步补，防 C3a 式回归）：中继来源×提权/
+    # 裁决指令族一律 403——403 在流开始前直回（隧道桥原样透传状态码+人话，
+    # 手机端可见原因，绝不静默）。
+    if _relay_elevation_denied(user_msg):
+        return _relay_elevation_403()
+    # 🛡️ M2.7 V1-⑤：中继×高危词族 → 挂起队列 + 单帧 done「已挂起待审批」
+    # （绝不执行；本机控制台 /approve //deny 裁决——本端点即控制台主通道）。
+    if getattr(g, "relay", False) and brain._danger_cloud_hit(user_msg):
+        return Response(
+            _sse_frame("done", {"reply": _relay_pending_suspend(user_msg),
+                                "source": "🔒 审批"}),
+            mimetype="text/event-stream")
     # 🚫 硬性过滤（2026-10-28）：工具执行原始日志/解读轮不作为聊天历史
     history = brain.purge_polluted_history(data.get("history") or [])
     print(f"[香橙派收到消息][流式] {user_msg}")
 
     def generate():
+        # 🧑‍⚖️ M2.7 V1-⑤：本机 /approve //deny 裁决中继挂起队列（单帧 done
+        # 短路；队列空返回 None 继续走下方既有拦截链——儿童锁/斜杠等）。
+        relay_verdict = _relay_pending_adjudicate(user_msg)
+        if relay_verdict is not None:
+            yield _sse_frame("done", {"reply": sanitize_for_web(relay_verdict),
+                                      "source": "🔒 审批"})
+            return
         # 🚌 总线切片 a（流式适配，2026-10-28）：强拦截任务（选股等）秒回
         # ack——单帧 answer（前端骨架屏立即落地成文字气泡）+ done 收口；
         # 异步结果经 ui_events "bus_reply" 事件推气泡（前端已监听）。

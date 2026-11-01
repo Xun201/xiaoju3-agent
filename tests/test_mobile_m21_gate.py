@@ -227,20 +227,24 @@ class RecognitionLayerContractTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class M21VersionTripletAnchorTests(unittest.TestCase):
-    """版本三件套钉牢（随最新批同步：M2.5 双特性=versionCode 13 /
-    versionName 2.4.6-ui25；M2.1 批曾漏更新致陈锚失守，本批矫正）。"""
+    """版本三件套钉牢（随最新批同步：M2.7 移动批=Mobile v1.1.0 /
+    versionCode 14；M2.1 批曾漏更新致陈锚失守，每批矫正）。"""
 
     def test_gradle_version_triplet(self):
         gradle = _read("android_app", "android", "app", "build.gradle")
-        self.assertIn("versionCode 13", gradle)
-        self.assertIn('versionName "2.4.6-ui25"', gradle)
+        self.assertIn("versionCode 14", gradle)
+        self.assertIn('versionName "1.1.0"', gradle)
 
     def test_apk_delivered_both_locations(self):
-        """APK 双位置交付：dist/phone + 桌面「小橘手机端_2.4.6-交互升级.apk」。"""
+        """APK 双位置交付：dist/phone + 桌面「小橘手机端_v1.1.0.apk」。"""
         dist_apk = os.path.join(PROJECT_ROOT, "dist", "phone",
-                                "xiaoju3-phone-v2.4.6-ui25.apk")
+                                "xiaoju3-phone-v1.1.0.apk")
         self.assertTrue(os.path.isfile(dist_apk),
                         "dist/phone 缺 APK：%s" % dist_apk)
+        desk_apk = os.path.join(os.path.expanduser("~"), "Desktop",
+                                "小橘手机端_v1.1.0.apk")
+        self.assertTrue(os.path.isfile(desk_apk),
+                        "桌面缺 APK：%s" % desk_apk)
 
 
 if __name__ == "__main__":

@@ -123,3 +123,23 @@
 - **V1 五刀**：X-XJ3-Via 打标（唯一新增，手机物理不可伪造）→before_request 识别→**提权指令族对中继一律 403（中继只能聊天绝不能提权）**→20 裸奔端点补挂 get_level 装饰器→高危词族复用儿童锁挂起+/approve。
 - **V2**：aiohttp middleware+复用 in_cooldown/backoff_hours 形态 30 行固定窗（单 IP 失败 5 次锁定+/pair 限频）。
 - **流水线整编**：M2.6 协议版本并入 M2.7 同批（三端同步纪律），Mobile v1.1.0 一次出货；M2.5 包（2.4.6-交互升级）桌面已就位待队长验收 UI。
+
+## 晚段二：M2.7 移动批（Mobile v1.1.0 / versionCode 14，九特性一次出货）
+
+- **背景**：M2.7 后端批（V1 五刀/V2 限流/协议版本/V4 分型心跳/ts LWW）已落仓；本批=SPEC 的 mobile 侧九特性 + 队长真机两截图急修（思维链骨架屏误呈现/配对码行被挤细条，agent_events 两条 bug_fix 已翻 success）。
+- **候选取舍**：①V5 分流实现两选——双链路并行探活择优（复杂+双倍流量）vs 单一 lanAlive 状态+路由序判定（lanAlive→直连，否则隧道/直连兜底）→ 取后者，每轮 15s 探活 0.5s 快探局域网，到家自动切换零配置；探针强制走 __xj3NativeFetch（不经隧道包装，防隧道假阳性）。②手势与点击互斥——busy 记行 vs 记包装层 → 双查（row.dataset.busy || wrap.dataset.busy），杜绝右滑完成后立刻左滑删除的双动作竞态。③流式收起过渡——done 瞬间换卡（跳动）vs 灰字停留 0.8s 后原位 replaceChild 换手风琴 → 取后者（队长令的字面口径）。
+- **实装要点**：①register 帧带 protocol_version:1（三端同批，server PROTOCOL_CLOSE_CODE=4002）；不匹配=双横幅显式"版本不兼容，请升级电脑端/手机端"+停重连（对齐 PC tunnel_client stop 语义）②lanProbeFast 500ms AbortController 快探+LINK.lanAlive 三态+installTransportFetch 路由序（lanAlive 先于 relayUsable）③PHONE_PING_MS=30000 主动 ping（服务端 Phone 型 90s 超时配套）④flushDrafts 重写为回执驱动泵：draftPumping 单飞闸门+ok 才 shift 出队+中途断线停泵留队+用户消息在途 800ms 重试（旧形态多触发源并发会静默卡队）⑤HIST_PAGE_SIZE=50 惰性首屏+「加载更早（还有 N 条）」分页 prepend+scrollTop 高度增量补偿锚定+翻完按钮整行退役（IAB 抓获并修复标签 bug：余量=start 非 n-start，120 条首屏按钮误显 50→70 实锤）⑥todo-swipe 包装层（红删/绿完双 hint 垫底+行跟手 translateX 阻尼 120px 封顶+60px 提交阈值+10px 死区防竖滚误触）⑦todoPost body {ts:Date.now()}+todoDelete ?ts=（服务端 LWW 409 配套）⑧ensureLiveThink 全形态重写：.think-live 浅灰小字（#9ca3af 13px）逐字直出消息流，流式期零骨架/零占位/零折叠容器（M2.5 骨架形态彻底删除，CSS 整块退役）；done 0.8s 后原位 replaceChild 收起手风琴⑨配对码行 width:80px+flex-shrink:0 覆盖 .panel-btn width:100% 挤压根源⑩APP_VERSION='Mobile v1.1.0' 关于页双路径展示（离线兜底）。
+- **验收**：IAB 20/20 PASS（_dev/m27_iab/，四场景四页：直连主流程 14 锚/协议不匹配 WS 桩 3 锚/V5 直连分支/V5 隧道分支——WS 桩在页面内真实完成 register_ack→wave_ack→key_delivery SealedBox 拆封→XChaCha20 op:http 代理→分片回传，零 mock 加密；V5-B 用 route 拦死直连 /api/health 仅放行桩代理（?via=stub-tunnel 标记），实证服务端只见隧道流量+页面升 l2）；手势为合成 TouchEvent 真分发（touchstart/move/end+passive:false 锁竖滚）；截图×10 落 _dev/shots/。三道闸 [PASS]（三源 SHA e5fb732a 同指纹；APK 内入口 7 特征码全命中含 PROTOCOL_MISMATCH×4/think-live×6/todo-swipe×22/加载更早×6/Mobile v1.1.0×2；headless 渲染 DOM 全命中）。全仓 3186+5（后端批基线 3163+5 → 新锚 23 只增不减；m25 超期锚 4 处随新形态更新+netfix 锚 1 处随 historyLoading 守卫更新）。
+- **交付**：dist/phone/xiaoju3-phone-v1.1.0.apk（5,020,471B）+桌面「小橘手机端_v1.1.0.apk」（SHA256 903c304c 一致）；build.gradle versionCode 14/versionName "1.1.0"；APK 内 AndroidManifest 字符串池实证含 1.1.0。
+- **挂账（诚实清单）**：①中继隧道态左滑删除受 op 契约 GET/POST 限制——如实 toast"中继隧道暂不支持删除（连局域网即可删）"；扩 DELETE 属 PC 端 tunnel_client.py 契约改造，三端同批纪律，建议随下批 ②云端 server.py（限流+protocol 校验）仍未部署，须与 Mobile v1.1.0 同窗口（先部署会拒掉旧 2.4.6 手机——PROTOCOL_MISMATCH 显式报错属预期防护非事故）③真机手势手感/思维链流畅度目检待队长 ④待办删除无二次确认（左滑 60px 阈值+红色 hint 已是防误触层，桌面端有 confirm——移动端口径待队长拍板）。
+
+## 晚二段【总收官】：M2.7 终极防御批+Mobile v1.1.0 发布 🏆
+
+- **V1 榫卯五刀全落地**：X-XJ3-Via 打标（手机不可伪造）+before_request 识别+提权指令族对中继一律 403（中继只能聊天绝不能提权）+20 裸奔端点补挂权限装饰器+高危词族复用儿童锁挂起队列+/approve 裁决。
+- **V2 限流**：aiohttp middleware 固定窗（单 IP 失败 5 次指数锁定+/pair 每 IP 每分钟 5 次+全局 WS 上限 200+429 Retry-After）+build_app 工厂测试同挂。
+- **M2.6 并入**：PROTOCOL_VERSION=1 三端 register 帧+不匹配显式'版本不兼容'绝不静默；V3 轮换已执行（新 secret 上云+PC，旧 token 全废）；V4 分型心跳（Phone 90s/PC 15s/手机 30s 主动）；V5 局域网优先 0.5s。
+- **五雷应用层**：草稿逐条队列（回执驱动）/惰性 50 条+分页/左滑删右滑完成/时间戳 last-write-wins+409。
+- **队长两急修**：思维链删骨架屏逐字直出（浅灰 13px 流式期零占位结构，done 0.8s 收起）/配对码行 flex:1+80px 固定钮并排——agent_events 已回填 success。
+- **红队八攻八防全过**：伪造头/隧道提权/直调高危/爆破/错码锁定/降版本/旧 token/旧时间戳——全防住（HTTP 状态码级断言）。
+- **发布**：Mobile v1.1.0（versionCode 14）三道闸出厂，桌面+dist/phone 双位置；云端+生产 exe 已部署（health+429 快测+伪造头自测过）。全仓 3186+5（+32 锚）。
+- **队长升级指引**：装 v1.1.0 → V3 轮换后旧配对作废（预期）→ 配对门六位码重新绑定 → 4G 验通 → 验思维链直出+配对码行+待办抽屉+手势。

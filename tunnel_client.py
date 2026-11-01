@@ -8,7 +8,9 @@ SealedBox 封装会话密钥(key_delivery)后，把 op:http 请求加密穿隧�
 本端桥接到本机 dashboard（http://127.0.0.1:5003）并把 op:http_resp 加密回投。
 
 【线缆契约（双端共同遵守，不得擅改）——与 _dev/relay M1 实装一致】
-  register:  {type:"register", account_id, device_id, device_type:"PC", token}
+  register:  {type:"register", account_id, device_id, device_type:"PC", token,
+              protocol_version:1}   ← M2.7：三端同批递增；不匹配服务器回
+                                       PROTOCOL_MISMATCH 显式文案（绝不静默）
   signal:    {type:"signal", to, signal_type:"wave"|"wave_ack"|"key_delivery", payload}
   relay_data:{type:"relay_data", to, data:b64(nonce24||xchacha密文), seq, final, mid}
   隧道载荷 op（JSON 序列化后整体作为一帧明文加密）:
@@ -63,6 +65,16 @@ import relay_crypto
 from relay_crypto import CryptoError, fingerprint, frame_decrypt, frame_encrypt
 
 TAG = "[tunnel]"
+
+# ---- M2.7（2026-11-01 队长裁决）：协议版本 + 中继来源打标 ----
+# PROTOCOL_VERSION 进 register 帧（三端同批：server.py / 本端 / mobile.js）；
+# 不匹配时服务器回 PROTOCOL_MISMATCH 错误帧 + 显式文案，绝不静默。
+PROTOCOL_VERSION = 1
+# 桥接注入的唯一新增头：X-XJ3-Via: relay（手机不可伪造——密文隧道内层
+# 唯一可信源是本桥接函数；5003 据此对中继来源只收紧不放宽）。
+# 常量与 xiaoju3_dashboard.RELAY_VIA_HEADER/RELAY_VIA_VALUE 镜像（测试锚双断言防漂移）。
+RELAY_VIA_HEADER = "X-XJ3-Via"
+RELAY_VIA_VALUE = "relay"
 
 # 分片：>12KB 明文按 relay_data 分片规则处理（契约阈值，保守取 12KB 明文/片）
 FRAGMENT_PLAIN_LIMIT = 12 * 1024
@@ -267,7 +279,9 @@ def build_error_resp(rid, reason):
 
 async def handle_http_op(op, local_base, timeout, session):
     """op:http -> 本机 aiohttp 调用 -> op:http_resp。任何失败回落 status=0 帧（绝不抛）。
-    契约校验：method 仅 GET|POST；path 必须 str 且以 "/" 开头；correlation id 原样回显。"""
+    契约校验：method 仅 GET|POST；path 必须 str 且以 "/" 开头；correlation id 原样回显。
+    M2.7：所有桥接请求注入 X-XJ3-Via: relay（唯一新增头）——5003 端据此对
+    中继来源只收紧不放宽（提权族/高危端点族 403、高危词挂起 HITL）。"""
     rid = op.get("id")
     if not isinstance(rid, str) or not rid:
         return build_error_resp(None, "missing id")
@@ -285,10 +299,12 @@ async def handle_http_op(op, local_base, timeout, session):
     url = local_base + path
     try:
         import aiohttp   # 延迟导入：工作线程/测试事件循环内装载，不进主线程 import 链
-        ct = {"Content-Type": "application/json"} if (method == "POST" and body) else None
+        headers = {RELAY_VIA_HEADER: RELAY_VIA_VALUE}   # M2.7：唯一新增头
+        if method == "POST" and body:
+            headers["Content-Type"] = "application/json"
         timeout_cfg = aiohttp.ClientTimeout(total=timeout)
         async with session.request(method, url, data=body if method == "POST" else None,
-                                   headers=ct, timeout=timeout_cfg) as resp:
+                                   headers=headers, timeout=timeout_cfg) as resp:
             status = int(resp.status)
             payload = await resp.read()
         return {"op": "http_resp", "id": rid, "status": status,
@@ -311,6 +327,14 @@ def dispatch_plain_payload(plaintext):
 
 
 # ==================== 工作线程（私有 asyncio loop） ====================
+
+def build_register_frame(account, device_id, token, device_type="PC"):
+    """register 帧构造（纯函数，测试锚）：含 PROTOCOL_VERSION（M2.7 三端
+    同批纪律——服务器不匹配回 PROTOCOL_MISMATCH 显式文案，绝不静默）。"""
+    return {"type": "register", "account_id": account, "device_id": device_id,
+            "device_type": device_type, "token": token,
+            "protocol_version": PROTOCOL_VERSION}
+
 
 async def _client_loop(cfg, stop_event):
     """隧道主循环：连接 → 注册 → 招手应答 → 密钥拆封 → 加密桥接。
@@ -340,9 +364,8 @@ async def _client_loop(cfg, stop_event):
                     async with send_lock:
                         await ws.send_str(encode_frame(payload))
 
-                await send({"type": "register", "account_id": cfg.account,
-                            "device_id": cfg.device_id, "device_type": "PC",
-                            "token": cfg.token})
+                await send(build_register_frame(cfg.account, cfg.device_id,
+                                                cfg.token, device_type="PC"))
                 state["session_key"] = None   # 新连接旧会话密钥作废（对端须重走 wave/key_delivery）
                 state["peer_id"] = None
 
@@ -418,6 +441,15 @@ async def _client_loop(cfg, stop_event):
                     elif mtype == "error":
                         _log(f"服务器错误帧: {encode_frame(frame)[:200]}"
                              f"{'（token 被拒——检查 XIAOJU3_TUNNEL_SECRET 与服务器 secret 是否同源）' if frame.get('code') == 'AUTH_FAILED' else ''}")
+                        if frame.get("code") == "PROTOCOL_MISMATCH":
+                            # M2.7 三端同步纪律：显式人话，绝不静默失联。
+                            # 停止重连（升级前重连无意义，防退避刷屏）——stop 语义
+                            # 与正常关停一致，升级后重启进程即恢复。
+                            _log("🔴 协议版本不兼容，请升级电脑端/手机端"
+                                 f"（本端 protocol={PROTOCOL_VERSION}，服务器要求"
+                                 f" {frame.get('server_protocol')!r}）——隧道线程停止，"
+                                 "待两端同批升级后重启程序")
+                            stop_event.set()
                     else:
                         _log(f"未识别帧类型 {mtype!r}，忽略")
                 if ws is not None and not ws.closed:
@@ -521,4 +553,5 @@ __all__ = ["start_background", "stop_background", "is_running",
            "encode_frame", "decode_frame", "fragment_payload", "Reassembler",
            "backoff_delay", "handle_http_op", "dispatch_plain_payload",
            "read_master_secret_file", "derive_register_token", "build_error_resp",
-           "TunnelConfig", "FRAGMENT_PLAIN_LIMIT"]
+           "build_register_frame", "TunnelConfig", "FRAGMENT_PLAIN_LIMIT",
+           "PROTOCOL_VERSION", "RELAY_VIA_HEADER", "RELAY_VIA_VALUE"]

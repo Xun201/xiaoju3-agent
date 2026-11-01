@@ -68,11 +68,9 @@ class ThinkChainStreamAnchorTests(unittest.TestCase):
                          "/* ==================== 8.5 离线草稿箱")
 
     def test_streaming_incremental_append(self):
-        """锚 1：流式=appendChild(createTextNode) 增量追加；旧 40 行截断
-        循环（整块重排跳动源）绝迹；无 innerHTML 整块重写。"""
-        self.assertIn("c.stream.appendChild(document.createTextNode(s));",
-                      self.live)
-        self.assertIn("if (firstText) { sk.remove(); firstText = false; }",
+        """锚 1（M2.7⑧ 更新）：流式=appendChild(createTextNode) 增量追加；
+        旧 40 行截断循环（整块重排跳动源）绝迹；无 innerHTML 整块重写。"""
+        self.assertIn("live.appendChild(document.createTextNode(s));",
                       self.live)
         self.assertNotIn("while (ol.children.length > 40)", self.js)
         self.assertNotIn("stream.innerHTML =", self.live)
@@ -87,9 +85,11 @@ class ThinkChainStreamAnchorTests(unittest.TestCase):
                       self.live)
 
     def test_three_state_timing(self):
-        """锚 4：'🧠 思考中…' 流式头行 / '已深度思考 · 用时 X.X 秒'（toFixed(1)）
-        / THINK_COLLAPSE_MS=800 自动折叠（旧 1500ms 绝迹）。"""
-        self.assertIn("c.label.textContent = '🧠 思考中…';", self.live)
+        """锚 4（M2.7⑧ 更新）：流式期无任何头行/占位（'思考中'绝迹于流式段）；
+        done 后 '已深度思考 · 用时 X.X 秒'（toFixed(1)）+THINK_COLLAPSE_MS=800
+        自动收起（旧 1500ms 绝迹）。"""
+        self.assertNotIn("思考中", self.live)
+        self.assertNotIn("think-skeleton", self.js)
         self.assertIn("var THINK_COLLAPSE_MS = 800;", self.js)
         self.assertIn("'已深度思考 · 用时 ' + secs.toFixed(1) + ' 秒'",
                       self.js)
@@ -116,17 +116,22 @@ class ThinkAccordionLayoutAnchorTests(unittest.TestCase):
         inner = _span(self.css, ".think-acc-inner {", ".think-stream {")
         self.assertIn("overflow: hidden;", inner)
         self.assertIn("min-height: 0;", inner)
-        think_css = _span(self.css, "/* ---------- M2.5 思维链卡",
+        think_css = _span(self.css, "/* ---------- M2.5→M2.7 思维链",
                           "/* ---------- HITL 确认卡")
         self.assertNotIn("position: fixed", think_css)
         self.assertNotIn("position: absolute", think_css)
 
     def test_gray_12px_stream_style(self):
-        """推理正文=浅灰 12px pre-wrap（灰字流式直出口径）。"""
+        """推理正文=浅灰 13px #9ca3af pre-wrap（M2.7⑧ 队长拍板口径：
+        真流式直出小字；回看块与直出层同色同号）。"""
         block = _span(self.css, ".think-stream {", "/* ---------- HITL 确认卡")
-        for token in ("font-size: 12px;", "color: #94a3b8;",
+        for token in ("font-size: 13px;", "color: #9ca3af;",
                       "white-space: pre-wrap;"):
             self.assertIn(token, block)
+        live = _span(self.css, ".think-live {", "/* ---------- HITL 确认卡")
+        for token in ("font-size: 13px;", "color: #9ca3af;",
+                      "white-space: pre-wrap;"):
+            self.assertIn(token, live)
 
     def test_inline_css_synced(self):
         """内联段=源件（内联缺=修复没进包）。"""
@@ -270,12 +275,13 @@ class TodoGroupUiAnchorTests(unittest.TestCase):
         self.assertIn("@media (prefers-reduced-motion: reduce) {", self.css)
 
     def test_move_rebuilds_row_with_target_closure(self):
-        """锚 9：moveTodoRow 落位件=todoRowEl 新建行绑定目标组闭包——
-        复用旧行会带旧组 key 闭包（再点一次=同根重复完成，IAB 实锤）。"""
+        """锚 9（M2.7⑥ 更新）：moveTodoRow 落位件=todoItemEl 新建手势包装
+        层绑定目标组闭包——复用旧行会带旧组 key 闭包（再点一次=同根重复
+        完成，IAB 实锤）。"""
         move = _span(self.js, "function moveTodoRow(row, t, fromEntry, ctx, toDone) {",
                      "function renderTodoPanel(body) {")
-        self.assertIn("var newRow = todoRowEl(t, toDone, function (r2) {", move)
-        self.assertIn("onTodoRowClick(r2, t, toEntry, ctx);", move)
+        self.assertIn("var newWrap = todoItemEl(t, toDone,", move)
+        self.assertIn("function (r2) { onTodoRowClick(r2, t, toEntry, ctx); },", move)
         self.assertNotIn("row.classList.toggle('todo-row--done', toDone);", move)
 
     def test_perf_tag_present(self):

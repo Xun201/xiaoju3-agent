@@ -1,0 +1,316 @@
+# -*- coding: utf-8 -*-
+"""M2.7 移动批回归锚（Mobile v1.1.0，2026-11-01）：九特性语句形态锚 +
+内联段同步锚。锚定对象：mobile.js / mobile.css 源件 + mobile.html 内联段
+（三处同步纪律：APK 执行内联版，内联缺=修复没进包）。
+
+特性对照（ask 口径）：
+  ① register 帧 protocol_version:1 + PROTOCOL_MISMATCH 显式人话停重连
+  ② V5 局域网优先 0.5s 探活分流（lanProbeFast/LINK.lanAlive/路由顺序）
+  ③ V4 手机 30s 主动 ping（省电口径，服务端 Phone 型超时 90s）
+  ④ 草稿箱回执驱动逐条泵（单飞闸门+ok 才出队+中途断线留队）
+  ⑤ 历史惰性 50 条+「加载更早」分页（prepend+滚动锚定+按钮退役）
+  ⑥ 待办手势 左滑删除/右滑完成（todo-swipe 包装层+hint 层+与抽屉动画协同）
+  ⑦ todos 写请求带 ts（POST body ts / DELETE ?ts=，LWW 防覆盖）
+  ⑧ 思维链真流式直出（流式期零占位结构；详锚在 test_mobile_m25_ui.py）
+  ⑨ 配对码行修复（输入框 flex:1+连接钮 width:80px;flex-shrink:0）
+  ⑩ 版本治理（APP_VERSION='Mobile v1.1.0' 关于页展示）
+"""
+import os
+import unittest
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _read(*parts):
+    with open(os.path.join(PROJECT_ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def _span(text, start_marker, end_marker):
+    i = text.index(start_marker)
+    return text[i:text.index(end_marker, i)]
+
+
+def _inline_css(html):
+    i = html.index("<style>")
+    body = html.index("\n", i) + 1
+    j = html.index("</style>", body)
+    return html[body:j]
+
+
+LIVE_THINK_END = "/* ==================== 8.5 离线草稿箱"
+
+
+class M27SourceBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.js = _read("mobile.js")
+        cls.css = _read("mobile.css")
+        cls.html = _read("mobile.html")
+
+
+# ---------------------------------------------------------------------------
+# ① 协议版本（PROTOCOL_VERSION=1 三端同批）
+# ---------------------------------------------------------------------------
+
+class ProtocolVersionAnchorTests(M27SourceBase):
+    def test_register_frame_carries_protocol(self):
+        """锚①-1：PROTOCOL_VERSION=1 常量 + register 帧带 protocol_version
+        字段（服务器不匹配回 PROTOCOL_MISMATCH，绝不静默）。"""
+        self.assertIn("var PROTOCOL_VERSION = 1;", self.js)
+        reg = _span(self.js, "ws.onopen = function () {", "ws.onmessage =")
+        self.assertIn("protocol_version: PROTOCOL_VERSION", reg)
+
+    def test_mismatch_explicit_banner_and_no_retry(self):
+        """锚①-2：PROTOCOL_MISMATCH→显式人话「版本不兼容，请升级电脑端/
+        手机端」（banner+toast 双落点）+protoMismatch 停重连（升级前重连
+        无意义，对齐 PC tunnel_client stop 语义）。"""
+        h = _span(self.js, "if (frame.code === 'PROTOCOL_MISMATCH') {",
+                  "RELAY.lastErr = '服务器: '")
+        self.assertIn("RELAY.protoMismatch = true;", h)
+        self.assertIn("'版本不兼容，请升级电脑端/手机端（升级后自动恢复）'", h)
+        self.assertIn("toast('版本不兼容，请升级电脑端/手机端', true);", h)
+        retry = _span(self.js, "function scheduleRelayRetry() {",
+                      "/* ---- M2.7③")
+        self.assertIn("if (RELAY.protoMismatch) { return; }", retry)
+        banner = _span(self.js, "function updateBannerText() {",
+                       "if (!BASE && inApk())")
+        self.assertIn("'版本不兼容，请升级电脑端/手机端'", banner)
+
+
+# ---------------------------------------------------------------------------
+# ② V5 局域网优先 + ③ 30s 主动 ping
+# ---------------------------------------------------------------------------
+
+class V5LanFirstAnchorTests(M27SourceBase):
+    def test_lan_probe_500ms(self):
+        """锚②-1：LINK.lanAlive 三态 + lanProbeFast 0.5s 超时（原生 fetch
+        强制直连——不经隧道包装，探针绝不吃隧道假阳性）。"""
+        self.assertIn("var LINK = { lanAlive: null };", self.js)
+        probe = _span(self.js, "function lanProbeFast() {", "function applyProbeResult")
+        self.assertIn("}, 500)", probe)
+        self.assertIn("window.__xj3NativeFetch || window.fetch", probe)
+
+    def test_routing_lan_before_tunnel(self):
+        """锚②-2：运输层路由顺序=lanAlive 直连优先于 relayUsable 隧道
+        （省电省流量；到家自动切换——每轮 15s 探活重探局域网）。"""
+        route = _span(self.js, "var path = apiPathOf(url);",
+                      "return nativeFetch(input, init);\n            }")
+        self.assertLess(route.index("if (LINK.lanAlive)"),
+                        route.index("if (relayUsable())"))
+
+    def test_linkcheck_v5_branch(self):
+        """锚②-3：linkCheck V5 分支——中继开且有基址先探局域网，通=直连
+        口径，不通=常规探活（有隧道走隧道）。"""
+        lc = _span(self.js, "function linkCheck() {", "function startLinkCheck")
+        self.assertIn("if (RELAY.on && BASE) {", lc)
+        self.assertIn("lanProbeFast().then(function (lanOk) {", lc)
+        self.assertIn("LINK.lanAlive = lanOk;", lc)
+
+
+class PhonePingAnchorTests(M27SourceBase):
+    def test_30s_ping(self):
+        """锚③：PHONE_PING_MS=30000 主动 ping（V4 分型心跳手机口径；幂等
+        单实例；pong 应答记录活性）。"""
+        self.assertIn("var PHONE_PING_MS = 30000;", self.js)
+        self.assertIn("wsSend({ type: 'ping', ts: Date.now() / 1000 });", self.js)
+        self.assertIn("if (phonePingTimer) { return; }", self.js)
+        self.assertIn("if (t === 'pong') { RELAY.lastPongAt = Date.now(); return; }",
+                      self.js)
+        self.assertIn("startPhonePing();", _span(self.js, "ws.onopen = function () {",
+                                                 "ws.onmessage ="))
+
+
+# ---------------------------------------------------------------------------
+# ④ 草稿箱回执驱动逐条泵
+# ---------------------------------------------------------------------------
+
+class DraftQueueAnchorTests(M27SourceBase):
+    def test_receipt_driven_pump(self):
+        """锚④：draftPumping 单飞闸门+回执驱动（ok 才 shift 出队，失败留队
+        绝不丢稿）+中途断线立即停泵+用户消息在途时等待重试。"""
+        pump = _span(self.js, "var draftPumping = false;",
+                     "function sendMessage(text) {")
+        self.assertIn("if (draftPumping || generating) { return; }", pump)
+        self.assertIn("function pumpNext()", pump)
+        self.assertIn("sendRaw(cur[0].text, true, function (ok) {", pump)
+        self.assertIn("if (!ok) {", pump)
+        self.assertIn("q2.shift();", pump)
+        self.assertIn("pumpNext();", pump)
+        self.assertIn("if (banner && !banner.hidden) {", pump)
+        self.assertIn("setTimeout(pumpNext, 800);", pump)
+
+
+# ---------------------------------------------------------------------------
+# ⑤ 历史惰性加载分页
+# ---------------------------------------------------------------------------
+
+class HistoryPagingAnchorTests(M27SourceBase):
+    def test_page_size_50_and_first_render(self):
+        """锚⑤-1：HIST_PAGE_SIZE=50；首屏只渲最新 50 条（start=max(0,n-50)）；
+        有更早=顶部「加载更早（还有 N 条）」按钮。"""
+        self.assertIn("var HIST_PAGE_SIZE = 50;", self.js)
+        load = _span(self.js, "function loadHistory() {", "function loadEarlierHistory() {")
+        self.assertIn("var start = Math.max(0, n - HIST_PAGE_SIZE);", load)
+        self.assertIn("if (start > 0) { frag.appendChild(buildHistMoreBtn(start)); }", load)
+        self.assertIn("'加载更早（还有 ' + remaining + ' 条）'", self.js)
+
+    def test_load_earlier_prepend_and_anchor(self):
+        """锚⑤-2：加载更早=每页 min(50,剩余) prepend 到按钮行之前+滚动
+        锚定补偿（scrollTop += 高度增量，视口不跳顶）+翻完按钮整行退役。"""
+        fn = _span(self.js, "function loadEarlierHistory() {", "/* ==================== 11. 事件总线")
+        self.assertIn("var count = Math.min(HIST_PAGE_SIZE, remaining);", fn)
+        self.assertIn("btn.parentNode.parentNode.insertBefore(frag, btn.parentNode);", fn)
+        self.assertIn("s.scrollTop = oldTop + (s.scrollHeight - oldHeight);", fn)
+        self.assertIn("btn.parentNode.remove();", fn)
+
+    def test_row_builders_split(self):
+        """锚⑤-3：行构建与流挂载拆分（userRowEl/botRowEl）——分页建行
+        不入流、插入点自定；追加路径行为不变。"""
+        self.assertIn("function userRowEl(text) {", self.js)
+        self.assertIn("function botRowEl(text, source) {", self.js)
+        self.assertIn("return row.querySelector('.bubble');", self.js)
+
+    def test_history_css(self):
+        """锚⑤-4：加载更早按钮样式（胶囊虚线，居中行）。"""
+        self.assertIn(".hist-more-btn {", self.css)
+        self.assertIn(".hist-more-row { justify-content: center; }", self.css)
+
+
+# ---------------------------------------------------------------------------
+# ⑥ 待办手势 + ⑦ todos ts
+# ---------------------------------------------------------------------------
+
+class TodoSwipeAnchorTests(M27SourceBase):
+    def test_swipe_thresholds_and_binding(self):
+        """锚⑥-1：SWIPE_COMMIT_PX=60/SLOP=10/DRAG_MAX=120 + touchstart/move/end
+        绑定 + 横滑锁竖滚（preventDefault，passive:false）。"""
+        self.assertIn("var SWIPE_COMMIT_PX = 60;", self.js)
+        self.assertIn("var SWIPE_SLOP_PX = 10;", self.js)
+        self.assertIn("var SWIPE_DRAG_MAX_PX = 120;", self.js)
+        bind = _span(self.js, "function bindTodoSwipe(wrap, row, onCommit) {",
+                     "function todoItemEl(")
+        self.assertIn("wrap.addEventListener('touchstart'", bind)
+        self.assertIn("wrap.addEventListener('touchmove'", bind)
+        self.assertIn("{ passive: false })", bind)
+        self.assertIn("if (e.cancelable) { e.preventDefault(); }", bind)
+
+    def test_swipe_commit_dirs(self):
+        """锚⑥-2：左滑(≤-60px)=del（is-deleting 滑出）右滑(≥60px)=done
+        （与点击同路 onTodoRowClick——与抽屉掉落/落位动画协同）。"""
+        bind = _span(self.js, "function bindTodoSwipe(wrap, row, onCommit) {",
+                     "function todoItemEl(")
+        self.assertIn("if (horiz && dx <= -SWIPE_COMMIT_PX) {", bind)
+        self.assertIn("row.classList.add('is-deleting');", bind)
+        self.assertIn("} else if (horiz && dx >= SWIPE_COMMIT_PX) {", bind)
+
+    def test_swipe_wrap_structure(self):
+        """锚⑥-3：todoItemEl=todo-swipe 包装层（del/done 双 hint 垫底+行
+        本体 z-index:1）；moveTodoRow 退役整包装层（closest）。"""
+        item = _span(self.js, "function todoItemEl(t, done, onRowClick, onSwipeDelete) {",
+                     "/* M2.7⑦")
+        self.assertIn("var wrap = el('div', 'todo-swipe');", item)
+        self.assertIn("'todo-swipe-hint todo-swipe-hint--del'", item)
+        self.assertIn("'todo-swipe-hint todo-swipe-hint--done'", item)
+        move = _span(self.js, "function moveTodoRow(row, t, fromEntry, ctx, toDone) {",
+                     "function renderTodoPanel(body) {")
+        self.assertIn("row.closest ? row.closest('.todo-swipe') : null", move)
+
+    def test_swipe_css(self):
+        """锚⑥-4：hint 层垫底渐显（红删/绿完）+is-deleting 左滑出淡出
+        +reduced-motion 关动画。"""
+        self.assertIn(".todo-swipe-hint--del { justify-content: flex-start; background: var(--danger); }", self.css)
+        self.assertIn(".todo-swipe-hint--done { justify-content: flex-end; background: var(--ok); }", self.css)
+        self.assertIn(".todo-swipe.is-swipe-del .todo-swipe-hint--del,", self.css)
+        self.assertIn(".todo-swipe .todo-row.is-deleting {", self.css)
+
+    def test_delete_uses_delete_method_with_ts(self):
+        """锚⑦-1：删除=DELETE /api/todos/<id>?ts=<ms>；中继隧道态 GET/POST
+        契约拒绝时人话提示（不装死）。"""
+        fn = _span(self.js, "function todoDelete(id, cb) {", "function onTodoRowClick(")
+        self.assertIn("?ts=' + Date.now(), { method: 'DELETE' }", fn)
+        self.assertIn("'中继隧道暂不支持删除（连局域网即可删）'", fn)
+
+    def test_todo_post_carries_ts(self):
+        """锚⑦-2：done/reopen 写请求 body 带 ts（毫秒客户端时钟）——服务端
+        LWW 门（旧写 409）配套；Content-Type 头必带（Flask get_json 判据）。"""
+        fn = _span(self.js, "function todoPost(id, action, cb) {", "function todoDelete(")
+        self.assertIn("headers: { 'Content-Type': 'application/json' },", fn)
+        self.assertIn("body: JSON.stringify({ ts: Date.now() })", fn)
+
+
+# ---------------------------------------------------------------------------
+# ⑧ 思维链真流式直出（补充锚；主锚在 test_mobile_m25_ui.py）
+# ---------------------------------------------------------------------------
+
+class ThinkLiveAnchorTests(M27SourceBase):
+    def test_streaming_has_no_card_or_placeholder(self):
+        """锚⑧-1：流式期=纯 .think-live 灰字直出——挂载段（函数体到 api
+        对象前）零 buildThinkCard/零 think-toggle/零 think-acc（占位结构
+        绝迹）；buildThinkCard 只在 collapse()（done 后 0.8s）出现。"""
+        mount = _span(self.js, "function ensureLiveThink() {", "var api = {")
+        self.assertIn("var live = el('div', 'think-live');", mount)
+        self.assertNotIn("buildThinkCard", mount)
+        self.assertNotIn("think-toggle", mount)
+        self.assertNotIn("think-acc", mount)
+        live = _span(self.js, "function ensureLiveThink() {", LIVE_THINK_END)
+        self.assertNotIn("think-toggle", live)
+        self.assertNotIn("think-acc", live)
+        self.assertNotIn("think-skeleton", self.js)
+        self.assertNotIn("think-card--live", self.js)
+        self.assertNotIn("think-skeleton", self.css)
+        self.assertNotIn("think-pulse", self.css)
+
+    def test_collapse_replaces_with_accordion(self):
+        """锚⑧-2：done 后 0.8s 收起=原位 replaceChild 换手风琴卡（头行
+        '已深度思考 · 用时 X.X 秒'，默认收起，可展开回看）。"""
+        live = _span(self.js, "function ensureLiveThink() {", LIVE_THINK_END)
+        self.assertIn("var c = buildThinkCard();", live)
+        self.assertIn("c.setOpen(false);", live)
+        self.assertIn("api.row.parentNode.replaceChild(c.row, api.row);", live)
+        self.assertIn("setTimeout(function () { self.collapse(); }, THINK_COLLAPSE_MS);", live)
+
+    def test_think_live_css_13px_9ca3af(self):
+        """锚⑧-3：.think-live=浅灰小字 #9ca3af 13px pre-wrap（队长拍板色）。"""
+        block = _span(self.css, ".think-live {", "/* ---------- HITL 确认卡")
+        for token in ("font-size: 13px;", "color: #9ca3af;", "white-space: pre-wrap;"):
+            self.assertIn(token, block)
+
+
+# ---------------------------------------------------------------------------
+# ⑨ 配对码行修复 + ⑩ 版本治理
+# ---------------------------------------------------------------------------
+
+class PairRowAndVersionAnchorTests(M27SourceBase):
+    def test_pair_row_flex_fix(self):
+        """锚⑨：连接钮 width:80px+flex-shrink:0（覆盖 .panel-btn width:100%
+        挤压根源）；输入框 flex:1+min-width:0 双保险。"""
+        row = _span(self.js, "var pairRow = el('div', 'panel-line');",
+                    "var pairInput = el('input', 'hitl-input');")
+        self.assertIn("'display:flex;gap:8px;align-items:stretch;", row)
+        btn = _span(self.js, "var pairBtn = el('button', 'panel-btn', '连接');",
+                    "var pairHint =")
+        self.assertIn("'width:80px;flex-shrink:0;font-weight:600;'", btn)
+        inp = _span(self.js, "var pairInput = el('input', 'hitl-input');", "pairInput.addEventListener")
+        self.assertIn("'flex:1;min-width:0;", inp)
+        self.assertNotIn("'flex:none;font-weight:600;'", self.js)
+
+    def test_app_version_display(self):
+        """锚⑩：APP_VERSION='Mobile v1.1.0'（UI 只展示清晰大版本）关于页
+        双路径展示（在线/离线兜底）。"""
+        self.assertIn("var APP_VERSION = 'Mobile v1.1.0';", self.js)
+        about = _span(self.js, "function renderAboutPanel(body) {", "/* ==================== 6.6")
+        self.assertEqual(about.count("'App 版本：' + APP_VERSION"), 2)
+
+    def test_inline_synced(self):
+        """锚⑪：内联段=源件（内联缺=修复没进包；APK 执行内联版）。"""
+        self.assertEqual(_inline_css(self.html), self.css)
+        self.assertIn("var PROTOCOL_VERSION = 1;", self.html)
+        self.assertIn(".todo-swipe-hint--del", self.html)
+        self.assertIn(".think-live {", self.html)
+        self.assertIn("xj3-m27-pairrow", self.html)
+        self.assertIn("var HIST_PAGE_SIZE = 50;", self.html)
+
+
+if __name__ == "__main__":
+    unittest.main()
