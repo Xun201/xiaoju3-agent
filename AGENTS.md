@@ -193,3 +193,10 @@
 - **PROTOCOL_VERSION 死规定**：WSS 握手 register 帧必带 `protocol_version`（当前=1）；server.py/tunnel_client/mobile 三端一致校验——不匹配必须显式报"版本不兼容，请升级电脑端/手机端"，**绝不允许静默崩溃**（server 回 PROTOCOL_MISMATCH 错误帧+关闭；两端 UI 人话提示）。
 - **发版节奏**：给队长的测试包只在**里程碑完成/致命 Bug 修复**时发；`versionCode` 每次递增（安卓覆盖安装机制），**UI 只展示清晰大版本**（如 Mobile v1.1.0）——禁止一天连跳多个可见版本号（2026-11-01 一天 4 包的教训）。
 - **版本清单单一事实源**：`_dev/docs/VERSIONS.md`（三轨现值+protocol 版本+变更记录）。
+
+## 结构化事件日志 Fix-after-log（2026-11-01 队长令）
+
+- **事件库**：`_dev/agent_events.jsonl`（JSONL，每行一事件：timestamp/level/category/action/target/result/details）——给 AI 查的数据库；`dev_changelog_YYYYMMDD.md` 继续保留为人类叙事摘要，**核心事实以结构化库为准**。
+- **Fix-after-log（硬纪律）**：修复任何 Bug **之前**，必须先向 agent_events.jsonl 写入 `category:"bug_fix"` 条目，details 必含 `symptom`（症状）/`cause`（根因）/`fix`（修复方案）；修完补 `result`。
+- **类别**：bug_fix / user_correction（队长纠偏）/ best_practice / decision / milestone / deploy / system。
+- **检索**：`python -I _dev/tools/query_events.py --category bug_fix --keyword XXX`——动工前排雷先查库（同类症状先翻历史，防重复踩坑）。

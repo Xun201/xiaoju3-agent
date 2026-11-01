@@ -83,3 +83,9 @@
 - **定案**：三轨独立（PC v2.x.x / Mobile v1.x.x genesis≡2.4.6 / Relay v0.1.x）+PROTOCOL_VERSION=1 进 WSS 握手（不匹配显式报"版本不兼容"绝不静默）+发版节奏（里程碑/致命 bug 才发包，versionCode 机械递增与展示版本解耦）。
 - **落档**：AGENTS.md 版本治理节+_dev/docs/VERSIONS.md 单一事实源+计划书同步。
 - **实施排序（防撞）**：协议版本代码改动排 M2.4（server.py 施工中）落地后、随 M2.6 批上车（Mobile v1.1.0 首发）——避免同文件三写手竞态（当日 server.py 抢跑事故教训）。
+
+## 午后三段：AI 原生结构化事件流立宪（队长令）
+
+- **决策**：日志体系从线性叙事升级为结构化数据库——_dev/agent_events.jsonl（JSONL 七字段）+Fix-after-log 硬纪律（修 Bug 前必先写 bug_fix 条目：symptom/cause/fix）+_dev/tools/query_events.py 检索工具（category/level/keyword/result/since 五维）。
+- **回灌示范**：当日 5 条关键事件结构化入库（假打包/AUTH_FAILED 错配/扫码管线三 bug_fix+手输令牌判死 user_correction+三道闸 best_practice）——检索实测双绿（bug_fix 类目+假打包关键词）。
+- **双轨定位**：changelog=人类叙事摘要；agent_events.jsonl=核心事实源；动工前排雷先查库入纪律。
