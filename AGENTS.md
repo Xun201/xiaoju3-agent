@@ -200,3 +200,7 @@
 - **Fix-after-log（硬纪律）**：修复任何 Bug **之前**，必须先向 agent_events.jsonl 写入 `category:"bug_fix"` 条目，details 必含 `symptom`（症状）/`cause`（根因）/`fix`（修复方案）；修完补 `result`。
 - **类别**：bug_fix / user_correction（队长纠偏）/ best_practice / decision / milestone / deploy / system。
 - **检索**：`python -I _dev/tools/query_events.py --category bug_fix --keyword XXX`——动工前排雷先查库（同类症状先翻历史，防重复踩坑）。
+
+## 🚫 C 盘禁写红线（2026-11-01 队长死命令）
+
+- **永远、绝对不允许在 C 盘（含 C:/Users/Xun/Desktop 桌面）新建任何文件夹/文件**。一切产出（APK/exe/战报/指南/截图）唯一指定存放地=**F:/Orangepi_number3/交付中心/**（`安装包/手机`、`安装包/电脑`、`汇报资料/` 三区）。发指令给子代理/写测试/部署脚本时同样受此约束。
