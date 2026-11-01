@@ -7,13 +7,15 @@ android {
         applicationId "com.xun.xiaoju3"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6                  // P0-2 断连根治批递增（覆盖安装必须严格大于）
-        versionName "2.3.3-netfix"
+        versionCode 7                  // M2 中继模式批递增（覆盖安装必须严格大于）
+        versionName "2.4.0-m2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
-            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+            // M2（2026-11-01）：追加 !*.bak* ——改前备份纪律的 .bak 落在 assets/public
+            // 曾被整体打进 APK（v2.4.0-m2 首包实锤），通用防护=打包层一律忽略备份件
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!*.bak*'
         }
     }
     buildTypes {

@@ -14,6 +14,11 @@ r.json() 必炸 → 永假 → 15s 一轮永久离线死循环；且 v2.2.x 旧�
    pairConnect 落键重载、旧键迁移+二次执行幂等+新键优先、探活失败类别
    透出。环境无 node 跳过。
 
+M2 中继批（2026-11-01）锚形态更新：空基址守卫三处（linkCheck/loadHistory/
+esConnect/sendMessage）条件扩为 `&& !RELAY.on` / `|| RELAY.on` ——中继开=有
+隧道路径，不再算"无目标可发"；守卫本体语义（APK 空基址不发虚空请求/不建
+SSE/消息入草稿箱）不变，测试条数只增不减（中继锚见 tests/test_mobile_relay.py）。
+
 🔴 红线守望：探活保持 HTTP /api/health 链——mDNS/zeroconfig 禁入
    linkCheck（RS1 的 _dev/relay 演示件与前端网络栈零接线，本批不许接线）。
 """
@@ -105,7 +110,7 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
         block = _span(self.js, "function linkCheck() {", "function startLinkCheck")
         guard_end = block.index("probeBase(BASE)")
         guard = _code_only(block[:guard_end])
-        self.assertIn("if (!BASE && inApk()) {", guard)
+        self.assertIn("if (!BASE && inApk() && !RELAY.on) {", guard)
         self.assertIn("ensurePairGate();", guard)
         self.assertNotIn("fetch(", guard, "守卫分支不得发任何请求")
         self.assertNotIn("probeBase(", guard, "守卫分支不得触发探活")
@@ -113,8 +118,8 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
     def test_guard_is_apk_only(self):
         """浏览器同源托管（/console/mobile.html）BASE='' 是合法形态——
         守卫必须 inApk() 门控，不许把网页端也拉进配对门。"""
-        for stmt in ("function loadHistory() {\n        if (!BASE && inApk()) { return; }",
-                     "if (!BASE && inApk()) { return; }"):
+        for stmt in ("function loadHistory() {\n        if (historyLoaded) { return; }",
+                     "if (!BASE && inApk() && !RELAY.on) { return; }"):
             self.assertIn(stmt, self.js)
         self.assertIn("function inApk() {", self.js)
         self.assertIn("window.Capacitor", _span(self.js, "function inApk() {", "\n    }"))
@@ -123,9 +128,9 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
         """SSE 空基址守卫（esConnect 不建连）+ sendMessage 空基址走草稿箱
         +配对门引导（横幅引导去配对，消息不丢）。"""
         es_block = _span(self.js, "function esConnect() {", "es = new EventSource")
-        self.assertIn("if (!BASE && inApk()) { return; }", es_block)
+        self.assertIn("if ((!BASE && inApk()) || RELAY.on) { return; }", es_block)
         send_block = _span(self.js, "function sendMessage(text) {", "function sendRaw(")
-        self.assertIn("(!BASE && inApk())", send_block)
+        self.assertIn("(!BASE && inApk() && !RELAY.on)", send_block)
         self.assertIn("draftPush(text);", send_block)
         self.assertIn("ensurePairGate(true);", send_block)   # 发送动作=无视 dismissal 强制引导
 

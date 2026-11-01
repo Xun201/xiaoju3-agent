@@ -2865,6 +2865,16 @@ def serve():
     except Exception as _cb_e:
         print(f"⚠️ [collab] 协作总线启动失败（不影响主流程）: {_cb_e}")
 
+    # 🌉 PC 隧道守护客户端（M2 任务①，2026-11-01）：手机经云中继加密穿隧回
+    # 本机的数据面应答方——XIAOJU3_TUNNEL_ENABLED=1 才启动（缺省关=零行为
+    # 变化，对齐 collab_hub BUS_ENABLED 先例）；独立 daemon 线程+独立
+    # asyncio loop，绝不 import 阻塞库进主线程/绝不影响 5003（硬前置②红线）。
+    try:
+        import tunnel_client
+        tunnel_client.start_background()
+    except Exception as _tc_e:
+        print(f"⚠️ [tunnel] 隧道客户端启动失败（不影响主流程）: {_tc_e}")
+
     # 🚀 openai SDK 后台预热（2026-10-04 启动优化拍板①）：vision_tools 顶层
     # 已惰性化（openai 链 ≈0.6s 移出启动路径），服务就绪后 daemon 线程延迟
     # 补载——用户真用到视觉回退点击时 SDK 已就绪；预热完成前就调用的罕见

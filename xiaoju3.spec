@@ -136,6 +136,18 @@ datas=[
         'hardware_profiler',
         'agent_state.state_manager',
         'collab_hub',                      # AI 协作总线（2026-10-30）
+        # ── PC 隧道守护客户端（M2 任务①，2026-11-01）：tunnel_client 在
+        #    工作线程内延迟 import aiohttp、relay_crypto 动态经 relay_crypto
+        #    名字引用——静态分析对延迟/动态不可见，必须显式列（动态引用插件
+        #    铁律同源）。aiohttp 官方 hook 全收；nacl 显式列绑定链防漏 ──
+        'tunnel_client',
+        'relay_crypto',
+        'aiohttp',
+        'nacl',
+        'nacl.bindings',
+        'nacl.public',
+        'nacl.utils',
+        'nacl.exceptions',
         # ── plugins 包（静态 import，进 PYZ 而非 datas）──
         'plugins.accounting',
         'plugins.batch_logger',

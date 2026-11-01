@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""tunnel_client · PC 隧道守护客户端（M2 任务①，2026-11-01）。
+
+职责：PC 侧作为加密隧道的**应答方**常驻——手机(发起方)经云中继服务器
+（RS1 信令车站，wss://198.18.6.73:8443）与本端完成 wave/wave_ack 招手，
+SealedBox 封装会话密钥(key_delivery)后，把 op:http 请求加密穿隧到本端，
+本端桥接到本机 dashboard（http://127.0.0.1:5003）并把 op:http_resp 加密回投。
+
+【线缆契约（双端共同遵守，不得擅改）——与 _dev/relay M1 实装一致】
+  register:  {type:"register", account_id, device_id, device_type:"PC", token}
+  signal:    {type:"signal", to, signal_type:"wave"|"wave_ack"|"key_delivery", payload}
+  relay_data:{type:"relay_data", to, data:b64(nonce24||xchacha密文), seq, final, mid}
+  隧道载荷 op（JSON 序列化后整体作为一帧明文加密）:
+    请求  {op:"http",    id:str, method:"GET"|"POST", path:"/api/...", body_b64:""}
+    响应  {op:"http_resp", id, status:int, body_b64:""}
+  correlation=id 严格匹配；手机端超时 10s（本端本地桥接超时 8s < 10s，
+  保证超时前必回 status=0 本地失败帧——status=0 语义：PC 本地桥接失败，
+  非 HTTP 状态码）。POST body 以 application/json 转发（契约未含 headers
+  字段，5003 API 面 JSON-first 取默认）。>12KB 明文按 relay_data 分片规则
+  由本传输层处理（12KB 明文/片，密文+b64 后单帧 ~21.9KB，居 WS 安全区）。
+  握手时序：手机发 wave → PC 回 wave_ack → 手机才发 key_delivery（复刻
+  _dev/relay/client_mock.py --secure 应答方流程）。
+
+【硬前置②红线：异步/线程绝对隔离】
+  - start_background() 在主线程只做：读 env（内存+一次 .env 读）→ 起
+    threading.Thread(daemon=True) → 立即返回，绝不 import 阻塞库
+    （aiohttp 在工作线程内延迟 import）、绝不占用主线程、绝不影响 5003
+    （本端只是 5003 的一个普通 HTTP 客户端，且缺省关）。
+  - 工作线程内 asyncio.run 起私有事件循环，重连退避（5s→10s→…→60s 封顶
+    +随机抖动）全部发生在线程自己的循环里，任何异常兜在 try/except 内，
+    日志走 print（前缀 [tunnel]），绝不向主进程抛出。
+  - 缺省关：XIAOJU3_TUNNEL_ENABLED=1 才启动（对齐 collab_hub
+    XIAOJU3_BUS_ENABLED 先例），未启用时 start_background 直接返回 False，
+    零行为变化。
+
+配置（env，os.environ 优先，.env 文件兜底——collab_hub _load_env 同款）:
+  XIAOJU3_TUNNEL_ENABLED       =1 才启动（缺省关）
+  XIAOJU3_TUNNEL_URL           缺省 wss://198.18.6.73:8443
+  XIAOJU3_TUNNEL_SECRET        master_secret 文件路径（只读；与服务器同源，
+                               token=SHA256(secret+device_id)，_dev/relay/auth.py 口径）
+  XIAOJU3_TUNNEL_ACCOUNT       缺省 acc-001
+  XIAOJU3_TUNNEL_DEVICE_ID     缺省 PC-S001
+  XIAOJU3_TUNNEL_CAFILE        TLS 自签信任锚 PEM（wss+自签证书必须提供；
+                               check_hostname=False=IP 直连自签口径）
+  XIAOJU3_TUNNEL_IDENTITY      X25519 身份 JSON 路径（缺省 <ROOT>/agent_state/tunnel_identity.json）
+  XIAOJU3_TUNNEL_LOCAL_BASE    缺省 http://127.0.0.1:5003
+  XIAOJU3_TUNNEL_LOCAL_TIMEOUT 本地桥接超时秒数，缺省 8
+"""
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import random
+import ssl
+import sys
+import threading
+import time
+import uuid
+
+import relay_crypto
+from relay_crypto import CryptoError, fingerprint, frame_decrypt, frame_encrypt
+
+TAG = "[tunnel]"
+
+# 分片：>12KB 明文按 relay_data 分片规则处理（契约阈值，保守取 12KB 明文/片）
+FRAGMENT_PLAIN_LIMIT = 12 * 1024
+
+# 重连退避：5s → 10s → … → 60s 封顶，加 0~20% 随机抖动（防齐步走风暴）
+BACKOFF_BASE_SEC = 5.0
+BACKOFF_MAX_SEC = 60.0
+
+# ws 接收切片（秒）：私有循环内周期性让出，保证 stop 事件最多 5s 内可见
+RECV_SLICE_SEC = 5.0
+
+DEFAULT_URL = "wss://198.18.6.73:8443"
+DEFAULT_ACCOUNT = "acc-001"
+DEFAULT_DEVICE_ID = "PC-S001"
+DEFAULT_LOCAL_BASE = "http://127.0.0.1:5003"
+DEFAULT_LOCAL_TIMEOUT = 8.0
+
+# frozen：项目根=exe 所在目录；源码运行=仓库根（collab_hub 同款口径）
+if getattr(sys, "frozen", False):
+    _ROOT = os.path.dirname(sys.executable)
+else:
+    _ROOT = os.path.dirname(os.path.abspath(__file__))
+
+_PROD_ENV = r"F:\XUNandxiaoju3\xiaoju3_data\.env"   # 生产数据根 .env（collab_hub 同源）
+DEFAULT_IDENTITY = os.path.join(_ROOT, "agent_state", "tunnel_identity.json")
+
+# 模块级单例（进程内一个隧道线程；stop 后可重启）
+_LOCK = threading.Lock()
+_THREAD = None
+_STOP = threading.Event()
+
+
+def _log(msg):
+    """唯一日志出口：print 到本进程 stdout（dashboard frozen 已重定向 UTF-8）。
+    绝不 raise、绝不写主进程外的任何东西。"""
+    try:
+        print(f"{TAG} {time.strftime('%Y-%m-%d %H:%M:%S')} {msg}")
+    except Exception:
+        pass
+
+
+# ==================== 配置解析（主线程安全：纯内存 + 两次小文件读） ====================
+
+def _load_env(env=None):
+    """os.environ 优先，生产 .env 文件兜底（setdefault 语义，collab_hub _load_env 同款）。"""
+    merged = dict(os.environ) if env is None else dict(env)
+    try:
+        with open(_PROD_ENV, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    merged.setdefault(k.strip(), v.strip())
+    except Exception:
+        pass
+    return merged
+
+
+def read_master_secret_file(path):
+    """只读 master_secret（hex 文本 64 位=32B）；缺失/损坏抛 ValueError——生成权在服务器。"""
+    try:
+        with open(path, "r", encoding="ascii") as f:
+            hexstr = f.read().strip()
+    except OSError as e:
+        raise ValueError(f"secret 文件不可读: {path} ({e!r})")
+    if len(hexstr) != relay_crypto.KEY_BYTES * 2:
+        raise ValueError(f"{path} 不是合法 secret 文件（长度 {len(hexstr)} != 64 hex）")
+    return bytes.fromhex(hexstr)
+
+
+def derive_register_token(secret_bytes, device_id):
+    """token = SHA256(master_secret || device_id) hex（_dev/relay/auth.py 口径，device_salt=device_id）。"""
+    return hashlib.sha256(secret_bytes + device_id.encode("utf-8")).hexdigest()
+
+
+class TunnelConfig(object):
+    """一次启动的不可变配置（工作线程只读）。"""
+
+    __slots__ = ("url", "ws_url", "account", "device_id", "token", "identity_path",
+                 "ssl_ctx", "local_base", "local_timeout")
+
+    def __init__(self, url, account, device_id, token, identity_path,
+                 ssl_ctx, local_base, local_timeout):
+        self.url = url
+        self.ws_url = url.rstrip("/") + "/ws"
+        self.account = account
+        self.device_id = device_id
+        self.token = token
+        self.identity_path = identity_path
+        self.ssl_ctx = ssl_ctx
+        self.local_base = local_base.rstrip("/")
+        self.local_timeout = local_timeout
+
+
+def _build_config(env):
+    """env -> TunnelConfig；不启动（门关/配置缺）返回 None 并打印原因（绝不抛）。"""
+    if env.get("XIAOJU3_TUNNEL_ENABLED") != "1":
+        return None   # 缺省关：静默（零行为变化——未配置的机器不刷日志）
+    url = env.get("XIAOJU3_TUNNEL_URL") or DEFAULT_URL
+    account = env.get("XIAOJU3_TUNNEL_ACCOUNT") or DEFAULT_ACCOUNT
+    device_id = env.get("XIAOJU3_TUNNEL_DEVICE_ID") or DEFAULT_DEVICE_ID
+    local_base = env.get("XIAOJU3_TUNNEL_LOCAL_BASE") or DEFAULT_LOCAL_BASE
+    try:
+        local_timeout = float(env.get("XIAOJU3_TUNNEL_LOCAL_TIMEOUT") or DEFAULT_LOCAL_TIMEOUT)
+    except (TypeError, ValueError):
+        local_timeout = DEFAULT_LOCAL_TIMEOUT
+    identity_path = env.get("XIAOJU3_TUNNEL_IDENTITY") or DEFAULT_IDENTITY
+
+    secret_path = env.get("XIAOJU3_TUNNEL_SECRET") or ""
+    if not secret_path:
+        _log("已启用但缺 XIAOJU3_TUNNEL_SECRET（master_secret 文件路径）——不启动")
+        return None
+    try:
+        secret = read_master_secret_file(secret_path)
+    except ValueError as e:
+        _log(f"secret 读取失败，不启动: {e}")
+        return None
+    token = derive_register_token(secret, device_id)
+
+    ssl_ctx = None
+    if url.lower().startswith("wss://"):
+        cafile = env.get("XIAOJU3_TUNNEL_CAFILE") or ""
+        if cafile:
+            try:
+                ssl_ctx = ssl.create_default_context(cafile=cafile)
+                ssl_ctx.check_hostname = False   # IP 直连自签：信任锚=cafile 文件本身
+            except (OSError, ssl.SSLError) as e:
+                _log(f"CA 文件加载失败，不启动: {cafile} ({e!r})")
+                return None
+        else:
+            _log("wss 未提供 XIAOJU3_TUNNEL_CAFILE——将用系统信任库校验"
+                 "（自签证书会握手失败，云中继部署须提供 cafile）")
+    return TunnelConfig(url, account, device_id, token, identity_path,
+                        ssl_ctx, local_base, local_timeout)
+
+
+# ==================== 帧编解码 / 分片（纯函数，测试锚） ====================
+
+def encode_frame(obj):
+    """dict -> JSON 文本帧（UTF-8，ensure_ascii=False）。"""
+    return json.dumps(obj, ensure_ascii=False)
+
+
+def decode_frame(text):
+    """JSON 文本帧 -> dict；非法/非对象返回 None（绝不抛——未知帧一律丢弃）。"""
+    try:
+        frame = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    return frame if isinstance(frame, dict) else None
+
+
+def fragment_payload(plaintext, limit=FRAGMENT_PLAIN_LIMIT):
+    """明文切片（≤limit B/片）：空消息也是 1 片（seq=0, final=1）。"""
+    if limit <= 0:
+        raise ValueError("limit 必须为正")
+    if not plaintext:
+        return [b""]
+    return [plaintext[i:i + limit] for i in range(0, len(plaintext), limit)]
+
+
+class Reassembler(object):
+    """按 mid 收片、按 seq 重组（乱序容忍）；状态机与 _dev/relay/framing.py 同构:
+    ("pending",None) / ("complete",bytes) / ("duplicate",None) / ("corrupt",None)。"""
+
+    def __init__(self):
+        self._msgs = {}   # mid -> {"parts": {seq: bytes}, "final_seq": int|None}
+
+    def feed(self, mid, seq, final, data):
+        parts_map = self._msgs.setdefault(mid, {"parts": {}, "final_seq": None})
+        if seq in parts_map["parts"]:
+            return ("duplicate", None)
+        parts_map["parts"][seq] = data
+        if final:
+            parts_map["final_seq"] = seq
+        fseq = parts_map["final_seq"]
+        if fseq is None:
+            return ("pending", None)
+        if all(s in parts_map["parts"] for s in range(fseq + 1)):
+            assembled = b"".join(parts_map["parts"][s] for s in range(fseq + 1))
+            del self._msgs[mid]
+            return ("complete", assembled)
+        if len(parts_map["parts"]) > fseq + 1:
+            del self._msgs[mid]
+            return ("corrupt", None)
+        return ("pending", None)
+
+
+def backoff_delay(attempt):
+    """重连退避：第 attempt 次失败后 sleep = min(60, 5*2^attempt) + jitter(0~20%, ≤2s)。"""
+    base = min(BACKOFF_MAX_SEC, BACKOFF_BASE_SEC * (2 ** max(0, attempt)))
+    return base + random.uniform(0.0, min(2.0, base * 0.2))
+
+
+# ==================== 本地桥接（op:http -> op:http_resp） ====================
+
+def build_error_resp(rid, reason):
+    """本地桥接失败帧：status=0（非 HTTP 状态码语义）+ 原因短文。id 严格回显。"""
+    return {"op": "http_resp", "id": rid, "status": 0,
+            "body_b64": base64.b64encode(f"tunnel-local-error: {reason}".encode("utf-8")).decode("ascii")}
+
+
+async def handle_http_op(op, local_base, timeout, session):
+    """op:http -> 本机 aiohttp 调用 -> op:http_resp。任何失败回落 status=0 帧（绝不抛）。
+    契约校验：method 仅 GET|POST；path 必须 str 且以 "/" 开头；correlation id 原样回显。"""
+    rid = op.get("id")
+    if not isinstance(rid, str) or not rid:
+        return build_error_resp(None, "missing id")
+    method = (op.get("method") or "GET").upper()
+    if method not in ("GET", "POST"):
+        return build_error_resp(rid, f"unsupported method {method!r}")
+    path = op.get("path")
+    if not isinstance(path, str) or not path.startswith("/"):
+        return build_error_resp(rid, f"bad path {path!r}")
+    body_b64 = op.get("body_b64") or ""
+    try:
+        body = base64.b64decode(body_b64) if body_b64 else b""
+    except (ValueError, TypeError):
+        return build_error_resp(rid, "bad body_b64")
+    url = local_base + path
+    try:
+        import aiohttp   # 延迟导入：工作线程/测试事件循环内装载，不进主线程 import 链
+        ct = {"Content-Type": "application/json"} if (method == "POST" and body) else None
+        timeout_cfg = aiohttp.ClientTimeout(total=timeout)
+        async with session.request(method, url, data=body if method == "POST" else None,
+                                   headers=ct, timeout=timeout_cfg) as resp:
+            status = int(resp.status)
+            payload = await resp.read()
+        return {"op": "http_resp", "id": rid, "status": status,
+                "body_b64": base64.b64encode(payload).decode("ascii")}
+    except Exception as e:   # 超时/连接拒绝/读失败 -> status=0 帧（手机端 10s 窗口内必达）
+        return build_error_resp(rid, repr(e))
+
+
+def dispatch_plain_payload(plaintext):
+    """重组完成的明文 -> op dict；非 JSON/非 http op 返回 (None, 原因)。"""
+    try:
+        op = json.loads(plaintext.decode("utf-8", errors="strict"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "payload not JSON"
+    if not isinstance(op, dict):
+        return None, "payload not object"
+    if op.get("op") != "http":
+        return None, f"unsupported op {op.get('op')!r}"
+    return op, ""
+
+
+# ==================== 工作线程（私有 asyncio loop） ====================
+
+async def _client_loop(cfg, stop_event):
+    """隧道主循环：连接 → 注册 → 招手应答 → 密钥拆封 → 加密桥接。
+    全部异常兜在本函数（线程绝不向主进程抛出）；重连退避只在本私有循环内。"""
+    import aiohttp
+    from aiohttp import WSMsgType
+
+    sk = relay_crypto.load_or_create_identity(cfg.identity_path)
+    my_pk = bytes(sk.public_key)
+    my_fp = fingerprint(my_pk)
+    _log(f"身份就绪 fp={my_fp} identity={cfg.identity_path} "
+         f"server={cfg.url} device={cfg.device_id}({cfg.account})")
+
+    state = {"session_key": None, "peer_id": None}
+    reasm = Reassembler()
+    attempt = 0
+
+    async with aiohttp.ClientSession() as sess:
+        while not stop_event.is_set():
+            ws = None
+            try:
+                connect_kwargs = {"ssl": cfg.ssl_ctx} if cfg.ssl_ctx else {}
+                ws = await sess.ws_connect(cfg.ws_url, **connect_kwargs)
+                send_lock = asyncio.Lock()
+
+                async def send(payload):
+                    async with send_lock:
+                        await ws.send_str(encode_frame(payload))
+
+                await send({"type": "register", "account_id": cfg.account,
+                            "device_id": cfg.device_id, "device_type": "PC",
+                            "token": cfg.token})
+                state["session_key"] = None   # 新连接旧会话密钥作废（对端须重走 wave/key_delivery）
+                state["peer_id"] = None
+
+                while not stop_event.is_set():
+                    try:
+                        msg = await ws.receive(timeout=RECV_SLICE_SEC)
+                    except asyncio.TimeoutError:
+                        continue
+                    if msg.type != WSMsgType.TEXT:
+                        _log(f"连接关闭 type={msg.type} code={ws.close_code}——进入重连")
+                        break
+                    frame = decode_frame(msg.data)
+                    if frame is None:
+                        _log(f"收到非JSON帧，丢弃: {str(msg.data)[:120]!r}")
+                        continue
+                    mtype = frame.get("type")
+
+                    if mtype == "register_ack":
+                        attempt = 0   # 注册成功重置退避
+                        _log(f"注册成功 device={cfg.device_id} fp={my_fp} "
+                             f"devices_online={len(frame.get('devices_online') or [])}")
+                    elif mtype == "ping":
+                        await send({"type": "pong", "ts": frame.get("ts")})
+                    elif mtype == "signal":
+                        st = frame.get("signal_type")
+                        payload = frame.get("payload") or {}
+                        sender = frame.get("from")
+                        if st == "wave":
+                            try:
+                                peer_pk = base64.b64decode(payload.get("pk", ""))
+                            except (ValueError, TypeError):
+                                peer_pk = b""
+                            claimed_fp = payload.get("fp")
+                            if len(peer_pk) != relay_crypto.KEY_BYTES:
+                                _log(f"wave 公钥非法，忽略 from={sender}")
+                                continue
+                            if fingerprint(peer_pk) != claimed_fp:
+                                _log(f"wave 指纹不符(自报={claimed_fp} 实算={fingerprint(peer_pk)})——继续但请人眼核对")
+                            state["peer_id"] = sender
+                            _log(f"收到招手 from={sender} 对端fp={fingerprint(peer_pk)} -> 回 wave_ack(fp={my_fp})")
+                            await send({"type": "signal", "to": sender, "signal_type": "wave_ack",
+                                        "payload": {"pk": base64.b64encode(my_pk).decode("ascii"),
+                                                    "fp": my_fp, "accept": True}})
+                        elif st == "key_delivery":
+                            try:
+                                sealed = base64.b64decode(payload.get("kem", ""))
+                                state["session_key"] = relay_crypto.kem_decapsulate(sk, sealed)
+                                _log(f"会话密钥已拆封(SealedBox) 发起方fp={payload.get('fp')}——隧道数据面就绪")
+                            except (CryptoError, ValueError, TypeError) as e:
+                                state["session_key"] = None
+                                _log(f"key_delivery 拆封失败(错钥/篡改)，本条丢弃: {e!r}")
+                        else:
+                            _log(f"未识别 signal_type={st!r}，忽略")
+                    elif mtype == "relay_data":
+                        sender = frame.get("from")
+                        if state["session_key"] is None:
+                            _log("密文先于会话密钥到达(协议乱序)，丢弃本帧")
+                            continue
+                        try:
+                            frag = frame_decrypt(state["session_key"],
+                                                 base64.b64decode(frame.get("data", "")))
+                        except (CryptoError, ValueError, TypeError):
+                            _log(f"帧解密失败(篡改/错钥/截断)，丢弃 seq={frame.get('seq')!r}")
+                            continue
+                        status, assembled = reasm.feed(frame.get("mid", "default"),
+                                                       int(frame.get("seq", 0)),
+                                                       bool(frame.get("final")), frag)
+                        if status == "complete":
+                            asyncio.ensure_future(_on_assembled(sess, state, sender,
+                                                                assembled, send_lock, ws, cfg))
+                    elif mtype == "delivery_failed":
+                        _log(f"投递失败回执: {encode_frame(frame)[:200]}")
+                    elif mtype == "error":
+                        _log(f"服务器错误帧: {encode_frame(frame)[:200]}"
+                             f"{'（token 被拒——检查 XIAOJU3_TUNNEL_SECRET 与服务器 secret 是否同源）' if frame.get('code') == 'AUTH_FAILED' else ''}")
+                    else:
+                        _log(f"未识别帧类型 {mtype!r}，忽略")
+                if ws is not None and not ws.closed:
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
+            except Exception as e:
+                _log(f"连接异常: {e!r}")
+                try:
+                    if ws is not None and not ws.closed:
+                        await ws.close()
+                except Exception:
+                    pass
+            if stop_event.is_set():
+                break
+            delay = backoff_delay(attempt)
+            attempt += 1
+            _log(f"{delay:.1f}s 后第 {attempt} 次重连（退避 5→60s 封顶+抖动，仅本线程循环内）")
+            if stop_event.wait(delay):   # 阻塞的是本私有循环（此刻无其他任务），stop 即时可见
+                break
+    _log("隧道线程退出")
+
+
+async def _on_assembled(sess, state, sender, assembled, send_lock, ws, cfg):
+    """重组完成的明文 -> op:http -> 本地桥接 -> op:http_resp 加密分片回投。
+    独立任务执行（不阻塞接收循环）；任何异常自兜（红线：绝不向主进程抛）。"""
+    try:
+        op, why = dispatch_plain_payload(assembled)
+        if op is None:
+            _log(f"丢弃无法派发的载荷: {why}")
+            return
+        resp = await handle_http_op(op, cfg.local_base, cfg.local_timeout, sess)
+        if state["session_key"] is None:
+            _log("回投前会话密钥已失效（对端重连中），丢弃本响应")
+            return
+        mid = uuid.uuid4().hex[:12]
+        plaintext = encode_frame(resp).encode("utf-8")
+        frags = fragment_payload(plaintext)
+        for seq, frag in enumerate(frags):
+            data = base64.b64encode(frame_encrypt(state["session_key"], frag)).decode("ascii")
+            async with send_lock:
+                await ws.send_str(encode_frame(
+                    {"type": "relay_data", "to": sender, "data": data,
+                     "seq": seq, "final": seq == len(frags) - 1, "mid": mid}))
+        _log(f"op 桥接完成 id={op.get('id')!r} status={resp.get('status')} "
+             f"{len(plaintext)}B 回投 {len(frags)} 片")
+    except Exception as e:
+        _log(f"op 处理异常(已兜住): {e!r}")
+
+
+def _thread_main(cfg, stop_event):
+    """工作线程入口：asyncio.run 起私有循环；一切异常兜住打印（红线）。"""
+    try:
+        asyncio.run(_client_loop(cfg, stop_event))
+    except Exception as e:
+        _log(f"隧道线程私有循环异常退出(已兜住，不影响主进程): {e!r}")
+
+
+# ==================== 对外入口（挂点调用） ====================
+
+def start_background(env=None):
+    """启动隧道守护线程。返回 True=线程已启动；False=未启动（缺省关/配置不全/已在跑）。
+    主线程只做 env 解析与起线程，毫秒级返回（硬前置②红线）。"""
+    global _THREAD
+    with _LOCK:
+        if _THREAD is not None and _THREAD.is_alive():
+            return False
+        try:
+            cfg = _build_config(_load_env(env))
+        except Exception as e:
+            _log(f"配置解析异常，不启动: {e!r}")
+            return False
+        if cfg is None:
+            return False
+        _STOP.clear()
+        _THREAD = threading.Thread(target=_thread_main, args=(cfg, _STOP),
+                                   daemon=True, name="xj3-tunnel")
+        _THREAD.start()
+        _log(f"隧道守护线程已启动（daemon，独立 asyncio loop；本地桥接 {cfg.local_base}）")
+        return True
+
+
+def stop_background(timeout=10.0):
+    """停止隧道线程（测试/关停用）：置 stop 事件并 join。"""
+    global _THREAD
+    with _LOCK:
+        _STOP.set()
+        t, _THREAD = _THREAD, None
+    if t is not None and t.is_alive():
+        t.join(timeout=timeout)
+        return not t.is_alive()
+    return True
+
+
+def is_running():
+    return _THREAD is not None and _THREAD.is_alive()
+
+
+__all__ = ["start_background", "stop_background", "is_running",
+           "encode_frame", "decode_frame", "fragment_payload", "Reassembler",
+           "backoff_delay", "handle_http_op", "dispatch_plain_payload",
+           "read_master_secret_file", "derive_register_token", "build_error_resp",
+           "TunnelConfig", "FRAGMENT_PLAIN_LIMIT"]

@@ -10,6 +10,11 @@
  * netfix（2026-10-31 P0-2 断连根治）：旧键迁移(xj3_api_base→xj3_mobile_base)/
  *   APK 空基址守卫(不发虚空探活)/配对门回迁(扫码+手输,22b0d12 形态)/
  *   三击标题诊断面板(#mCssDiag)/probeBase 换 XJ3Net 核心转发+诊断回调。
+ * M2 中继（2026-11-01 任务②）：libsodium-sumo 内联接入（window.sodium+
+ *   await ready，WASM 失败→asm.js 备份→再失败=控件置灰停用，硬前置①）+
+ *   中继模式（xj3_relay_url/xj3_relay_on 新键零迁移）+tunnelFetch 隧道运输
+ *   （wave→wave_ack→key_delivery KEM-DEM，XChaCha20 密文帧，op:http 收发）+
+ *   探活/历史/对话统一走隧道（硬前置③）+30s 降级横幅回退直连（断网降级）。
  * 全局污染：唯一例外 window.__xj3Mobile（验收/调试钩子）。
  * ========================================================= */
 (function () {
@@ -300,7 +305,7 @@
          * bf4b6a8 真机 ERR_CONNECTION_REFUSED@http://localhost/ 同根）。
          * 守卫=不发虚空请求，直接离线态+唤起配对门——绝不静默滑进永久
          * 离线。浏览器同源托管不触发（inApk() 门控）。 */
-        if (!BASE && inApk()) {
+        if (!BASE && inApk() && !RELAY.on) {
             setConnState(false);
             updateBannerText();
             ensurePairGate();
@@ -551,6 +556,603 @@
         if (!force && pairGateDismissed) { return; }   /* 尊重离线使用的选择 */
         if (document.getElementById('mPairGate')) { return; }   /* 去重：同时至多一扇门 */
         showPairGate();
+    }
+
+    /* ==================== 6.82 中继模式（M2 2026-11-01 任务②：跨公网加密隧道） ====================
+     * 线缆契约（双端共同遵守，不得擅改）：
+     *   帧=RS2 既有：register{account_id,device_id,device_type,token} /
+     *   signal{to,signal_type,payload} / relay_data{to,data:b64密文帧,seq,final,mid}。
+     *   加密=KEM-DEM 既有：手机=发起方，会话密钥 random32→SealedBox(PC公钥)封装
+     *   经 signal/key_delivery 投递；数据帧=XChaCha20-Poly1305-IETF nonce24||密文
+     *   （对齐 _dev/relay/crypto.py:102 frame_encrypt / framing.py:18 ≤16KB 分片）。
+     *   隧道载荷 op：请求 {op:"http",id,method,path,body_b64} / 响应
+     *   {op:"http_resp",id,status,body_b64}；correlation=id 严格匹配，超时 10s。
+     *   流程复刻 client_mock --secure（_dev/relay/client_mock.py:194-258）：
+     *   register→register_ack(查 devices_online 拿 PC)→wave→PC 回 wave_ack→
+     *   手机才发 key_delivery→密文互发（WS 有序：密钥先于密文到达）。
+     * 硬前置①（红线）：window.sodium+await ready，ready 失败/异常 → 中继控件
+     *   置灰+提示'中继初始化失败，已停用'——绝不白屏绝不崩，本节入口 catch 全包。
+     * 硬前置③：探活/历史/对话统一走 tunnelFetch（本文件既有 fetch 调用零改——
+     *   经 transportFetch 包装层路由）；模式切换=写配置后 location.reload 一次
+     *   性重拉历史（零断层规则，见 renderSettingsPanel 保存钮注释）。
+     * 断网降级：wss 连接失败 → 30s 内降级横幅'中继不可达'+回退直连（有局域网
+     *   基址走直连，无基址诚实离线），30s 周期自动重连恢复即回隧道。 */
+    var RELAY = {
+        on: false, url: '', state: 'off',   /* off|init|connecting|up|down */
+        sodiumOk: null, degraded: false, ws: null,
+        sessionKey: null, peerPk: null, peerId: null,
+        deviceId: '', accountId: '', fp: '', lastErr: '',
+        pending: {}, reasm: {}, opSeq: 0, midSeq: 0,
+        retryTimer: null, decryptFails: 0
+    };
+    (function readRelayConfig() {
+        /* 新键 xj3_relay_url / xj3_relay_on（'1'开）；迁移纪律：无旧键不迁移。 */
+        try {
+            RELAY.on = localStorage.getItem('xj3_relay_on') === '1';
+            RELAY.url = (localStorage.getItem('xj3_relay_url') || '').trim();
+            RELAY.deviceId = localStorage.getItem('xj3_relay_device') || '';
+            RELAY.accountId = localStorage.getItem('xj3_relay_account') || 'xiaoju';
+            if (!RELAY.url) { RELAY.on = false; }
+            RELAY.state = RELAY.on ? 'init' : 'off';
+        } catch (e) { RELAY.on = false; RELAY.state = 'off'; }
+    })();
+
+    function relayToken() {
+        /* 接入令牌：XJ3RelayToken 注入优先，复用配置键 xj3_relay_token 兜底。 */
+        try {
+            if (typeof window.XJ3RelayToken === 'string' && window.XJ3RelayToken) {
+                return window.XJ3RelayToken;
+            }
+            return localStorage.getItem('xj3_relay_token') || '';
+        } catch (e) { return ''; }
+    }
+    function relayUsable() { return !!(RELAY.on && RELAY.state === 'up' && RELAY.ws); }
+
+    function relayBanner(text) {
+        /* 独立降级横幅（#mRelayBanner，mobile.html 静态节点）：与连接横幅
+         * 分工——连接横幅管主机可达性，本横幅只管中继隧道状态。 */
+        try {
+            var el = document.getElementById('mRelayBanner');
+            if (!el) { return; }
+            var span = el.querySelector('span');
+            if (!text) { el.hidden = true; return; }
+            if (span) { span.textContent = text; }
+            el.hidden = false;
+        } catch (e) { /* 横幅失败绝不影响主流程 */ }
+    }
+
+    /* ---- b64 工具（标准字母表=atob/btoa 口径，与 PC 端 Python base64 互通；
+     * sodium.to_base64 默认变体非标准填充，禁用） ---- */
+    var B64A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    function u8ToB64(u8) {
+        var out = '', i;
+        for (i = 0; i + 2 < u8.length; i += 3) {
+            var n = (u8[i] << 16) | (u8[i + 1] << 8) | u8[i + 2];
+            out += B64A[(n >> 18) & 63] + B64A[(n >> 12) & 63] + B64A[(n >> 6) & 63] + B64A[n & 63];
+        }
+        var rem = u8.length - i;
+        if (rem === 1) { var n1 = u8[i] << 16; out += B64A[(n1 >> 18) & 63] + B64A[(n1 >> 12) & 63] + '=='; }
+        else if (rem === 2) { var n2 = (u8[i] << 16) | (u8[i + 1] << 8); out += B64A[(n2 >> 18) & 63] + B64A[(n2 >> 12) & 63] + B64A[(n2 >> 6) & 63] + '='; }
+        return out;
+    }
+    function b64ToU8(s) {
+        var bin = atob(s), u = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) { u[i] = bin.charCodeAt(i); }
+        return u;
+    }
+
+    /* ---- 身份密钥（X25519，localStorage 持久=重启不换身份，fingerprint 稳定） ---- */
+    function loadOrCreateIdentity() {
+        var sodium = window.sodium;
+        var doc = null;
+        try { doc = JSON.parse(localStorage.getItem('xj3_relay_identity') || 'null'); }
+        catch (e) { doc = null; }
+        if (doc && doc.sk && doc.pk) {
+            /* 本构建（0.8.4）无 crypto_box_keypair_from_secretkey 符号（符号面
+             * 实测）——pk/sk 成对由本端生成并存储，装载时仅做 32B 长度校验；
+             * 损坏即弃并重生成身份（M1 crypto.py 同语义）。 */
+            var sk = b64ToU8(doc.sk), pk = b64ToU8(doc.pk);
+            if (sk.length === 32 && pk.length === 32) {
+                return { publicKey: pk, privateKey: sk };
+            }
+        }
+        var kp = sodium.crypto_box_keypair();
+        try {
+            localStorage.setItem('xj3_relay_identity', JSON.stringify({
+                pk: u8ToB64(kp.publicKey), sk: u8ToB64(kp.privateKey),
+                created_at: new Date().toISOString()
+            }));
+        } catch (e) { /* 隐私模式：本会话临时身份（重启换身份可接受） */ }
+        return kp;
+    }
+    function fingerprintOf(pk) {
+        /* fingerprint=sha256(pk) 前 8 hex（对齐 crypto.py:76）；http 环境
+         * crypto.subtle 缺席时以 'n/a' 诚实示明，绝不装假值。
+         * 恒返回 Promise（调用方 .then 链式，非 Promise 会 TypeError）。 */
+        if (!(window.crypto && window.crypto.subtle && window.crypto.subtle.digest)) {
+            return Promise.resolve('n/a');
+        }
+        return window.crypto.subtle.digest('SHA-256', pk).then(function (h) {
+            var hex = '', arr = new Uint8Array(h);
+            for (var i = 0; i < 4; i++) { hex += ('0' + arr[i].toString(16)).slice(-2); }
+            return hex;
+        }).catch(function () { return 'n/a'; });
+    }
+
+    /* ---- WS 帧收发 ---- */
+    function wsSend(frame) {
+        try {
+            if (RELAY.ws && RELAY.ws.readyState === 1) { RELAY.ws.send(JSON.stringify(frame)); }
+        } catch (e) { RELAY.lastErr = 'send: ' + e.message; }
+    }
+    function tunnelSendPlain(obj) {
+        /* 明文对象 → JSON → UTF-8 → ≤16KB 分片 → 每片独立加密(nonce24||ct)
+         * → relay_data 逐片投递（对齐 client_mock send_relay）。 */
+        var sodium = window.sodium;
+        var bytes = new TextEncoder().encode(JSON.stringify(obj));
+        var FRAG = 16 * 1024, frags = [], i;
+        for (i = 0; i < bytes.length; i += FRAG) { frags.push(bytes.subarray(i, i + FRAG)); }
+        if (!frags.length) { frags.push(new Uint8Array(0)); }
+        var mid = 'ph-' + (++RELAY.midSeq) + '-' + Date.now();
+        for (var seq = 0; seq < frags.length; seq++) {
+            var nonce = sodium.randombytes_buf(24);
+            var ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
+                frags[seq], null, null, nonce, RELAY.sessionKey);
+            var frame = new Uint8Array(24 + ct.length);
+            frame.set(nonce, 0); frame.set(ct, 24);
+            wsSend({ type: 'relay_data', to: RELAY.peerId, data: u8ToB64(frame),
+                     seq: seq, final: seq === frags.length - 1, mid: mid });
+        }
+        return mid;
+    }
+
+    function relayOnFrame(frame) {
+        var t = frame.type;
+        if (t === 'ping') { wsSend({ type: 'pong', ts: frame.ts || Date.now() / 1000 }); return; }
+        if (t === 'register_ack') {
+            var peer = null;
+            try { peer = localStorage.getItem('xj3_relay_peer') || ''; } catch (e) { peer = ''; }
+            if (!peer) {
+                var others = frame.devices_online || [];
+                for (var i = 0; i < others.length; i++) {
+                    if (others[i] && others[i].device_type === 'PC' && others[i].device_id !== RELAY.deviceId) {
+                        peer = others[i].device_id; break;
+                    }
+                }
+            }
+            if (peer) { relayWaveTo(peer); }
+            else {
+                /* 中继可达但 PC 不在线：等 presence 上线事件再招手——不是
+                 * 降级态（ws 活着，degraded=false，横幅文案=等待而非不可达）。 */
+                RELAY.state = 'down';
+                relayBanner('中继已连接，等待电脑端上线…');
+            }
+            return;
+        }
+        if (t === 'presence' && frame.event === 'online' && frame.device_type === 'PC') {
+            relayWaveTo(frame.device_id);
+            return;
+        }
+        if (t === 'signal') {
+            var st = frame.signal_type, payload = frame.payload || {};
+            if (st === 'wave_ack' && frame.from) {
+                /* 发起方收到招手应答：生成会话密钥并 SealedBox 封装投递
+                 * （key_delivery 先于首条密文——WS 有序，client_mock 同款）。 */
+                var sodium = window.sodium;
+                try { RELAY.peerPk = b64ToU8(payload.pk || ''); }
+                catch (e) { RELAY.peerPk = new Uint8Array(0); }
+                if (!RELAY.peerPk || RELAY.peerPk.length !== 32) {
+                    RELAY.lastErr = 'wave_ack 公钥非法'; relayDegrade('中继握手失败（对端公钥非法）'); return;
+                }
+                RELAY.peerId = frame.from;
+                RELAY.sessionKey = sodium.randombytes_buf(32);
+                var sealed = sodium.crypto_box_seal(RELAY.sessionKey, RELAY.peerPk);
+                wsSend({ type: 'signal', to: RELAY.peerId, signal_type: 'key_delivery',
+                         payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
+                RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
+                relayBanner('');
+                toast('中继隧道已建立（端到端加密）');
+                linkCheck();          /* 隧道就绪立即探活（升 l2 全面板） */
+                loadHistory();        /* 隧道就绪补拉历史（硬前置③：历史必经隧道） */
+                flushDrafts();        /* 隧道恢复=网络恢复，补发草稿箱 */
+            }
+            return;
+        }
+        if (t === 'relay_data') {
+            relayHandleData(frame);
+            return;
+        }
+        if (t === 'error') {
+            RELAY.lastErr = '服务器: ' + (frame.code || '') + ' ' + (frame.message || '');
+            relayDegrade('中继拒绝接入（' + (frame.code === 'AUTH_FAILED' ? '令牌不匹配，检查 xj3_relay_token' : (frame.code || '错误')) + '）');
+            return;
+        }
+        if (t === 'delivery_failed') { RELAY.lastErr = '投递失败(对端离线?)'; return; }
+    }
+
+    function relayWaveTo(peer) {
+        if (RELAY.state === 'up') { return; }
+        RELAY.peerId = peer;
+        RELAY.state = 'connecting';
+        relayBanner('中继已连接，正在与电脑端握手…');
+        wsSend({ type: 'signal', to: peer, signal_type: 'wave',
+                 payload: { pk: u8ToB64(RELAY.identityPk), fp: RELAY.fp,
+                            hello: RELAY.deviceId + ' 请求加密会话' } });
+        /* 招手无人应（PC 未回 wave_ack）：20s 重招，最多 3 轮后静默待 presence */
+        if (RELAY.waveRetry === undefined) { RELAY.waveRetry = 0; }
+        if (RELAY.waveRetry < 3) {
+            RELAY.waveRetry += 1;
+            clearTimeout(RELAY.waveTimer);
+            RELAY.waveTimer = setTimeout(function () {
+                if (RELAY.on && RELAY.state !== 'up' && RELAY.ws) { relayWaveTo(peer); }
+            }, 20000);
+        }
+    }
+
+    function relayHandleData(frame) {
+        var sodium = window.sodium;
+        if (!RELAY.sessionKey) { return; }             /* 密文先于密钥=协议乱序，弃 */
+        if (frame.from !== RELAY.peerId) { return; }   /* 只收对端 */
+        var bytes;
+        try { bytes = b64ToU8(frame.data || ''); } catch (e) { return; }
+        if (bytes.length < 24 + 16) { return; }
+        var pt;
+        try {
+            pt = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+                null, bytes.subarray(24), null, bytes.subarray(0, 24), RELAY.sessionKey);
+        } catch (e) {
+            RELAY.decryptFails += 1;
+            RELAY.lastErr = '帧解密失败x' + RELAY.decryptFails;
+            if (RELAY.decryptFails >= 5) { relayDegrade('中继解密连续失败，已回退直连'); }
+            return;
+        }
+        /* 重组（Reassembler 语义对齐 framing.py:30：按 mid 收片、乱序容忍、
+         * 集齐恰返回一次；final 已到仍不齐=corrupt 报废该 mid）。 */
+        var mid = frame.mid || 'default', seq = frame.seq | 0, final = !!frame.final;
+        var slot = RELAY.reasm[mid];
+        if (!slot) { slot = RELAY.reasm[mid] = { parts: {}, finalSeq: null }; }
+        if (slot.parts.hasOwnProperty(seq)) { return; }       /* duplicate */
+        slot.parts[seq] = pt;
+        if (final) { slot.finalSeq = seq; }
+        var fs = slot.finalSeq;
+        if (fs === null) { return; }
+        var complete = true;
+        for (var s = 0; s <= fs; s++) { if (!slot.parts.hasOwnProperty(s)) { complete = false; break; } }
+        if (!complete) {
+            if (Object.keys(slot.parts).length > fs + 1) { delete RELAY.reasm[mid]; }  /* corrupt */
+            return;
+        }
+        var total = 0;
+        for (var k = 0; k <= fs; k++) { total += slot.parts[k].length; }
+        var assembled = new Uint8Array(total), off = 0;
+        for (var k2 = 0; k2 <= fs; k2++) { assembled.set(slot.parts[k2], off); off += slot.parts[k2].length; }
+        delete RELAY.reasm[mid];
+        var text;
+        try { text = new TextDecoder().decode(assembled); }
+        catch (e) { return; }
+        var msg;
+        try { msg = JSON.parse(text); } catch (e) { return; }
+        if (msg && msg.op === 'http_resp' && msg.id && RELAY.pending[msg.id]) {
+            var slotReq = RELAY.pending[msg.id];
+            delete RELAY.pending[msg.id];
+            clearTimeout(slotReq.timer);
+            slotReq.resolve(msg);
+        }
+    }
+
+    /* ---- op:http 请求（tunnelFetch 核心；correlation=id 严格匹配，10s 超时） ---- */
+    function tunnelFetch(path, init) {
+        var id = 'r' + (++RELAY.opSeq) + '-' + Date.now();
+        var method = ((init && init.method) || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'POST') {
+            return Promise.reject(new Error('中继隧道只支持 GET/POST：' + method));
+        }
+        var bodyB64 = '';
+        if (init && typeof init.body === 'string') {
+            bodyB64 = u8ToB64(new TextEncoder().encode(init.body));
+        } else if (init && init.body != null) {
+            /* FormData/Blob（附件上传/语音转写）不入隧道（op 契约只载 JSON
+             * body_b64）——透传直连，无局域网基址时如实失败。 */
+            return relayDirectFetch(path, init);
+        }
+        return new Promise(function (resolve, reject) {
+            RELAY.pending[id] = {
+                resolve: resolve,
+                timer: setTimeout(function () {
+                    delete RELAY.pending[id];
+                    reject(new Error('中继请求超时(10s)：' + path));
+                }, 10000)
+            };
+            tunnelSendPlain({ op: 'http', id: id, method: method, path: path, body_b64: bodyB64 });
+        });
+    }
+    function relayDirectFetch(path, init) {
+        var url = (BASE || '') + path;
+        return window.__xj3NativeFetch(url, init);
+    }
+    function tunnelResponse(msg) {
+        /* Response 替身：ok/status/json()/text()/body.getReader()（chatStream
+         * 流式解析按整段单 chunk 供帧——隧道为请求-响应型，SSE 逐帧变一次性，
+         * 渲染管线不动）。 */
+        var bytes = new Uint8Array(0);
+        try { bytes = msg.body_b64 ? b64ToU8(msg.body_b64) : new Uint8Array(0); }
+        catch (e) { bytes = new Uint8Array(0); }
+        var text = new TextDecoder().decode(bytes);
+        return {
+            ok: msg.status >= 200 && msg.status < 300,
+            status: msg.status,
+            url: '(relay-tunnel)http_resp/' + (msg.id || ''),
+            text: function () { return Promise.resolve(text); },
+            json: function () {
+                try { return Promise.resolve(JSON.parse(text)); }
+                catch (e) { return Promise.reject(e); }
+            },
+            body: {
+                getReader: function () {
+                    var done = false;
+                    return { read: function () {
+                        if (done) { return Promise.resolve({ done: true }); }
+                        done = true;
+                        return Promise.resolve({ done: false, value: bytes });
+                    } };
+                }
+            }
+        };
+    }
+
+    /* ---- transportFetch：开关开=替代 fetch 的运输层（硬前置③统一入口） ----
+     * 安装即全局接管 window.fetch（native 实现存 __xj3NativeFetch 供降级直连）；
+     * 只路由 /api/ 路径（相对 / BASE 前缀 / 本页同源绝对），其余（配对候选
+     * 探活等外源 URL）一律原样直连——绝不偷跑外网流量进隧道。 */
+    function installTransportFetch() {
+        if (window.__xj3NativeFetch) { return; }   /* 幂等（重复执行保护） */
+        /* native 取向：window.fetch 优先；桩环境/非浏览器宿主 window 与
+         * globalThis 可能是两个对象，兜底 globalThis.fetch（真机两者同一）。
+         * 双双缺席则不接管（无 fetch 可包=直连本来就不存在）。 */
+        var nativeFetch = (typeof window.fetch === 'function') ? window.fetch.bind(window)
+            : ((typeof globalThis !== 'undefined' && typeof globalThis.fetch === 'function')
+                ? globalThis.fetch.bind(globalThis) : null);
+        if (!nativeFetch) { return; }
+        window.__xj3NativeFetch = nativeFetch;
+        window.fetch = function (input, init) {
+            try {
+                if (!RELAY.on) { return nativeFetch(input, init); }
+                var url = (typeof input === 'string') ? input
+                    : (input && input.url) || String(input);
+                var path = apiPathOf(url);
+                if (path === null) { return nativeFetch(input, init); }
+                if (relayUsable()) {
+                    /* op 超时/失败只影响本次请求（上抛给调用方走既有失败链），
+                     * 不在此翻降级态——隧道死活由 ws onclose/onerror 判定，
+                     * 避免单次超时引发状态反复横跳。 */
+                    return tunnelFetch(path, init).then(tunnelResponse);
+                }
+                /* 隧道未就绪=降级直连：原样透传（BASE 前缀/同源相对路径由
+                 * 调用方构造的 url 自带——APK 空基址撞资产服务器劫持由探活
+                 * 诊断如实归类，中继横幅已另行示警，不发额外人造错误）。 */
+                return nativeFetch(input, init);
+            } catch (e) {
+                return Promise.reject(e);
+            }
+        };
+    }
+    function apiPathOf(url) {
+        var s = String(url || '');
+        if (s.indexOf('/api/') === 0) { return s; }
+        if (BASE && s.indexOf(BASE + '/') === 0) { return s.slice(BASE.length); }
+        try {
+            var origin = window.location && window.location.origin;
+            if (origin && s.indexOf(origin + '/api/') === 0) { return s.slice(origin.length); }
+        } catch (e) { /* 无 origin 桩环境 */ }
+        return null;
+    }
+
+    /* ---- 连接生命周期 ---- */
+    function relayDegrade(text) {
+        if (!RELAY.on) { return; }
+        RELAY.state = 'down';
+        RELAY.degraded = true;
+        relayBanner(text || '中继不可达：已回退直连模式，恢复后自动重连');
+        updateBannerText();
+        linkCheck();
+        scheduleRelayRetry();
+    }
+    function scheduleRelayRetry() {
+        clearTimeout(RELAY.retryTimer);
+        if (!RELAY.on) { return; }
+        RELAY.retryTimer = setTimeout(relayConnect, 30000);   /* 30s 周期重连 */
+    }
+    function relayConnect() {
+        if (!RELAY.on || !RELAY.sodiumOk) { return; }
+        clearTimeout(RELAY.retryTimer);
+        try { if (RELAY.ws) { RELAY.ws.onclose = null; RELAY.ws.onerror = null; RELAY.ws.close(); } }
+        catch (e) { /* 旧连接清场失败忽略 */ }
+        RELAY.ws = null;
+        RELAY.state = 'connecting';
+        var wsUrl = RELAY.url.replace(/\/+$/, '');
+        if (!/\/ws$/.test(wsUrl)) { wsUrl += '/ws'; }   /* server.py 路由=/ws */
+        var ws;
+        try { ws = new WebSocket(wsUrl); }
+        catch (e) {
+            RELAY.lastErr = 'WebSocket 构造失败: ' + e.message;
+            relayDegrade();
+            return;
+        }
+        RELAY.ws = ws;
+        var failTimer = setTimeout(function () {
+            if (RELAY.state === 'connecting') {
+                RELAY.lastErr = '连接超时(10s)';
+                try { ws.close(); } catch (e) { /* */ }
+            }
+        }, 10000);
+        ws.onopen = function () {
+            clearTimeout(failTimer);
+            RELAY.waveRetry = 0;
+            wsSend({
+                type: 'register', account_id: RELAY.accountId,
+                device_id: RELAY.deviceId, device_type: 'Phone',
+                token: relayToken()
+            });
+        };
+        ws.onmessage = function (ev) {
+            try { relayOnFrame(JSON.parse(ev.data)); }
+            catch (e) { RELAY.lastErr = '坏帧: ' + e.message; }
+        };
+        ws.onclose = function () {
+            clearTimeout(failTimer);
+            if (RELAY.ws === ws) { RELAY.ws = null; }
+            if (RELAY.on) {
+                RELAY.lastErr = RELAY.lastErr || '连接关闭';
+                relayDegrade();
+            }
+        };
+        ws.onerror = function () { RELAY.lastErr = 'wss 连接失败（不可达/证书不受信）'; };
+    }
+
+    function relayInit() {
+        /* 中继总入口：sodium 就绪检查（硬前置①）→ 身份/编号就绪 → 连接。
+         * 任一步失败=控件置灰停用提示，绝不抛出绝不白屏。 */
+        if (!RELAY.on) { return; }
+        var banned = [];
+        if (!window.sodium || !window.sodium.ready) { banned.push('sodium 缺席'); }
+        if (typeof window.TextEncoder === 'undefined' || typeof window.TextDecoder === 'undefined') {
+            banned.push('TextEncoder 缺席');
+        }
+        if (typeof window.WebSocket === 'undefined') { banned.push('WebSocket 缺席'); }
+        if (banned.length) {
+            RELAY.sodiumOk = false;
+            RELAY.lastErr = banned.join('+');
+            relayBanner('中继初始化失败，已停用');
+            toast('中继初始化失败，已停用', true);
+            return;
+        }
+        var settled = false;
+        var guard = setTimeout(function () {
+            if (!settled) { settled = true; relaySodiumFail('ready 超时(12s)'); }
+        }, 12000);
+        try {
+            window.sodium.ready.then(function () {
+                if (settled) { return; }
+                settled = true; clearTimeout(guard);
+                var s = window.sodium;
+                if (!s.crypto_box_keypair || !s.crypto_box_seal ||
+                    !s.crypto_aead_xchacha20poly1305_ietf_encrypt ||
+                    typeof s.randombytes_buf !== 'function') {
+                    relaySodiumFail('符号面不全（sumo 构建损坏）');
+                    return;
+                }
+                RELAY.sodiumOk = true;
+                var kp = loadOrCreateIdentity();
+                RELAY.identityPk = kp.publicKey;
+                if (!RELAY.deviceId) {
+                    var rnd = s.randombytes_buf(2);
+                    RELAY.deviceId = 'PHONE-' + u8ToB64(rnd).replace(/[^A-Za-z0-9]/g, '').slice(0, 4);
+                    try { localStorage.setItem('xj3_relay_device', RELAY.deviceId); } catch (e) { /* */ }
+                }
+                fingerprintOf(kp.publicKey).then(function (fp) {
+                    RELAY.fp = fp;
+                    relayConnect();
+                }, function () { RELAY.fp = 'n/a'; relayConnect(); });
+            }, function (e) {
+                if (settled) { return; }
+                settled = true; clearTimeout(guard);
+                relaySodiumFail('ready 拒绝: ' + ((e && e.message) || e));
+            });
+        } catch (e) {
+            if (!settled) { settled = true; clearTimeout(guard); relaySodiumFail('异常: ' + e.message); }
+        }
+    }
+    function relaySodiumFail(reason) {
+        /* 硬前置①红线落点：置灰停用+提示，绝不白屏绝不崩。 */
+        RELAY.sodiumOk = false;
+        RELAY.lastErr = reason + (window.__xj3SodiumError ? ('（' + window.__xj3SodiumError + '）') : '');
+        relayBanner('中继初始化失败，已停用');
+        toast('中继初始化失败，已停用', true);
+    }
+
+    /* ---- 设置面板·中继模式区（连接设置抽屉渲染，随面板重建即时反映状态） ---- */
+    function relayStatusText() {
+        if (!RELAY.on) { return '未启用（局域网/同源直连）'; }
+        if (RELAY.sodiumOk === false) { return '初始化失败，已停用'; }
+        if (relayUsable()) { return '已连接（端到端加密：SealedBox+XChaCha20）'; }
+        if (RELAY.degraded) { return '中继不可达（已回退直连，30s 自动重连）'; }
+        return '正在建立加密隧道…';
+    }
+    function renderRelaySection() {
+        var card = el('div', 'panel-card');
+        var head = el('div', 'panel-line', '中继模式（跨公网加密隧道）');
+        head.style.fontWeight = '600';
+        card.appendChild(head);
+        var status = el('div', 'panel-line', '状态：' + relayStatusText());
+        status.style.fontSize = '12px';
+        card.appendChild(status);
+        var dead = (RELAY.sodiumOk === false);
+        var row = el('label', 'panel-line');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;';
+        var chk = el('input');
+        chk.type = 'checkbox';
+        chk.checked = RELAY.on;
+        chk.setAttribute('aria-label', '启用中继模式');
+        var chkText = el('span', null, '启用中继模式（经公网加密隧道连接主机）');
+        chkText.style.fontSize = '13px';
+        row.appendChild(chk);
+        row.appendChild(chkText);
+        card.appendChild(row);
+        var urlInput = el('input', 'hitl-input');
+        urlInput.type = 'text';
+        urlInput.value = RELAY.url;
+        urlInput.placeholder = 'wss://服务器地址:端口';
+        urlInput.setAttribute('aria-label', '中继服务器地址');
+        card.appendChild(urlInput);
+        var saveBtn = el('button', 'panel-btn', '保存并应用（自动重载）');
+        saveBtn.type = 'button';
+        /* 硬前置①落点：sodium 初始化失败 → 中继控件置灰禁用（不白屏、
+         * 页面其余功能照常），提示语与横幅/toast 三处同口径。 */
+        if (dead) {
+            chk.disabled = true;
+            urlInput.disabled = true;
+            saveBtn.disabled = true;
+            saveBtn.style.opacity = '0.5';
+            card.appendChild(el('div', 'panel-hint',
+                '中继初始化失败，已停用（' + (RELAY.lastErr || 'sodium 未就绪') + '）——其余功能不受影响'));
+        } else {
+            saveBtn.addEventListener('click', function () {
+                /* 🔴 零断层规则（写死）：模式切换（开/关或改址）=写配置后
+                 * location.reload 一次性重拉历史——运行中热切会让旧探活/旧
+                 * SSE/旧隧道与新状态混跑（断层+双跑），一律整体重生。 */
+                try {
+                    localStorage.setItem('xj3_relay_on', chk.checked ? '1' : '0');
+                    localStorage.setItem('xj3_relay_url', urlInput.value.trim().replace(/\/+$/, ''));
+                } catch (e) { /* 隐私模式忽略 */ }
+                location.reload();
+            });
+            card.appendChild(saveBtn);
+        }
+        var meta = el('div', 'panel-hint',
+            '本机编号 ' + (RELAY.deviceId || '（启用时生成）') + ' | 账号 ' + RELAY.accountId
+            + (dead ? '' : (' | 密钥指纹 ' + (RELAY.fp || '…'))));
+        card.appendChild(meta);
+        card.appendChild(el('div', 'panel-hint',
+            '隧道=招手→密钥交付→XChaCha20 端到端加密，中继服务器只见密文；'
+            + '断链 30s 内自动回退直连并周期重连。'));
+        return card;
+    }
+
+    installTransportFetch();   /* 运输层先于 init() 就位（首探活即走隧道口径） */
+    /* 桩环境对齐：window 与 globalThis 可能是两个对象（真机同一），核心
+     * core/mobile.js 裸标识符 fetch 走 global 作用域——双对象宿主下同步
+     * 一份，保证包装层对裸 fetch 调用方（XJ3Net 核心）同样生效。 */
+    if (typeof globalThis !== 'undefined' && globalThis !== window &&
+        typeof window.fetch === 'function') {
+        try { globalThis.fetch = window.fetch; } catch (e) { /* 忽略 */ }
+    }
+    if (RELAY.on) {
+        /* 异步初始化：不阻塞 DOMContentLoaded（页面先活，隧道后台就位） */
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', relayInit);
+        } else {
+            setTimeout(relayInit, 0);
+        }
     }
 
     /* ==================== 7. 富文本渲染（拷贝自 console.js@ee66ef0：
@@ -815,6 +1417,16 @@
     function updateBannerText() {
         var span = banner ? banner.querySelector('span') : null;
         if (!span) { return; }
+        if (RELAY.on && !relayUsable()) {
+            /* M2：中继开而隧道未就绪——横幅归中继状态口径（降级/等待电脑端
+             * 上线/初始化失败），有局域网基址时探活仍可走直连（双层保险）。 */
+            span.textContent = RELAY.sodiumOk === false
+                ? '中继初始化失败，已停用——可关闭中继走局域网直连'
+                : (RELAY.degraded
+                    ? '中继不可达：已回退直连模式，恢复后自动重连'
+                    : '中继模式：正在建立加密隧道…');
+            return;
+        }
         if (!BASE && inApk()) {
             /* netfix：APK 空基址≠"重连中"（没有可重连的目标）——明示
              * 未连接主机+草稿箱兜底+配对门引导，不装死不瞎转。 */
@@ -848,11 +1460,12 @@
         if (generating) { return; }
         /* 红线 A2：断网不发虚空——探活失败即入草稿箱（恢复自动补发）；
          * netfix：APK 空基址=无目标可发，同走草稿箱+唤起配对门（横幅
-         * 文案引导），绝不向本地资产服务器发虚空请求。 */
-        if ((banner && !banner.hidden) || (!BASE && inApk())) {
+         * 文案引导），绝不向本地资产服务器发虚空请求。
+         * M2：中继开且隧道 up=有路可发（BASE 可空，tunnelFetch 承运）。 */
+        if ((banner && !banner.hidden) || (!BASE && inApk() && !RELAY.on)) {
             draftPush(text);
             appendUserMessage(text + '  [已存草稿箱]');
-            if (!BASE && inApk()) {
+            if (!BASE && inApk() && !RELAY.on) {
                 toast('未连接主机：消息已存草稿箱，连接后自动发送');
                 ensurePairGate(true);   /* 发送动作=明确要连，无视 dismissal */
             } else {
@@ -972,11 +1585,14 @@
     }
 
     /* ==================== 10. 历史加载（拷贝自 console.js loadHistory L4852） ==================== */
+    var historyLoaded = false;   /* M2：隧道就绪后补拉历史防重复渲染 */
     function loadHistory() {
-        if (!BASE && inApk()) { return; }   /* 空基址守卫：不去撞资产服务器 */
+        if (historyLoaded) { return; }
+        if (!BASE && inApk() && !RELAY.on) { return; }   /* 空基址守卫：不去撞资产服务器（中继开=走隧道不算虚空） */
         fetch(BASE + '/api/history').then(function (r) { return r.json(); })
             .then(function (res) {
                 if (!res || res.code !== 200 || !res.data || !res.data.messages) { return; }
+                historyLoaded = true;
                 var msgs = res.data.messages;
                 msgs.forEach(function (m, idx) {
                     setTimeout(function () {
@@ -1000,8 +1616,11 @@
         function esConnect() {
             /* 空基址守卫（netfix）：APK 内 SSE 同样吃资产服务器劫持的亏
              * （200+HTML→es.onerror→被反复打回离线，探活偶然通过也会被
-             * 打穿）——BASE 空时不建连；配对成功即 reload 重建。 */
-            if (!BASE && inApk()) { return; }
+             * 打穿）——BASE 空时不建连；配对成功即 reload 重建。
+             * M2：中继模式不建 SSE——隧道为 op:http 请求-响应型，长挂流
+             * 不适配（聊天/历史经隧道已覆盖；bus_reply/HITL 推送本批明示
+             * 不入隧道，回复本体仍在 chatStream 响应里，不丢）。 */
+            if ((!BASE && inApk()) || RELAY.on) { return; }
             es = new EventSource(BASE + '/api/events');
             es.onopen = function () {
                 esBackoff = 2000;         /* 恢复清退避 */
@@ -1248,6 +1867,9 @@
         });
         addrWrap.appendChild(saveBtn);
         body.appendChild(addrWrap);
+        /* ---- M2 中继模式区：开关+中继地址+状态（localStorage 新键
+         * xj3_relay_url / xj3_relay_on，无历史旧键零迁移） ---- */
+        body.appendChild(renderRelaySection());
         var pair = el('button', 'panel-btn', '扫码配对 / 重连主机');
         pair.type = 'button';
         pair.addEventListener('click', function () { showPairGate(); });
@@ -1267,7 +1889,7 @@
         });
         body.appendChild(clear);
         body.appendChild(el('div', 'panel-hint',
-            '说明：当前经同源/局域网直连主机。独立中继通道（账号绑定+多终端管控）已立项调研，见《独立中继服务器架构设计方案》。'));
+            '说明：默认经同源/局域网直连主机；跨公网场景启用上方中继模式（加密隧道）。'));
     }
 
     /* ---- 关于面板 ---- */
@@ -1433,7 +2055,7 @@
         init();
     }
 
-    /* 验收/调试钩子（唯一全局出口；netfix 扩容：配对门+诊断） */
+    /* 验收/调试钩子（唯一全局出口；netfix 扩容：配对门+诊断；M2 扩容：中继状态） */
     window.__xj3Mobile = {
         setConnState: setConnState,
         sendMessage: sendMessage,
@@ -1441,6 +2063,15 @@
         showPairGate: showPairGate,
         pairConnect: pairConnect,
         parsePairingPayload: parsePairingPayload,
-        diag: DIAG
+        diag: DIAG,
+        relayState: function () {   /* 只读快照（验收/冒烟用，不含密钥本体） */
+            return {
+                on: RELAY.on, url: RELAY.url, state: RELAY.state,
+                sodiumOk: RELAY.sodiumOk, degraded: RELAY.degraded,
+                deviceId: RELAY.deviceId, accountId: RELAY.accountId,
+                fp: RELAY.fp, peerId: RELAY.peerId, lastErr: RELAY.lastErr,
+                pendingIds: Object.keys(RELAY.pending).length
+            };
+        }
     };
 })();

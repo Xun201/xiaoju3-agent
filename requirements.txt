@@ -48,3 +48,10 @@ edge-tts==7.2.8
 
 # GPU 温度（#系统温度一期：pynvml 读 NVML 驱动接口，用户态无需提权）
 pynvml
+
+# PC 隧道守护客户端（M2 任务①，2026-11-01）：aiohttp=WSS 隧道传输+本地桥接，
+# PyNaCl=KEM-DEM 加密面（X25519 SealedBox + XChaCha20-Poly1305-IETF）。
+# 开关 XIAOJU3_TUNNEL_ENABLED 缺省关——未启用时两包不被 import（tunnel_client
+# 工作线程内延迟装载），但按清单钉版供部署机一键补齐。
+aiohttp==3.14.3
+PyNaCl==1.6.2
