@@ -173,3 +173,17 @@
 - vConsole 诊断面板（腾讯 3.15.1）已集成（连点 7 次版本号开启）
 - 四级版本号已立宪（主.次.修订.构建）
 - 云端 CORS 中间件已部署
+
+## 深夜收兵归档（2026-11-02 00:15）
+
+- **今晚总战果**（v1.2.1.1→.6 六版测试包连环修）：
+  - .1 废除 linkCheck/fetch 死锁
+  - .2 超时分级 3s/5s+发送前置检查
+  - .3 去掉 .then(tunnelResponse) Response 二次包装（200 白屏真凶）
+  - .4 首败即弹配对门+2s 兜底+双横幅互斥
+  - .5 wave 持续重试+等待主机横幅+PC 隧道重启
+  - .6 5 层渲染日志+暴力 innerHTML 兜底+门不秒关+watchdog 改 Python
+- **明早一键启动**：`_dev/morning_boot.bat`（生产 exe→隧道→watchdog→health 核验）
+- **PC 隧道 watchdog**：`_dev/tunnel_watchdog.py`（pythonw 静默，60s 周期，日志到文件）
+- **坑库新增**：Response 二次包装吞流/配对门弹出时机/PC 隧道单点故障/bat timeout 跨平台语法
+- **交付中心**：v1.2.0 保底 + v1.2.1.6 最新测试版
