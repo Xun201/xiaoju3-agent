@@ -69,3 +69,10 @@
 - **测试**：新增 tests/test_mobile_scanfix.py 14 锚（相机约束/整帧画布 cap1280/双引擎/循环解耦/jsQR 三源内联+与 console 同源/相册按钮+file input+同引擎同分发/桌面 QR 强化三锚）；test_mobile_m21_gate.py 识别层红线锚随 M2.3 队长令降格为结构契约锚（双引擎保留+180ms+派发层零改动）；test_mobile_relay.py+test_web_ux.py 版本/参数陈锚随批钉牢（v11/2.4.4-scanfix、margin 4+'H'）。node --check mobile.js/console.js 过。全仓 3121 passed+5 skipped 零失败（较 M2.2 批 3108 只增不减）。
 - **备份**：.bak-20261101-m23 十件（mobile.js/mobile.html/mobile.css/console.js/_dev/m2_build_mobile.py/tests 三件/生产 _internal/console.js/changelog）。
 - **未验证挂账（诚实口径）**：真机相机实扫（需队长装 v2.4.4 真机验：出码→扫一扫→相册兜底各一遍）；相册 file input 在本 Capacitor 6 WebView 的 onShowFileChooser 行为（Capacitor core SystemWebViewChromeClient 原生支持，未真机点过）。
+
+## 午后段【里程碑】：M2 真机终验通过——跨公网加密隧道 4G 实测贯通 🏆
+
+- **14:40 排障链**：队长 4G 手填凭证报"中继不可达"→三层扒底（云日志实锤=WS 连接建立 peer=198.18.5.131+AUTH_FAILED 三连=网络/TLS/证书全通，纯令牌不匹配）→根因=高级模式无"编号输入框"（M2.2 收纳时只剩只读显示行），队长无法填入 PHONE-4G001，APP 用自身随机编号+错配令牌→读屏取真实编号 PHONE-04M→配对令牌 fd7be866…发放→**连接成功（约 15:0x，队长原话"这是历史性的时刻，我们连接成功了"）**。
+- **M2 里程碑达成判定**：队长 4G 外网+手机 APP+公网加密隧道+家里电脑全链通——"你在外面用 4G，手机直连家里电脑发消息"验收通过。盲中继+E2EE+TLS 三层在真实公网环境齐活。
+- **排障副产**：云端 404 浏览器测试法（证 TLS/网络通）；APP 编号只读无输入框=手填路径断点（M2.4 六位码将根治此类）；误部署事故一笔（scp 抢跑推了 M2.4 工作副本上云，认证路径实测无损）。
+- 队长随即提出两项体验迭代：①思维链呈现学 DeepSeek 形式 ②待办面板乱（无分类/折叠）——待方案确认后开工。
