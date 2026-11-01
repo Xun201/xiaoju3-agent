@@ -141,6 +141,65 @@ def api_pairing_info():
                     "data": {"ips": _local_lan_ips(), "port": 5003}})
 
 
+# ==================== M2.2 中继配对（公网隧道扫码直配，2026-11-01） ====================
+# 队长令"电脑点开二维码→手机一扫全自动"：手机扫 xj3relay 码即领养
+# device_id+token 写入四个 xj3_relay_* 键并自动开中继——免手输 token。
+
+# 云中继服务器 TLS 证书 SHA-256 指纹（colon-hex 大写，32B）——手机端 wss
+# 自签直连的核对锚（载荷契约 v1 的 fp 字段）。2026-11-01 实测 =
+# sha256(_dev/relay/cloud/relay_cert.pem 的 DER)；证书轮换须同步更新此常量
+# （换证=换指纹，旧码扫后 TLS 校验失败属预期防护而非 bug）。
+RELAY_SERVER_CERT_FP = ("FD:1A:B7:69:57:05:AF:EA:FA:C0:D8:16:E4:AE:F7:B8"
+                        ":CA:A1:51:ED:DD:EC:77:B0:CA:CA:A4:72:EA:92:3D:6D")
+# 载荷契约 v1：{"v":1,"type":"xj3relay",url,account,device_id,token,fp}
+RELAY_PAIRING_PAYLOAD_VERSION = 1
+RELAY_PAIRING_PAYLOAD_TYPE = "xj3relay"
+
+
+@app.route('/api/relay/pairing')
+def api_relay_pairing():
+    """中继配对二维码载荷（M2.2 任务①）。
+
+    签发流程：读 master_secret（XIAOJU3_TUNNEL_SECRET 指向的文件，缺省
+    <仓库根>/_dev/relay/secret.key——与云中继服务器同源）→ 签发
+    device_id=PHONE-XXXX（4 hex 大写随机）→ token=SHA256(secret||device_id)
+    （tunnel_client.derive_register_token，_dev/relay/auth.py 同口径）→
+    组装载荷契约 v1 JSON。每次调用重新随机签发（旧 device_id/token 不失效：
+    派生无状态，服务器端 token_matches 对任何历史签发对恒通过——同编号
+    同 token 幂等）。
+
+    🔴 安全：master_secret 与 relay_crypto 内部字段绝不进响应——返回体只含
+    载荷七字段；token 只在后端算（密钥永不进前端）。
+
+    绝不 500（collab 端点先例）：全包 try——secret 缺失/损坏等一切异常
+    → 503 + 中文人话 error，前端显示原因不白块。
+    """
+    import secrets as _secrets
+    try:
+        import tunnel_client   # 延迟导入：隧道模块不进仪表盘启动 import 链
+        env = tunnel_client._load_env()   # os.environ 优先 + 生产 .env 兜底（与隧道线程同一条 env 链——手机与 PC 必落同一 account 才能互相看见）
+        secret_path = env.get("XIAOJU3_TUNNEL_SECRET") or os.path.join(
+            tunnel_client._ROOT, "_dev", "relay", "secret.key")
+        secret = tunnel_client.read_master_secret_file(secret_path)
+        url = env.get("XIAOJU3_TUNNEL_URL") or tunnel_client.DEFAULT_URL
+        # account 缺省 xiaoju：手机端缺省账户（mobile.html RELAY.accountId）
+        # 与实机 tunnel_run.bat 实配一致；配了 env 则双端同源解析。
+        account = env.get("XIAOJU3_TUNNEL_ACCOUNT") or "xiaoju"
+        device_id = "PHONE-" + _secrets.token_hex(2).upper()
+        token = tunnel_client.derive_register_token(secret, device_id)
+        payload = {"v": RELAY_PAIRING_PAYLOAD_VERSION,
+                   "type": RELAY_PAIRING_PAYLOAD_TYPE,
+                   "url": url, "account": account,
+                   "device_id": device_id, "token": token,
+                   "fp": RELAY_SERVER_CERT_FP}
+        return jsonify({"code": 200, "data": payload})
+    except Exception as e:
+        return jsonify({"code": 503,
+                        "error": "中继配对信息生成失败（%s）——请检查电脑端 "
+                                 "master_secret（XIAOJU3_TUNNEL_SECRET 指向的 "
+                                 "secret.key）与云中继服务器是否同源" % e}), 503
+
+
 # ============================ 桌面技能（DA1 录制回放） ============================
 # 2026-10-31 队长拍板立项：🧰 工具面板「技能录制」入口的后端。desktop_tools
 # lazy import（仪表盘启动零负担）；敏感窗口硬拦截在 desktop_tools 内 fail-closed。

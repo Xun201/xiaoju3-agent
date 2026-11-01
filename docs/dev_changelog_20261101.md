@@ -37,3 +37,23 @@
 - **对 v2.4.2-syncfix 复检 [PASS]**：三源+APK 内入口四点同指纹 a2046d7a…，配置公网中继 DOM×2+inset×5+截图 5681B——100% 彻底修复实证。
 - AGENTS.md 开发纪律新增"APK 打包三道铁闸"节（移动端交付必须走 build_apk.py，禁手工 gradlew 直包）；tests/test_apk_entry_sync.py www 检查改条件式（www 为 gitignore 构建缓存，fresh clone 无此目录）。
 - 坑：Python 3.14 subprocess text 管道默认 GBK，chrome 输出 UTF-8 必炸读线程（stdout=None）——subprocess 必须 encoding="utf-8", errors="replace"。
+
+## M2.2 任务②：手机端"扫一扫绑定中继"+反人类 UI 清理（2026-11-01 上午，v2.4.3-qrpair/v10）
+
+- **背景（队长令）**：中继卡手输四件套（地址/令牌/账号/本机编号）对普通用户是灾难——扫码绑定为主路径，手输全部收进高级折叠；另拆除真机 4G 隐雷：WebView 连 wss://198.18.6.73:8443 被系统 CA 拒（自签证书）。
+- **二维码载荷契约 v1**（电脑签发/手机领养）：JSON {"v":1,"type":"xj3relay",url,account,device_id,token,fp}；fp=证书 SHA256 指纹 FD:1A:B7:69:…:3D:6D（openssl 实抓与 _dev/relay/cloud/relay_cert.pem 一致）。
+- **实现（mobile.js→m2_build_mobile.py 内联重建→三处同步，识别层零改动）**：①parseRelayPayload/adoptRelayPayload（硬校验 wss?://+device+token，非中继码不误吞；领养=写四键+xj3_relay_on=1+toast'中继已配置，正在连接'+0.8s 后整体重生，零断层规则沿用）；②onDecode 派发层只加中继码优先分支——识别层（getUserMedia+BarcodeDetector 180ms 轮询）与 xiaoju3://connect 局域网码分支一行不动；③renderRelaySection 重构：顶部【扫一扫绑定中继】大按钮（复用 M2.1 全屏扫码组件）+状态行+开关（语义改'启用中继（扫码绑定后自动开启）'）；地址/令牌/账号/本机编号全收进 <details>『高级（开发者选项）』默认折叠小字灰显；④__xj3Mobile 增 parseRelayPayload/adoptRelayPayload 验收钩。
+- **证书信任（Android 标准解法，官方口径查证）**：res/xml/network_security_config.xml（base-config cleartextTrafficPermitted=true——NSC 存在时 manifest usesCleartextTraffic 被覆盖，不清真文本=LAN 直连 http 断；trust-anchors=system+@raw/relay_cert 双信任）+res/raw/relay_cert.pem（PEM 原样，与云上签发件逐字节一致）+Manifest application android:networkSecurityConfig 引用。NSC 对 WebView 生效=API 24+（minSdk 22 老设备不读 NSC，行为同旧包无回归）。查证来源：developer.android.com/privacy-and-security/security-config（官方：PEM/DER @raw 支持、cleartext 覆盖关系、WebView API24+ 生效）。
+- **打包**：python build_apk.py --build --version-code 10 --version-name 2.4.3-qrpair --marker 扫一扫绑定中继 --marker 高级（开发者选项） --marker adoptRelayPayload——三道闸全过（闸一三源 SHA 977a22e7 同指纹；闸二 APK 内入口 5 特征码全命中；闸三 headless 渲染 DOM 全命中+截图 5681B）；APK 内 aapt xmltree 实抓 android:networkSecurityConfig=@0x7f110002+res/raw/relay_cert.pem 进包。交付双位置：dist/phone/xiaoju3-phone-v2.4.3-qrpair.apk + 桌面「小橘手机端_2.4.3-扫码中继.apk」（均 4,865,765B）。
+- **测试**：tests/test_mobile_relay.py 增 QrPairAnchorTests 5 锚（xj3relay 解析/领养四键 node 真跑+扫码派发/识别层零改动+高级收纳+证书配置三件套）；test_mobile_m21_gate.py 两锚随 M2.2 设计更新（令牌框两宿主同源进高级折叠；识别层字节全等锚收窄至 run() 区域——派发层锚移驻 relay 套件）+版本陈锚矫正（M2.1 批漏更新致 8/2.4.1 陈锚失守，本批钉 10/2.4.3-qrpair）。全仓 3108 passed+5 skipped 零失败（较 M2 批 3079 只增不减）。
+- **备份**：.bak-20261101-m22 六件（mobile.js/mobile.html/mobile.css/tests 两件/manifest/build.gradle）。
+
+## 午段：M2.2 扫码一键中继（ToDesk 式体验重构）+生产部署
+
+- **决策背景**：队长真机怒批手输令牌反人类（"做这个软件的初衷就是为了方便"）+编号勾选前不可见（懒加载写死 mobile.js:1047+无刷新缺陷，如实认罪）——按米家/ToDesk 业界标准重构为电脑出码手机一扫。
+- **鸡生蛋设计决断**：token=SHA256(secret+device_id) 而手机编号随机——解法=**电脑签发编号**（二维码载荷含 device_id+为其算好的 token，手机扫码领养），幂等可重复出码。
+- **主机端**：GET /api/relay/pairing（token 只在后端算，密钥绝不进前端；载荷 v1={v,type:xj3relay,url,account,device_id,token,fp}）+console.js 连接手机弹窗新增中继二维码区（复用 vendored QR 库）。
+- **手机端**：【扫一扫绑定中继】大按钮（复用 M2.1 全屏扫码，识别层零改动）→xj3relay 载荷自动写入四键+自动开启+toast；编号/令牌/账号手输框全收进"高级（开发者选项）"折叠；**自签证书信任落地**（networkSecurityConfig+res/raw/relay_cert.pem——排掉手机 WebView 连自签 wss 被系统 CA 拒的隐藏地雷）。
+- **验收六条 PASS**（决定性=扫码领养 token 真注册进 server.py 并打穿 op:http /api/health）；APK v2.4.3-qrpair/versionCode 10 经 build_apk.py 三道闸出厂（自定义 marker：扫一扫绑定中继/高级折叠/adoptRelayPayload）。
+- **生产已部署**：exe 重建+重启+health+端点实测吐真载荷（PHONE-81C0+指纹吻合）——队长桌面控制台即刻可出码。
+- 全仓 3108+5（+34 锚）。手输令牌时代结束；待队长真机 4G 终验（装 v2.4.3+电脑出码扫一扫）。

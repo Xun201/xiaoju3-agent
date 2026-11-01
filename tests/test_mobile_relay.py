@@ -255,12 +255,152 @@ class DegradeAnchorTests(unittest.TestCase):
 
 
 class VersionTripletAnchorTests(unittest.TestCase):
-    """版本号三件套：versionCode 8 / versionName 2.4.1-m2fix / APK 交付名。"""
+    """版本号三件套：versionCode 10 / versionName 2.4.3-qrpair（M2.2 扫码
+    绑定中继批；2.4.2-syncfix/v9 期间此锚曾陈旧失守，本批随构建同步钉牢）。"""
 
     def test_gradle_version_triplet(self):
         gradle = _read("android_app", "android", "app", "build.gradle")
-        self.assertIn("versionCode 8", gradle)
-        self.assertIn('versionName "2.4.1-m2fix"', gradle)
+        self.assertIn("versionCode 10", gradle)
+        self.assertIn('versionName "2.4.3-qrpair"', gradle)
+
+
+# ---------------------------------------------------------------------------
+# 四、M2.2 扫码绑定中继（2026-11-01 任务②）：xj3relay 载荷契约 v1 +
+#     领养四键自动配置 + 高级收纳 + 自签证书信任三件套
+# ---------------------------------------------------------------------------
+
+QRPAIR_DRIVER = r'''
+setTimeout(function () {
+  var M = window.__xj3Mobile;
+  var good = '{"v":1,"type":"xj3relay","url":"wss://198.18.6.73:8443/",'
+    + '"account":"xiaoju","device_id":"PHONE-A1B2",'
+    + '"token":"' + 'ab'.repeat(32) + '","fp":"FD:1A:B7:69"}';
+  global.__qr = {
+    good: M.parseRelayPayload(good),
+    lanCode: M.parseRelayPayload('xiaoju3://connect?ips=198.18.31.0&port=5003'),
+    httpUrl: M.parseRelayPayload('http://198.18.31.0:5003'),
+    junk: M.parseRelayPayload('普通文本'),
+    wrongType: M.parseRelayPayload('{"v":1,"type":"wifi","url":"wss://x:1"}'),
+    missingField: M.parseRelayPayload('{"v":1,"type":"xj3relay","url":"wss://x:1","device_id":"","token":"t"}'),
+    adoptLan: M.adoptRelayPayload('xiaoju3://connect?ips=198.18.31.0&port=5003'),
+    adoptOk: M.adoptRelayPayload(good) };
+}, 60);
+'''
+
+
+class QrPairAnchorTests(unittest.TestCase):
+    """M2.2 锚：xj3relay 载荷解析（契约 v1）/领养四键自动写入/扫码派发层
+    （识别层+局域网分支零改动）/高级收纳/证书信任配置件。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.js = _read("mobile.js")
+        cls.html = _read("mobile.html")
+
+    def _skip_if_no_node(self):
+        if not shutil.which("node"):
+            self.skipTest("环境无 node，跳过运行时烟雾")
+
+    def test_xj3relay_payload_parse_runtime(self):
+        """契约 v1 解析（node 真跑）：合法 JSON→归一化载荷（尾斜杠剥离+
+        account 缺省 xiaoju）；局域网码/裸 http URL/纯文本/wrong type/缺
+        device_id 一律 null（不误吞他码）。"""
+        self._skip_if_no_node()
+        proc = _run_node(QRPAIR_DRIVER, wait=1200)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        r = _parse_marker(proc)
+        qr = r["qr"]
+        self.assertIsNotNone(qr, "驱动未跑（__qr 缺席）")
+        good = qr["good"]
+        self.assertEqual(good["url"], "wss://198.18.6.73:8443")   # 尾斜杠剥离
+        self.assertEqual(good["deviceId"], "PHONE-A1B2")
+        self.assertEqual(good["token"], "ab" * 32)
+        self.assertEqual(good["account"], "xiaoju")
+        for bad in ("lanCode", "httpUrl", "junk", "wrongType", "missingField"):
+            self.assertIsNone(qr[bad], "非中继码被误吞：%s=%r" % (bad, qr[bad]))
+
+    def test_adopt_writes_four_keys_runtime(self):
+        """领养链（node 真跑）：xj3relay 码→同步写四键+xj3_relay_on=1+
+        返回 true；0.8s 后 reload（零断层整体重生）；局域网码返回 false
+        且不写任何键不 reload。"""
+        self._skip_if_no_node()
+        proc = _run_node(QRPAIR_DRIVER, wait=1200)   # > 60ms 驱动 + 800ms reload
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        r = _parse_marker(proc)
+        qr = r["qr"]
+        store = r["store"]
+        self.assertIs(qr["adoptLan"], False, "局域网码被领养链误吞")
+        self.assertIs(qr["adoptOk"], True)
+        self.assertEqual(store.get("xj3_relay_url"), "wss://198.18.6.73:8443")
+        self.assertEqual(store.get("xj3_relay_device"), "PHONE-A1B2")
+        self.assertEqual(store.get("xj3_relay_token"), "ab" * 32)
+        self.assertEqual(store.get("xj3_relay_account"), "xiaoju")
+        self.assertEqual(store.get("xj3_relay_on"), "1", "扫完未自动开启")
+        self.assertGreaterEqual(r["reloads"], 1, "领养后未整体重生（reload）")
+
+    def test_scan_dispatch_relay_first_lan_untouched(self):
+        """扫码派发层：onDecode 中继码优先分支先于 parsePairingPayload；
+        识别层（getUserMedia+BarcodeDetector 180ms 轮询）与局域网码分支
+        （xiaoju3://connect 正则+probeBase 链）零改动；中继卡主按钮复用
+        openPairScanner（两宿主同源 renderRelaySection 内）。"""
+        decode = _span(self.js, "function onDecode(text) {", "function run() {")
+        self.assertIn("if (adoptRelayPayload(text)) { stop(); return; }", decode)
+        self.assertLess(decode.index("adoptRelayPayload(text)"),
+                        decode.index("parsePairingPayload(text)"))
+        lan = _span(self.js, "function parsePairingPayload(text) {",
+                    "function pairConnect(candidates) {")
+        self.assertIn("^xiaoju3:\\/\\/connect\\?([^#]+)", lan)   # 语句形态锚
+        scan = _span(self.js, "function openPairScanner() {", "function showPairGate() {")
+        for token in ("navigator.mediaDevices.getUserMedia", "window.BarcodeDetector",
+                      "setTimeout(loop, 180)"):
+            self.assertIn(token, scan)                          # 识别层零改动锚
+        section = _span(self.js, "function renderRelaySection(inGate) {",
+                        "installTransportFetch();")
+        self.assertIn("扫一扫绑定中继", section)
+        self.assertIn("scanBtn.addEventListener('click', function () { openPairScanner(); });",
+                      section)
+        # 内联同步（APK 执行的是内联版，内联缺=修复没进包）
+        self.assertIn("扫一扫绑定中继", self.html)
+        self.assertIn("function adoptRelayPayload(text) {", self.html)
+
+    def test_advanced_details_collapse(self):
+        """高级收纳存在性：『高级（开发者选项）』<details> 默认折叠（无强制
+        open）+地址/令牌/账号/本机编号（meta）全部挂 adv 内；卡面不再直挂
+        输入框；开关语义=启用中继。"""
+        section = _span(self.js, "function renderRelaySection(inGate) {",
+                        "installTransportFetch();")
+        self.assertIn("el('details')", section)
+        self.assertIn("高级（开发者选项）", section)
+        for stmt in ("adv.appendChild(advSum)", "adv.appendChild(urlInput)",
+                     "adv.appendChild(tokInput)", "adv.appendChild(accInput)",
+                     "adv.appendChild(meta)"):
+            self.assertIn(stmt, section)
+        self.assertNotIn("adv.open = true", section)            # 默认折叠（语句形态）
+        self.assertNotIn("adv.setAttribute('open'", section)
+        self.assertNotIn("card.appendChild(urlInput)", section)  # 普通视线零手输框
+        self.assertIn("chk.setAttribute('aria-label', '启用中继');", section)
+        self.assertIn("启用中继（扫码绑定后自动开启）", section)
+        self.assertIn("高级（开发者选项）", self.html)          # 内联同步锚
+
+    def test_relay_cert_trust_config(self):
+        """自签证书信任三件套：res/raw/relay_cert.pem（与云上证书逐字节一致+
+        PEM 头）+ res/xml/network_security_config.xml（@raw/relay_cert+system
+        双信任+cleartextTrafficPermitted=true 保 LAN 直连）+ Manifest
+        application 引用 android:networkSecurityConfig。"""
+        src = _read("_dev", "relay", "cloud", "relay_cert.pem")
+        raw = _read("android_app", "android", "app", "src", "main", "res",
+                    "raw", "relay_cert.pem")
+        self.assertEqual(raw, src, "res/raw 证书与云上签发件漂移")
+        self.assertIn("-----BEGIN CERTIFICATE-----", raw)
+        cfg = _read("android_app", "android", "app", "src", "main", "res",
+                    "xml", "network_security_config.xml")
+        for token in ("<base-config cleartextTrafficPermitted=\"true\">",
+                      "<certificates src=\"system\"/>",
+                      "<certificates src=\"@raw/relay_cert\"/>"):
+            self.assertIn(token, cfg)
+        man = _read("android_app", "android", "app", "src", "main",
+                    "AndroidManifest.xml")
+        self.assertIn('android:networkSecurityConfig="@xml/network_security_config"', man)
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +555,7 @@ setTimeout(function () {
     fetchCalls: global.__result.fetchCalls.slice(),
     store: global.localStorage._dump() };
   results.r1 = (typeof global.__r1 !== 'undefined') ? global.__r1 : null;
+  results.qr = (typeof global.__qr !== 'undefined') ? global.__qr : null;
   console.log('__XJ3_RELAY__' + JSON.stringify(results));
   process.exit(0);   // 15s 探活/30s 重连定时器会挂住事件循环，显式退场
 }, %(wait)d);

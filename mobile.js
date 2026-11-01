@@ -439,6 +439,10 @@
         closeBtn.addEventListener('click', stop);
         function onDecode(text) {
             if (stopped) { return; }
+            /* M2.2 派发层只加这一优先分支：xj3relay 中继码→领养四键自动
+             * 开启（识别层 getUserMedia+BarcodeDetector 一行不动）；其余
+             * 形态走既有 parsePairingPayload 局域网码链（零改动）。 */
+            if (adoptRelayPayload(text)) { stop(); return; }
             var candidates = parsePairingPayload(text);
             if (candidates.length) {
                 stop();
@@ -1144,10 +1148,51 @@
         toast('中继初始化失败，已停用', true);
     }
 
+    /* ---- M2.2 扫码领养（二维码载荷契约 v1：电脑签发/手机领养，2026-11-01） ----
+     * 载荷=JSON 文本：{"v":1,"type":"xj3relay","url":"wss://…","account":
+     * "xiaoju","device_id":"PHONE-xxxx","token":"<64hex>","fp":"<指纹>"}。
+     * 识别 type=xj3relay 即走中继自动配置（领养 device_id+token 四键）；
+     * 既有 xiaoju3://connect 局域网码分支零改动（parsePairingPayload/
+     * pairConnect 一行不动，扫码派发层只加本优先分支）。 */
+    function parseRelayPayload(text) {
+        var s = String(text || '').trim();
+        if (!s || s.charAt(0) !== '{') { return null; }   /* 快排非 JSON 整形 */
+        var doc = null;
+        try { doc = JSON.parse(s); } catch (e) { return null; }
+        if (!doc || doc.type !== 'xj3relay') { return null; }
+        var url = String(doc.url || '').trim().replace(/\/+$/, '');
+        var deviceId = String(doc.device_id || '').trim();
+        var token = String(doc.token || '').trim();
+        /* 有效性硬校验：非 wss/ws 形态、缺编号/令牌=非中继码（不误吞他码） */
+        if (!/^wss?:\/\/.+/.test(url) || !deviceId || !token) { return null; }
+        var account = String(doc.account || '').trim();
+        return { v: doc.v || 1, url: url, account: account || 'xiaoju',
+                 deviceId: deviceId, token: token, fp: String(doc.fp || '') };
+    }
+    function adoptRelayPayload(text) {
+        /* 领养=写四键（url/device/token/account）+自动开（xj3_relay_on=1）
+         * +toast+整体重生（零断层规则：reload 后 relayInit 以领养的
+         * device_id/token 起隧道；wave_ack 时 pairGateCloseOnRelayUp 自动
+         * 关配对门）。返回 false=不是中继码（上层继续走局域网码分支）。 */
+        var p = parseRelayPayload(text);
+        if (!p) { return false; }
+        try {
+            localStorage.setItem('xj3_relay_url', p.url);
+            localStorage.setItem('xj3_relay_device', p.deviceId);
+            localStorage.setItem('xj3_relay_token', p.token);
+            localStorage.setItem('xj3_relay_account', p.account);
+            localStorage.setItem('xj3_relay_on', '1');
+        } catch (e) { /* 隐私模式忽略 */ }
+        toast('中继已配置，正在连接');
+        setTimeout(function () { window.location.reload(); }, 800);   /* 留 0.8s toast 可见 */
+        return true;
+    }
+
     /* ---- 中继模式卡（双宿主共用：连接设置抽屉 + M2.1 配对门直连入口） ----
-     * renderRelaySection(inGate)：inGate 真值=配对门形态（多令牌框+地址预填
-     * 默认中继），无参=抽屉原形态（队长令"抽屉里的原中继卡保留不动"——
-     * 无参路径渲染结果与 M2 批逐字节同形）。 */
+     * renderRelaySection(inGate)：M2.2 反人类 UI 清理（队长令）——普通用户
+     * 视线里只有：扫一扫绑定中继大按钮+状态行+启用开关；本机编号/令牌/
+     * 账号/服务器地址手输全部收进 <details>『高级（开发者选项）』默认折叠
+     * +小字灰显。inGate 真值=配对门形态（地址预填默认中继），两宿主同源。 */
     var RELAY_DEFAULT_URL = 'wss://198.18.6.73:8443';   /* 配对门预填（队长 2.4.1 拍板地址） */
     function relayStatusText() {
         if (!RELAY.on) { return '未启用（局域网/同源直连）'; }
@@ -1165,43 +1210,81 @@
         status.style.fontSize = '12px';
         card.appendChild(status);
         var dead = (RELAY.sodiumOk === false);
+        /* M2.2 顶部主按钮：扫一扫绑定中继——复用 M2.1 全屏扫码组件
+         * （识别层零改动），xj3relay 码经 onDecode→adoptRelayPayload 领养
+         * 四键并自动开启；扫描取消（X）原路返回不收面板。 */
+        var scanBtn = el('button', 'panel-btn');
+        scanBtn.type = 'button';
+        scanBtn.style.cssText = 'display:flex;align-items:center;justify-content:center;'
+            + 'gap:8px;font-weight:600;background:#203170;border-color:#203170;color:#fff;';
+        scanBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" '
+            + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            + 'stroke-linejoin="round" aria-hidden="true">'
+            + '<rect width="5" height="5" x="3" y="3" rx="1" ry="1"/>'
+            + '<rect width="5" height="5" x="16" y="3" rx="1" ry="1"/>'
+            + '<rect width="5" height="5" x="3" y="16" rx="1" ry="1"/>'
+            + '<path d="M21 16h-3a2 2 0 0 0-2 2v3"/>'
+            + '<path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/>'
+            + '<path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/>'
+            + '<path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>'
+            + '</svg><span>扫一扫绑定中继</span>';
+        scanBtn.setAttribute('aria-label', '扫一扫绑定中继');
+        if (dead) {
+            scanBtn.disabled = true;
+            scanBtn.style.opacity = '0.5';
+        } else {
+            scanBtn.addEventListener('click', function () { openPairScanner(); });
+        }
+        card.appendChild(scanBtn);
         var row = el('label', 'panel-line');
         row.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;';
         var chk = el('input');
         chk.type = 'checkbox';
         chk.checked = RELAY.on;
-        chk.setAttribute('aria-label', '启用中继模式');
-        var chkText = el('span', null, '启用中继模式（经公网加密隧道连接主机）');
+        chk.setAttribute('aria-label', '启用中继');
+        var chkText = el('span', null, '启用中继（扫码绑定后自动开启）');
         chkText.style.fontSize = '13px';
         row.appendChild(chk);
         row.appendChild(chkText);
         card.appendChild(row);
+        /* M2.2 反人类 UI 清理落点：<details>『高级（开发者选项）』默认折叠
+         * +小字灰显——本机编号/令牌手输框/账号框/服务器地址全收进去，普通
+         * 用户视线里只剩：扫一扫大按钮+状态行+启用开关。 */
+        var adv = el('details');
+        adv.style.cssText = 'margin-top:10px;font-size:12px;color:#6b7280;';
+        var advSum = el('summary', null, '高级（开发者选项）');
+        advSum.style.cssText = 'cursor:pointer;color:#9ca3af;';
+        adv.appendChild(advSum);
         var urlInput = el('input', 'hitl-input');
         urlInput.type = 'text';
         urlInput.value = RELAY.url || (inGate ? RELAY_DEFAULT_URL : '');
         urlInput.placeholder = 'wss://服务器地址:端口';
         urlInput.setAttribute('aria-label', '中继服务器地址');
-        card.appendChild(urlInput);
-        var tokInput = null;
-        if (inGate) {
-            /* M2.1 配对门形态专属：令牌框（写 xj3_relay_token，register 帧
-             * 同键同源）——抽屉原卡不加（保留不动）。 */
-            tokInput = el('input', 'hitl-input');
-            tokInput.type = 'text';
-            tokInput.value = relayToken();
-            tokInput.placeholder = '接入令牌（与电脑端中继令牌一致）';
-            tokInput.setAttribute('aria-label', '中继接入令牌');
-            tokInput.style.marginTop = '6px';
-            card.appendChild(tokInput);
-        }
+        adv.appendChild(urlInput);
+        var tokInput = el('input', 'hitl-input');
+        tokInput.type = 'text';
+        tokInput.value = relayToken();
+        tokInput.placeholder = '接入令牌（与电脑端中继令牌一致）';
+        tokInput.setAttribute('aria-label', '中继接入令牌');
+        tokInput.style.marginTop = '6px';
+        adv.appendChild(tokInput);
+        var accInput = el('input', 'hitl-input');
+        accInput.type = 'text';
+        accInput.value = RELAY.accountId;
+        accInput.placeholder = '账号（默认 xiaoju）';
+        accInput.setAttribute('aria-label', '中继账号');
+        accInput.style.marginTop = '6px';
+        adv.appendChild(accInput);
         var saveBtn = el('button', 'panel-btn', '保存并应用（自动重载）');
         saveBtn.type = 'button';
+        saveBtn.style.marginTop = '8px';
         /* 硬前置①落点：sodium 初始化失败 → 中继控件置灰禁用（不白屏、
          * 页面其余功能照常），提示语与横幅/toast 三处同口径。 */
         if (dead) {
             chk.disabled = true;
             urlInput.disabled = true;
-            if (tokInput) { tokInput.disabled = true; }
+            tokInput.disabled = true;
+            accInput.disabled = true;
             saveBtn.disabled = true;
             saveBtn.style.opacity = '0.5';
             card.appendChild(el('div', 'panel-hint',
@@ -1214,18 +1297,22 @@
                 try {
                     localStorage.setItem('xj3_relay_on', chk.checked ? '1' : '0');
                     localStorage.setItem('xj3_relay_url', urlInput.value.trim().replace(/\/+$/, ''));
-                    if (tokInput) { localStorage.setItem('xj3_relay_token', tokInput.value.trim()); }
+                    localStorage.setItem('xj3_relay_token', tokInput.value.trim());
+                    localStorage.setItem('xj3_relay_account', accInput.value.trim() || 'xiaoju');
                 } catch (e) { /* 隐私模式忽略 */ }
                 location.reload();
             });
-            card.appendChild(saveBtn);
+            adv.appendChild(saveBtn);
         }
         var meta = el('div', 'panel-hint',
             '本机编号 ' + (RELAY.deviceId || '（启用时生成）') + ' | 账号 ' + RELAY.accountId
             + (dead ? '' : (' | 密钥指纹 ' + (RELAY.fp || '…'))));
-        card.appendChild(meta);
+        meta.style.marginTop = '6px';
+        adv.appendChild(meta);
+        card.appendChild(adv);
         card.appendChild(el('div', 'panel-hint',
-            '隧道=招手→密钥交付→XChaCha20 端到端加密，中继服务器只见密文；'
+            '扫电脑端二维码=自动绑定（领养编号+令牌并自动开启）；'
+            + '隧道=招手→密钥交付→XChaCha20 端到端加密，中继服务器只见密文；'
             + '断链 30s 内自动回退直连并周期重连。'));
         return card;
     }
@@ -2155,6 +2242,8 @@
         showPairGate: showPairGate,
         pairConnect: pairConnect,
         parsePairingPayload: parsePairingPayload,
+        parseRelayPayload: parseRelayPayload,       /* M2.2：xj3relay 载荷契约 v1 解析（验收/冒烟） */
+        adoptRelayPayload: adoptRelayPayload,       /* M2.2：扫码领养四键（验收/冒烟） */
         diag: DIAG,
         relayState: function () {   /* 只读快照（验收/冒烟用，不含密钥本体） */
             return {

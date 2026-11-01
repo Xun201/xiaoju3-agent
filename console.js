@@ -7391,7 +7391,99 @@ var qrcode = function() {
     // /api/pairing/info 取局域网 IP → xiaoju3://connect?ips=..&port=..
     // → qrcode()（vendored）生成 SVG 展示；多 IP 全部编进一条码，手机端
     // 逐个探活自动挑通的那个。
+    // M2.2 任务①（2026-11-01）：弹窗内新增「公网中继」并列卡片——
+    // fetch /api/relay/pairing 签发 xj3relay 载荷（device_id+token 全在
+    // 后端算，master_secret 绝不进前端）→ 同一 vendored qrcode() 渲染
+    // 载荷 JSON 码；手机扫一扫即领养 device_id+token 并自动开中继。
+    // 局域网码（xiaoju3://connect）分支语义零改动；每次打开弹窗都重新
+    // 拉取中继码（后端可重复签发，旧码不失效）。
+    function makePairSectionLabel(text) {
+        const el = document.createElement('div');
+        el.style.cssText = 'font-size:13px;font-weight:700;color:#374151;'
+            + 'margin-top:16px;';
+        el.textContent = text;
+        return el;
+    }
+
+    function makePairQrError(text) {
+        const el = document.createElement('div');
+        el.style.cssText = 'font-size:12px;color:#dc2626;margin:12px auto 0;'
+            + 'max-width:300px;line-height:1.6;word-break:break-all;';
+        el.textContent = text;
+        return el;
+    }
+
+    function renderPairQr(payloadText, boxEl, cellSize) {
+        // 复用 vendored qrcode-generator（库区既在，不新引依赖）；
+        // 密集码（JSON 载荷）由 svg 自适应宽度兜底防溢出。
+        const qr = qrcode(0, 'M');
+        qr.addData(payloadText);
+        qr.make();
+        boxEl.innerHTML = qr.createSvgTag({ cellSize: cellSize, margin: 2 });
+        const svgEl = boxEl.querySelector('svg');
+        if (svgEl) {
+            svgEl.style.width = '100%';
+            svgEl.style.height = 'auto';
+        }
+    }
+
     function openPairQrModal() {
+        const overlay = document.createElement('div');
+        overlay.className = 'xj3-modal-overlay';
+        const card = document.createElement('div');
+        card.className = 'xj3-modal-card';
+        card.style.cssText += 'text-align:center;max-height:86vh;'
+            + 'overflow-y:auto;';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'xj3-modal-title';
+        titleEl.style.cssText += 'margin-right:0;';
+        titleEl.textContent = '手机扫码连接';
+        const msgEl = document.createElement('p');
+        msgEl.className = 'xj3-modal-msg';
+        msgEl.textContent = '打开手机上的小橘 App →「扫码连接」，'
+            + '对准二维码即可。同一 WiFi 用上面一张；人在外面用下面'
+            + '「公网中继」一张。';
+        // ── 卡片①：局域网直连（2026-10-29 既有码，语义零改动） ──
+        card.appendChild(titleEl);
+        card.appendChild(msgEl);
+        card.appendChild(makePairSectionLabel('局域网直连（同一 WiFi / Tailscale）'));
+        const qrBox = document.createElement('div');
+        qrBox.style.cssText = 'margin:14px auto 0;width:240px;';
+        qrBox.textContent = '加载中…';
+        const ipLine = document.createElement('div');
+        ipLine.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
+            + 'word-break:break-all;';
+        // ── 卡片②：公网中继（M2.2 新增，扫一扫全自动） ──
+        const divider = document.createElement('div');
+        divider.style.cssText = 'height:1px;background:#e5e7eb;'
+            + 'margin:18px 0 4px;';
+        const relayLabel = makePairSectionLabel('公网中继（跨网络可用）');
+        const relayBox = document.createElement('div');
+        relayBox.style.cssText = 'margin:14px auto 0;width:240px;';
+        relayBox.textContent = '加载中…';
+        const relayDesc = document.createElement('div');
+        relayDesc.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
+            + 'line-height:1.6;';
+        relayDesc.textContent = '手机端 APP→配置公网中继→扫一扫绑定中继';
+        const doneBtn = document.createElement('button');
+        doneBtn.className = 'xj3-modal-btn xj3-modal-btn-secondary';
+        doneBtn.style.cssText += 'margin-top:14px;';
+        doneBtn.textContent = '完成';
+        doneBtn.addEventListener('click', function () { overlay.remove(); });
+        card.appendChild(qrBox);
+        card.appendChild(ipLine);
+        card.appendChild(divider);
+        card.appendChild(relayLabel);
+        card.appendChild(relayBox);
+        card.appendChild(relayDesc);
+        card.appendChild(doneBtn);
+        overlay.appendChild(card);
+        overlay.addEventListener('click', function (e) {
+            if (e.target === overlay) overlay.remove();
+        });
+        document.body.appendChild(overlay);
+
+        // ① 局域网直连码：/api/pairing/info → xiaoju3://connect?ips=..&port=..
         fetch('/api/pairing/info')
             .then(function (r) { return r.json(); })
             .then(function (res) {
@@ -7400,53 +7492,36 @@ var qrcode = function() {
                 const port = d.port || 5003;
                 const payload = 'xiaoju3://connect?ips='
                     + encodeURIComponent(ips.join(',')) + '&port=' + port;
-                let svg = '';
                 try {
-                    const qr = qrcode(0, 'M');
-                    qr.addData(payload);
-                    qr.make();
-                    svg = qr.createSvgTag({ cellSize: 5, margin: 2 });
+                    renderPairQr(payload, qrBox, 5);
                 } catch (e) {
-                    showToast('二维码生成失败：' + e.message);
-                    return;
+                    qrBox.textContent = '';
+                    card.insertBefore(makePairQrError(
+                        '局域网二维码生成失败：' + e.message), ipLine);
                 }
-                const overlay = document.createElement('div');
-                overlay.className = 'xj3-modal-overlay';
-                const card = document.createElement('div');
-                card.className = 'xj3-modal-card';
-                card.style.cssText += 'text-align:center;';
-                const titleEl = document.createElement('div');
-                titleEl.className = 'xj3-modal-title';
-                titleEl.style.cssText += 'margin-right:0;';
-                titleEl.textContent = '手机扫码连接';
-                const msgEl = document.createElement('p');
-                msgEl.className = 'xj3-modal-msg';
-                msgEl.textContent = '打开手机上的小橘 App →「扫码连接」，'
-                    + '对准这个二维码即可。同一 WiFi（或 Tailscale）内有效。';
-                const qrBox = document.createElement('div');
-                qrBox.style.cssText = 'margin:14px auto 0;width:240px;';
-                qrBox.innerHTML = svg;
-                const ipLine = document.createElement('div');
-                ipLine.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
-                    + 'word-break:break-all;';
                 ipLine.textContent = ips.join(' / ') + ':' + port;
-                const doneBtn = document.createElement('button');
-                doneBtn.className = 'xj3-modal-btn xj3-modal-btn-secondary';
-                doneBtn.style.cssText += 'margin-top:14px;';
-                doneBtn.textContent = '完成';
-                doneBtn.addEventListener('click', function () { overlay.remove(); });
-                card.appendChild(titleEl);
-                card.appendChild(msgEl);
-                card.appendChild(qrBox);
-                card.appendChild(ipLine);
-                card.appendChild(doneBtn);
-                overlay.appendChild(card);
-                overlay.addEventListener('click', function (e) {
-                    if (e.target === overlay) overlay.remove();
-                });
-                document.body.appendChild(overlay);
             })
-            .catch(function () { showToast('配对信息获取失败'); });
+            .catch(function () {
+                qrBox.textContent = '';
+                card.insertBefore(makePairQrError('配对信息获取失败'), ipLine);
+            });
+
+        // ② 公网中继码：/api/relay/pairing → xj3relay 载荷 JSON 码
+        fetch('/api/relay/pairing')
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (!j || j.code !== 200 || !j.data) {
+                    throw new Error((j && j.error) || '端点返回异常');
+                }
+                renderPairQr(JSON.stringify(j.data), relayBox, 4);
+            })
+            .catch(function (e) {
+                // 端点失败显示人话错误，不白块（密钥/token 均不出现在此）
+                relayBox.textContent = '';
+                relayDesc.textContent = '';
+                card.insertBefore(makePairQrError('中继二维码不可用：'
+                    + (e && e.message ? e.message : '网络错误')), relayDesc);
+            });
     }
 
     function buildToolCard(title, hint, onClick) {
@@ -7926,7 +8001,13 @@ var qrcode = function() {
         g3.appendChild(buildToolCard('插件管理', '外部插件启停（停用即卸载，重启用即时换装）',
             function () { toggleToolBody('tool-plugins-body', loadPluginsManageInto); }));
         g3.appendChild(buildToolCard('连接手机', '生成二维码——手机小橘 App 扫码即连',
-            function () { openPairQrModal(); }));
+            function () {
+                // 2026-11-01 P0 修复：工具面板层 z=2147482000（openToolsPanel）
+                // 盖住弹窗层 z=50000——必须先关面板再开弹窗（兄弟卡片
+                // :7974/:7977/:7998 同款先例），否则二维码弹窗压在面板底下不可见。
+                closeToolsPanel();
+                openPairQrModal();
+            }));
         g3.appendChild(_buildPetCard());
     }
 

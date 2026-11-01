@@ -755,13 +755,20 @@ class PairingAndMobileTests(unittest.TestCase):
         self.assertIn("localStorage.setItem('xj3_api_base', base)", js)
 
     def test_desktop_pair_qr_card(self):
-        """桌面 🧰「连接手机」卡：/api/pairing/info → qrcode() SVG 弹窗。"""
+        """桌面 🧰「连接手机」卡：/api/pairing/info → qrcode() SVG 弹窗。
+
+        M2.2 重构（2026-11-01）：QR 渲染提为 renderPairQr 共用函数
+        （局域网/公网中继双卡共用），局域网分支保持 cellSize 5 语义不变；
+        中继卡 fetch /api/relay/pairing 以 cellSize 4 渲染载荷 JSON 码
+        （该卡专属锚在 tests/test_relay_pairing.py）。"""
         js = self.js
         self.assertIn("buildToolCard('连接手机', '生成二维码——手机小橘 App 扫码即连'", js)
         self.assertIn("function openPairQrModal()", js)
         self.assertIn("fetch('/api/pairing/info')", js)
-        self.assertIn("qr.addData(payload);", js)
-        self.assertIn("createSvgTag({ cellSize: 5, margin: 2 })", js)
+        self.assertIn("function renderPairQr(payloadText, boxEl, cellSize)", js)
+        self.assertIn("qr.addData(payloadText);", js)
+        self.assertIn("createSvgTag({ cellSize: cellSize, margin: 2 })", js)
+        self.assertIn("renderPairQr(payload, qrBox, 5)", js)
 
     def test_mobile_header_css(self):
         """移动端头部防挤压：标题 nowrap 省略号/音色选择隐藏/按钮紧凑。"""
