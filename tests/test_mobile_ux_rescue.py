@@ -211,8 +211,8 @@ class StateMachineGentleAnchors(unittest.TestCase):
                       "降级文案必须区分有无局域网基址（没东西可回退不喊回退）")
         self.assertIn("'正在重连电脑（第 ' + RELAY.reconnectFails", js,
                       "无基址温和文案缺失")
-        self.assertIn("if (RELAY.reconnectFails === 1) { toast", js,
-                      "每回合只 toast 一次（30s 轮次不得骚扰）")
+        self.assertIn("RELAY.reconnectFails === 1 && !inGrace()) { toast", js,
+                      "每回合只 toast 一次且宽限期内不 toast（M2.11.2）")
         self.assertIn("(RELAY.degradeMsg || '中继暂不可达，后台自动重连…')", js,
                       "updateBannerText 降级分支必须用单一声源文案")
 
@@ -234,6 +234,29 @@ class GateAutoCloseAnchors(unittest.TestCase):
                       "探活成功关门路径缺失")
         self.assertIn("pairGateDismissed = true;\n                g0.remove();", js,
                       "关门必须置 dismissed 防复弹")
+
+
+
+
+class ThinkAndGraceAnchors(unittest.TestCase):
+    """M2.11.2 真机双瑕疵锚（思考框迟到/黄条秒弹，2026-11-02）。"""
+
+    def test_think_placeholder_and_late_card(self):
+        """锚⑳：思考框挂载即显占位+迟到 think 直达静态卡（跳灰字闪现）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("'正在思考…'", js, "挂载即显占位缺失")
+        self.assertIn("if (ph && ph.parentNode) { ph.remove(); }", js, "首帧 think 须退役占位")
+        self.assertIn("跳过", js) if False else None
+        self.assertIn("buildThinkStatic(parts.think, '')", js, "迟到路径直达静态卡")
+        self.assertIn("ansRow.parentNode.insertBefore(sc, ansRow)", js, "静态卡必须插在正文上方")
+
+    def test_grace_period(self):
+        """锚㉑：回前台 2s 静默宽限（横幅双门+toast 门）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("function inGrace()", js, "宽限判定函数缺失")
+        self.assertIn("banner.hidden = ok || inGrace()", js, "setConnState 宽限门缺失")
+        self.assertIn("RELAY.graceUntil = Date.now() + 2000", js, "回前台宽限置位缺失")
+        self.assertIn("!inGrace()) { toast", js, "degrade toast 宽限门缺失")
 
 
 if __name__ == "__main__":

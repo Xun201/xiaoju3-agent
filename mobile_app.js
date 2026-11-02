@@ -280,8 +280,14 @@
     }
 
     /* ==================== 5. 连接状态（MA1 setConnState + MA2 探活触发源） ==================== */
+    function inGrace() {
+        return Date.now() < (RELAY.graceUntil || 0);
+    }
+
     function setConnState(ok) {
-        banner.hidden = ok;
+        /* M2.11.2 队长令（黄条秒弹案）：回前台 2s 静默宽限——宽限期内断连
+         * 不亮横幅（秒级网络波动当无事发生），宽限期过后仍断才温和亮条。 */
+        banner.hidden = ok || inGrace();
         /* 能力分级（2026-10-31 队长指令：移动端自适应降级）：探活状态唯一落点
          * 追加 body 能力属性切换——可达='l2' 全面板；不可达='l0' 重型模块
          * 由 CSS [data-needs-server] 统一门控隐藏。初值保守 'l0'（mobile.html
@@ -447,6 +453,15 @@
             linkCheck();
             return;
         }
+        /* M2.11.2 队长令：2s 静默重连宽限——先默默重连，成功=无事发生；
+         * 宽限期过后仍断才亮温和横幅（黄条秒弹案根治）。 */
+        RELAY.graceUntil = Date.now() + 2000;
+        setTimeout(function () {
+            if (RELAY.on && !relayUsable() && !inGrace()) {
+                banner.hidden = false;
+                updateBannerText();
+            }
+        }, 2200);
         recoveringFromBg = true;
         showBootLoader('正在恢复连接…');
         if (RELAY.on && (!RELAY.ws || RELAY.ws.readyState !== 1)
@@ -951,7 +966,8 @@
         retryTimer: null, decryptFails: 0,
         protoMismatch: false,               /* M2.7①：协议不匹配=停重连（升级前重连无意义） */
         reconnectFails: 0,                  /* M2.11：连续重连失败计数（3 次才许弹门） */
-        degradeMsg: ''                      /* M2.11：降级文案单一声源（防双横幅） */
+        degradeMsg: '',                     /* M2.11：降级文案单一声源（防双横幅） */
+        graceUntil: 0                       /* M2.11.2：回前台静默重连宽限截止（2s 内断连不亮横幅不 toast） */
     };
     /* M2.7①（三端同批纪律，AGENTS.md 版本治理立宪）：register 帧必带
      * protocol_version；不匹配服务器回 PROTOCOL_MISMATCH 错误帧——本端显式
@@ -1466,7 +1482,7 @@
         RELAY.degradeMsg = text || (BASE
             ? '中继暂不可达：已回退局域网直连，后台自动重连（第 ' + RELAY.reconnectFails + ' 次）'
             : '正在重连电脑（第 ' + RELAY.reconnectFails + ' 次，后台自动恢复）');
-        if (RELAY.reconnectFails === 1) { toast(RELAY.degradeMsg); }   /* 每回合只 toast 一次，后续轮次横幅静默计数 */
+        if (RELAY.reconnectFails === 1 && !inGrace()) { toast(RELAY.degradeMsg); }   /* M2.11.2：宽限期内不 toast（每回合最多一次） */
         updateBannerText();
         linkCheck();
         scheduleRelayRetry();
@@ -2181,6 +2197,12 @@
     function ensureLiveThink() {
         var row = el('div', 'msg-row msg-row--them');
         var live = el('div', 'think-live');       /* 浅灰小字直出层（无任何容器壳） */
+        /* M2.11.2 队长令（思考框迟到案）：挂载即显「正在思考…」占位——旧空壳
+         * 零高度不可见，think 帧迟到时正文先蹦、思考框才补上方=观感灾难；
+         * 首帧 think 到达即移除占位转灰字流。 */
+        var ph = el('span', null, '正在思考…');
+        ph.style.cssText = 'opacity:.7;letter-spacing:1px;';
+        live.appendChild(ph);
         row.appendChild(live);
         streamAppend(row);
         followIfPinned();
@@ -2190,6 +2212,7 @@
             addText: function (delta) {
                 var s = String(delta == null ? '' : delta);
                 if (!s) { return; }
+                if (ph && ph.parentNode) { ph.remove(); }   /* 首帧=占位退役 */
                 live.appendChild(document.createTextNode(s));   /* 逐字增量 append，绝不重排 */
                 if (nearBottom(THINK_FOLLOW_THRESHOLD)) { scrollToBottom(false); }
             },
@@ -2367,6 +2390,23 @@
                  * 才退役整卡；流式没接到字而回复带 <think> 时兜底补全正文。 */
                 if (!accThink && parts.think === null) {
                     if (think.row && think.row.parentNode) { think.row.remove(); }
+                } else if (!accThink && parts.think !== null) {
+                    /* M2.11.2（迟到案）：流式零 think 而终稿带 think（帧经隧道
+                     * 丢失/legacy 回退）——直接静态折叠卡插在正文上方，跳过
+                     * 灰字闪现（旧 fillIfEmpty+finish=正文蹦完才补框观感源）。 */
+                    if (think.row && think.row.parentNode) { think.row.remove(); }
+                    var ansRow = null, n = answerEl;
+                    while (n && n !== document.body) {
+                        if (n.classList && n.classList.contains('msg-row')) { ansRow = n; break; }
+                        n = n.parentNode;
+                    }
+                    var sc = buildThinkStatic(parts.think, '');
+                    if (ansRow && ansRow.parentNode) {
+                        ansRow.parentNode.insertBefore(sc, ansRow);
+                    } else {
+                        streamAppend(sc);
+                    }
+                    followIfPinned();
                 } else {
                     if (parts.think !== null) { think.fillIfEmpty(parts.think); }
                     think.finish();   /* 0.8s 后自动折叠成"已深度思考 · 用时 X.X 秒" */
