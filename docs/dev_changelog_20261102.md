@@ -367,3 +367,33 @@ v1.2.2.3/vc40（SHA 524df9a3…）。
 
 ### 交付
 v1.2.2.4/vc41（SHA c029c84f…）防弹排版图标统一视觉门测试版；QQ 安全线待重建 exe 部署（prompts/main 在冻结包内）。
+
+---
+
+## QQ 刷屏灾难根治+协作总线开通（2026-11-02 深夜）
+
+### 刷屏根因
+生产旧代码无任何发送限流——maybe_express 可同轮语音+表情全中，加上唤醒线程 10 分钟周期、社交串门独立发送、scene 表全空=毒 fallback 文案连环触发=3 语音+4 表情 1 分钟轰炸。
+
+### 七层防线（全局物理熔断）
+①express.py `send_cq` 前置全局熔断闸：60s 冷却锁+10min 指纹去重+5min 窗口硬上限 2 条 CQ ②waker.py `send_qq` 文字指纹去重（确认成功才落）③`wake_once` 全函数 threading.Lock（防并发）④单字废话拦截（≤1 字=跳发送）⑤`maybe_express` max_one（语音/表情二选一）⑥毒文案 last_scene 空返回=空串 ⑦场景自造血（唤醒自动落 scene）。
+
+### 协作总线
+生产 .env `XIAOJU3_BUS_ENABLED=1` 已开——ai_bus_daemon 自动接力（ZCode 战报→DeepSeek 审查→TASK_BUS 回填）。
+
+### 测试
+127 lifemate 全绿+全仓后台跑；生产热重启 health 200。
+
+---
+
+## PR#3 合入+三线验证收官（2026-11-02 深夜终段）
+
+### PR#3（停止脚本误杀 fix）
+审查通过合入 main：三重判据（路径前缀+命令行含项目目录+小橘独有脚本名）替代全局 `main.py` 匹配——验证实锤 Hindsight 6 进程零误杀+旧判据风险已消+ASCII 注释避 chcp 65001 解码坑。
+
+### 三线状态锁定
+| 线 | 状态 | 证据 |
+|---|---|---|
+| QQ 唤醒 | 🧊 物理冻结 | XIAOJU3_WAKER_ENABLED=0（.env）+waker.py start() 门控+生产日志零唤醒事件 |
+| 移动端 CSS | ✅ 视觉 PASS | 裁判四点全过：气泡横排 80% 铺满/胶囊独立一行正上方/图标 24x24 统一/零布局崩坏 |
+| 协作总线 | ✅ 已开通 | XIAOJU3_BUS_ENABLED=1（生产 .env）——ZCode 战报→DeepSeek 审查自动接力 |
