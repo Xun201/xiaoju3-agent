@@ -2158,9 +2158,13 @@ class ChatCqSanitizeTests(HistoryApiTestsBase):
         self.assertTrue(reply.endswith("好的，已经帮你点开WLAN设置页面了。"))
         self.assertEqual(reply.count("<think>"), 1)       # 标签恰好一对，未被破坏
         self.assertEqual(reply.count("</think>"), 1)
-        # 落盘历史同样保持 think 完整（刷新/历史回放渲染同源）
+        # 2026-11-02 双字段契约（丢卡案）：落库即分离——think 上字段（含 CQ
+        # 转换后的思考原文）、content 剥净正文；API 响应仍返回完整 wrapped 形态。
         stored = _read_json_file(self.history_file)
-        self.assertEqual(stored[-1]["content"], reply)
+        self.assertNotIn("<think>", stored[-1]["content"])
+        self.assertTrue(stored[-1]["content"].endswith("好的，已经帮你点开WLAN设置页面了。"))
+        self.assertIn("要点WLAN", stored[-1]["think"])
+        self.assertIn("uiautomator 定位后点击", stored[-1]["think"])
 
 
 # ---------------------------------------------------------------------------

@@ -918,8 +918,9 @@ def _read_console_history():
     2026-10-27 读出即清洗（文件保留原文，消费侧净化）：assistant 剥
     <think> 块（50 条里 25 条带思考原文，r1 逐轮复读形成自激污染——
     "你好"被解读成设备日志分析）、user 剥已消费附件注入块（防线）。
-    /api/history 回放同步受益（无思考块=纯正文渲染，前端 splitThinkBlock
-    无块不插卡，兼容）。"""
+    2026-11-02 双字段升级（真机丢卡案）：剥离的思考原文不再丢弃——提取到
+    m["think"] 字段供前端还原折叠胶囊（DeepSeek 对标）；m["content"] 保持
+    干净（桌面端回喂历史的模型安全不破）。手机端 POST 不携带历史=零风险。"""
     history = load_memory(HISTORY_FILE)
     for m in history:
         if not isinstance(m, dict):
@@ -927,6 +928,9 @@ def _read_console_history():
         c = m.get("content") or ""
         if m.get("role") == "assistant":
             if "<think>" in c:
+                mm = re.search(r"<think>([\s\S]*?)</think>", c, re.IGNORECASE)
+                if mm:
+                    m.setdefault("think", mm.group(1).strip())
                 c = brain._strip_history_think_blocks(c)
             c = brain._fold_stale_device_readouts(c)   # 正文解读轮折叠
             m["content"] = c
@@ -935,18 +939,30 @@ def _read_console_history():
     return history
 
 
-def _append_console_history(user_msg, reply, source):
+def _append_console_history(user_msg, reply, source, think_secs=None):
     """成功问答后追加用户消息与回复，滚动保留最近 MAX_MESSAGES=50 条。
 
     assistant 条目额外携带 source（大脑来源标签），供前端渲染"大脑来源"徽标。
     2026-10-10：两条均携带 ts（ISO 时间）——前端 IM 式时间分隔（>5 分钟
     插分隔条）依赖此字段；旧条目无 ts，前端跳过分隔渲染向后兼容。
+    2026-11-02 think_secs（丢卡案）：流式分支传入生成耗时（秒）——
+    /api/history 还原「已深度思考·用时 N 秒」胶囊的数据源。
     """
     history = _read_console_history()
     _ts = datetime.now().isoformat(sep=" ", timespec="seconds")
     history.append({"role": "user", "content": user_msg, "ts": _ts})
-    history.append({"role": "assistant", "content": reply,
-                    "source": source, "ts": _ts})
+    entry = {"role": "assistant", "content": reply,
+             "source": source, "ts": _ts}
+    if think_secs:
+        entry["think_secs"] = round(float(think_secs), 1)
+    if "<think>" in reply:
+        # M2.11.4：落库即分离——think 进字段（磁盘持久），content 存剥净
+        # 正文（_append 读改写回会把历史行 content 洗净，靠读时提取留不住）。
+        mm = re.search(r"<think>([\s\S]*?)</think>", reply, re.IGNORECASE)
+        if mm:
+            entry["think"] = mm.group(1).strip()
+            entry["content"] = brain._strip_history_think_blocks(reply)
+    history.append(entry)
     if len(history) > MAX_MESSAGES:
         history = history[-MAX_MESSAGES:]
     save_memory(history, HISTORY_FILE)
@@ -2765,6 +2781,7 @@ def api_chat_stream():
     print(f"[香橙派收到消息][流式] {user_msg}")
 
     def generate():
+        _t_stream0 = time.time()   # M2.11.4：think_secs 数据源（丢卡案还原用时胶囊）
         # 🧑‍⚖️ M2.7 V1-⑤：本机 /approve //deny 裁决中继挂起队列（单帧 done
         # 短路；队列空返回 None 继续走下方既有拦截链——儿童锁/斜杠等）。
         relay_verdict = _relay_pending_adjudicate(user_msg)
@@ -2922,7 +2939,8 @@ def api_chat_stream():
                 return
             reply = sanitize_for_web(cloud)
             try:
-                _append_console_history(user_msg, reply, "☁️ 云端")
+                _append_console_history(user_msg, reply, "☁️ 云端",
+                                        think_secs=time.time() - _t_stream0)
             except Exception as persist_err:
                 print(f"[控制台历史落盘失败][云端流式] {persist_err}")
             yield _sse_frame("done", {"reply": reply, "source": "☁️ 云端"})
@@ -2980,7 +2998,8 @@ def api_chat_stream():
         reply = sanitize_for_web(holder.get("reply", ""))
         source = holder.get("source", "")
         try:
-            _append_console_history(user_msg, reply, source)
+            _append_console_history(user_msg, reply, source,
+                                    think_secs=time.time() - _t_stream0)
         except Exception as persist_err:
             print(f"[控制台历史落盘失败][流式] {persist_err}")
         yield _sse_frame("done", {"reply": reply, "source": source})

@@ -322,3 +322,22 @@ v1.2.2.1/vc38（SHA 6ad5fd7b…67bc）测试版（v1.2.2 已封板，UI 迭代�
 
 ### 对标批补遗（锚随形态升级）
 重构打破 3 枚旧思维链锚（.think-live 直出层/pre-wrap/#9ca3af——形态已退役）+发现 **mobile.css 四处镜像纪律**（根 css+www+assets 两份——此前只知三源 html/js）：css 四处已同步重打包（终 SHA c5ed0a03f6995034aaa9b7bbf480284ce228044a3ba6fcd0ee190b8e9a8f6485）；m25/m27 锚升级为 DeepSeek 形态（胶囊 999px/spinner/左竖线/think-live 必须绝迹）；全仓 3204/0 复原。
+
+---
+
+## 丢卡根治+快梯重连批（v1.2.2.2/vc39，2026-11-02 晚三段）
+
+### 丢卡案三层根因链（比预想深）
+①症状层：切后台回来思考卡消失——历史里没 think 数据；②读出层：_read_console_history 剥 <think>（2026-10-28 防自激燃料——桌面端回喂历史，剥除合理）；③**磁盘层实锤**：_append 读改写回历史时把磁盘 content 也洗净了（老行 think 永久丢失；新行靠读时提取也撑不过下一轮 append）。
+
+### 修法（双字段方案）
+读史层：剥除时提取 m.think 字段（content 保干净=模型安全不破；手机 POST 不携带历史零风险）。落库层：_append 即分离——think 上盘成字段+think_secs 计时（两流式分支 t_stream0）+content 存剥净正文。移动端：histRowEl 双字段还原（带用时胶囊），胶囊文案统一「已深度思考·用时 N 秒」整数秒口径。生产 exe 重建+DEPLOY-OK，**LIVE 实抓 think_field=True think_secs=1.4 content_clean=True**。
+
+### 黄条半分钟案
+回前台后 scheduleRelayRetry 15s 快梯窗口（3s 一试）替代 30s 固定周期——宽限期后即便亮条也是秒级退场（探活成功 setConnState 即隐）。
+
+### 靶场四剧本全绿+生产通车
+①时序：Loading 胶囊→「已深度思考·用时 2 秒」→展开→收起（截图 ds2_1/2/3）②丢卡还原：histthink 靶历史→胶囊·用时 3 秒+展开原文（ds2_4）③黄条：断线回前台亮→mock 复活再回 2.5s 内秒退+l2（ds2_5）④PC 单元证（读提取/落字段/往返三轮）。锚㉒㉓㉔共 27。插曲：雷电 adbd 全灭=VM 挂起——ldconsole quit/launch 自愈手法留档。
+
+### 交付
+v1.2.2.2/vc39（SHA 6c41ff0f…）=丢卡根治快梯重连测试版。

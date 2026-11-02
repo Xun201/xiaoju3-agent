@@ -247,7 +247,7 @@ class ThinkAndGraceAnchors(unittest.TestCase):
         html = _read("mobile.html")
         self.assertIn("'正在深度思考…'", js, "思考期 Loading 胶囊文案缺失")
         self.assertIn("if (!think.folded) { think.fold(); }", js, "首 answer 帧必须立即折叠")
-        self.assertIn("已深度思考 (用时 ", js, "胶囊文案必须 DeepSeek 口径")
+        self.assertIn("已深度思考·用时 ", js, "胶囊文案必须 DeepSeek 整数秒口径" )
         self.assertIn("think-spin", html, "Loading spinner 样式缺失")
         self.assertIn("border-left: 3px solid", html, "展开块左竖线缺失")
         self.assertIn("buildThinkStatic(parts.think, thinkElapsedLabel(think.startedAt))", js,
@@ -261,6 +261,35 @@ class ThinkAndGraceAnchors(unittest.TestCase):
         self.assertIn("banner.hidden = ok || inGrace()", js, "setConnState 宽限门缺失")
         self.assertIn("RELAY.graceUntil = Date.now() + 2000", js, "回前台宽限置位缺失")
         self.assertIn("!inGrace()) { toast", js, "degrade toast 宽限门缺失")
+
+
+
+
+class ThinkRestoreAnchors(unittest.TestCase):
+    """M2.11.4 丢卡案锚：历史 think 双字段还原+快梯重连。"""
+
+    def test_hist_dual_field_restore(self):
+        """锚㉒：histRowEl 用 m.think/m.think_secs 还原胶囊（content 保持干净）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("m.think ? { text: m.think, secs: m.think_secs } : null", js,
+                      "历史双字段还原缺失")
+        self.assertIn("thinkInfo.secs ? thinkSecsLabel(thinkInfo.secs)", js,
+                      "历史胶囊必须带用时")
+
+    def test_fast_retry_ladder(self):
+        """锚㉓：回前台 15s 快梯窗口（3s 一试）替代 30s 固定周期。"""
+        js = _read("mobile_app.js")
+        self.assertIn("fast ? 3000 : 30000", js, "快梯周期缺失")
+        self.assertIn("RELAY.fastRetryUntil = Date.now() + 15000", js,
+                      "回前台快梯窗口置位缺失")
+
+    def test_pc_dual_field(self):
+        """锚㉔：PC 读史层 think 字段提取+落库 think_secs。"""
+        dash = _read("xiaoju3_dashboard.py")
+        self.assertIn('m.setdefault("think", mm.group(1).strip())', dash,
+                      "读史层 think 提取缺失")
+        self.assertIn('entry["think_secs"] = round(float(think_secs), 1)', dash,
+                      "落库 think_secs 缺失")
 
 
 if __name__ == "__main__":

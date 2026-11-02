@@ -454,8 +454,10 @@
             return;
         }
         /* M2.11.2 队长令：2s 静默重连宽限——先默默重连，成功=无事发生；
-         * 宽限期过后仍断才亮温和横幅（黄条秒弹案根治）。 */
+         * 宽限期过后仍断才亮温和横幅（黄条秒弹案根治）。
+         * M2.11.4：同时开 15s 快梯窗口（3s 一试）——黄条即便亮也是秒级退场。 */
         RELAY.graceUntil = Date.now() + 2000;
+        RELAY.fastRetryUntil = Date.now() + 15000;
         setTimeout(function () {
             if (RELAY.on && !relayUsable() && !inGrace()) {
                 banner.hidden = false;
@@ -967,7 +969,8 @@
         protoMismatch: false,               /* M2.7①：协议不匹配=停重连（升级前重连无意义） */
         reconnectFails: 0,                  /* M2.11：连续重连失败计数（3 次才许弹门） */
         degradeMsg: '',                     /* M2.11：降级文案单一声源（防双横幅） */
-        graceUntil: 0                       /* M2.11.2：回前台静默重连宽限截止（2s 内断连不亮横幅不 toast） */
+        graceUntil: 0,                      /* M2.11.2：回前台静默重连宽限截止（2s 内断连不亮横幅不 toast） */
+        fastRetryUntil: 0                   /* M2.11.4：回前台快梯重连窗口截止（15s 内 3s 一试） */
     };
     /* M2.7①（三端同批纪律，AGENTS.md 版本治理立宪）：register 帧必带
      * protocol_version；不匹配服务器回 PROTOCOL_MISMATCH 错误帧——本端显式
@@ -1491,7 +1494,10 @@
         clearTimeout(RELAY.retryTimer);
         if (!RELAY.on) { return; }
         if (RELAY.protoMismatch) { return; }   /* M2.7①：版本不匹配停重连（升级前无意义） */
-        RELAY.retryTimer = setTimeout(relayConnect, 30000);   /* 30s 周期重连 */
+        /* M2.11.4（黄条半分钟案）：回前台后 15s 快梯窗口内 3s 一试——恢复期
+         * 重连从半分钟压到秒级；窗口外维持 30s 常规周期（省电）。 */
+        var fast = Date.now() < (RELAY.fastRetryUntil || 0);
+        RELAY.retryTimer = setTimeout(relayConnect, fast ? 3000 : 30000);
     }
 
     /* ---- M2.7③ V4 分型心跳（队长 16:45 拍板）：手机 30s 主动 ping ----
@@ -2118,9 +2124,13 @@
         return api;
     }
 
+    /* M2.11.4 队长最新口径：整数秒「已深度思考·用时 N 秒」（DeepSeek 同款） */
+    function thinkSecsLabel(secs) {
+        var n = Math.max(1, Math.round(Number(secs) || 1));
+        return '已深度思考·用时 ' + n + ' 秒';
+    }
     function thinkElapsedLabel(startedAt) {
-        var secs = Math.max(0, (Date.now() - startedAt) / 1000);
-        return '已深度思考 (用时 ' + secs.toFixed(1) + ' 秒)';   /* M2.11.3：DeepSeek 口径 */
+        return thinkSecsLabel(Math.max(0, (Date.now() - startedAt) / 1000));
     }
 
     function buildThinkStatic(thinkText, elapsedLabel) {
@@ -2132,13 +2142,20 @@
         return c.row;
     }
 
-    function botRowEl(text, source) {
-        /* 静态 bot 气泡行（历史/bus_reply 用）：think 剥离→折叠卡+富文本正文 */
-        var parts = splitThinkBlock(text);
+    function botRowEl(text, source, thinkInfo) {
+        /* 静态 bot 气泡行（历史/bus_reply 用）：think 剥离→折叠卡+富文本正文。
+         * M2.11.4 双字段（丢卡案）：thinkInfo={text,secs}（服务器 content 干净
+         * +think 字段分离）优先；缺字段回退 content 内 <think> 解析。 */
+        var parts = thinkInfo
+            ? { think: thinkInfo.text || null, body: text }
+            : splitThinkBlock(text);
         var row = document.createElement('div');
         row.className = 'msg-row msg-row--them';
         if (parts.think !== null) {
-            row.appendChild(buildThinkStatic(parts.think, ''));   /* M2.5：默认"已深度思考" */
+            var lbl = thinkInfo
+                ? (thinkInfo.secs ? thinkSecsLabel(thinkInfo.secs) : '已深度思考')
+                : '';
+            row.appendChild(buildThinkStatic(parts.think, lbl));
         }
         var b = document.createElement('div');
         b.className = 'bubble bubble--them';
@@ -2472,7 +2489,10 @@
 
     function histRowEl(m) {
         if (m.role === 'user') { return userRowEl(m.content); }
-        return botRowEl(m.content, m.source);
+        /* M2.11.4：历史 think 双字段还原（切后台丢卡根治）——有 think 字段
+         * 走分离还原（带用时），否则回退 content 内解析。 */
+        return botRowEl(m.content, m.source,
+            m.think ? { text: m.think, secs: m.think_secs } : null);
     }
 
     function histMoreLabel(remaining) {
