@@ -261,3 +261,45 @@ A 正常流时序=占位(+129ms)→灰字(+141ms)→正文(+500ms)；B 迟到靶
 
 ### 交付
 v1.2.1.8/vc36（SHA 5a735fa1bec25cc2120829b0b70c90bb5ed56cdb79ceb26e86b6fb7ab49e880a）。
+
+---
+
+# 【终局总账】M2 手机端一天十三批填坑史（老规矩交接归档）
+
+> 【真实发生时间】2026-11-02 00:00-19:30（凌晨归档段承接 11-01 深夜六版连环修）
+> 【补写时间】2026-11-02 19:3x（换对话框前全量归档补齐——终局盘点段；以上十三个批次段落均为当日逐批即时落档，本段为收官总账）
+
+## 一、惨烈填坑史（新会话一分钟看懂版）
+
+| 批次 | 事故/任务 | 根因 | 修复 |
+|---|---|---|---|
+| 晨间 09:2x | 手机 ws=open key=no 白屏 | PC 重启后隧道零自启（bat/watchdog 无自启+挂钩缺省关） | 隧道随生产进程自启（.env 七键，单一所有者=进程内 daemon 线程；外置件退役——云端重复注册 4001 互踢） |
+| 10:0x | 机箱铁律立宪+首封 v1.2.1 | 队长"外接显卡"比喻直指病根 | AGENTS.md 铁律五+审计 6 项入待办 #373-378 |
+| 10:2x | 🔴 正式版红墙（报错糊脸） | 两套白屏诊断拦截器（mJsErrTrap/mFatalBar）未摘+818 null.appendChild（card 从未赋 pair-card 类名） | 红墙退役只进 console+localStorage；类名补齐+判空；Array.isArray 强校验+欢迎气泡 |
+| 午前 | 闪屏弹门/暗门无提示/后台断连 | 弹门触发器忽略已配用户；暗门双雷（一次性绑定对后渲染面板永不生效+兄弟 IIFE toast 从未生效） | mBoot 加载态+bootGateSuppressed；事件委托+__xj3Toast 桥+每击 toast；visibilitychange 即重连+前台服务立项 |
+| 午后 | 前台服务选型 | @fainthit 无 repo 不可审计/jpaschalis 停更 | 自写内聚 KeepAliveService/Plugin（~200 行，Android 14 dataSync 合规） |
+| 午后二段 | 混合方案决策（三方讨论） | 纯 FGS 保不住 WebView WS 的质疑 | 查证四块（Capacitor onPause 不调 WebView.onPause/Chrome88 WS 豁免/**会话密钥 JS 侧生成=原生持 socket 需移植整套 KEM-DEM**）→分层混合拍板 |
+| 午后三段 | 分层混合落地 v1.2.1.4 | — | 默认休眠快连+FGS 开关化默认关 |
+| 晚 | 🔴🔴 P0：v1.2.1.4 启动即闪退 | **stop() 用 startForegroundService 发停止意图→服务未 startForeground 即自杀=违安卓 8+ FGS 契约必炸**（init 默认关每次启动必踩） | stop 只走 stopService+全路径 Throwable 包+异常降级 ok:false；P0 锚⑮ |
+| 午后四段 | 满屏 cmd 黑窗 | android_start_emulator MCP 从无控制台 Node 父进程拉控制台程序=各开一窗 | 清场+封印令（本机禁至装 WHPX） |
+| 午后四段 | 打地鼠/双横幅/10 秒 | 弹门无三振；降级双声源+错词（无基址喊回退直连）；WS 10s 超时 | reconnectFails<3 三振；degradeMsg 单一声源；超时全收 3s 档 |
+| 午后五段 | 🎯 雷电靶场建立 | 本机 AVD 无驱动（队长供雷电破局） | adb+CDP 驱动（uiautomator 抓不到 WebView 文本）+mock SSE 靶；**首战挖出直连关门死锁**（探活成功门永卡）→自动关门 |
+| 傍晚 | 思考框迟到+黄条秒弹 | think-live 空壳不可见+迟到帧回填观感；回前台无宽限 | 挂载即显占位+迟到直达静态卡；graceUntil 2s 静默宽限 |
+| 终局 | **M2 终封板 v1.2.2/vc37**（队长令） | — | 十三批全链+3204 绿+24 锚+靶场三证 |
+
+## 二、关键拍板链（为什么这么定）
+1. **隧道=生产进程内单所有者**：隧道生命周期⊆生产生命周期（生产死=5003 无人应答，隧道独活无意义）；外置双客户端=云端 4001 互踢震荡。
+2. **机箱铁律五**（队长原话立宪）：一切依赖/启动/守护/配置内聚主程序，禁"用户手动 XX"。
+3. **原生 WS 否决**：E2EE 会话密钥在 JS（libsodium）生成——原生持 socket=移植整套 KEM-DEM 密码栈（周级+双实现漂移），插件生态全为个人小项目。
+4. **分层混合保活**：默认休眠快连（零耗电）+FGS 可选开关默认关（微信同款常驻为高级功能）。
+5. **靶场铁律**：移动端包一律先过靶场（装机→CDP 断言→剧本→logcat→截图）再交队长。
+
+## 三、血泪坑库（本日新入，全部已锚定）
+FGS 契约（停止只许 stopService）｜诊断脚手架必须物理摘除｜style.cssText≠className 两套体系｜兄弟 IIFE typeof 守卫静默吞｜动态面板绑定一律事件委托｜printf 写反斜杠路径必毁｜管道吃退出码｜测试被真身 .env 打穿｜死值锚在四级版本号时代必陈锚失守｜Response 二次包装吞流｜配对门弹出时机=生命线｜PC 隧道=单点故障需自启｜bat timeout 跨平台｜状态机 skip=死锁温床｜Windows 控制台程序由非控制台父进程启动各开一窗｜uiautomator 抓不到 WebView 文本（用 CDP）｜雷电桥接网络走宿主 LAN IP 非 10.0.2.2｜WebView 跨源需 ACAO。
+
+## 四、交接锚点
+- 交付中心：`小橘手机端_v1.2.2_正式版.apk`（SHA 0ed25e0a9e9c2918691897ba31af0c94b26181e6fb8d925ecc913f8ff16e4c6f，vc37）
+- 测试基线：全仓 **3204 passed / 13 skipped / 0 failed**；移动 UX 锚 24 条（tests/test_mobile_ux_rescue.py 锚①-㉑+FGS 锚）
+- 靶场件：`_dev/ldp_cdp_eval.js`（CDP 驱动）+`_dev/ux_rescue_server_20261102.py`（mock：health/history 双模式/chat SSE 含 late 迟到靶）
+- 待办库：#373-378（机箱审计六项）+#379 已销账（前台服务）
+- 下一步：**M3 能力分级落地**（capabilities 端点+中转开关+needs-cloud 显隐+兜底引导+#330 防吹牛；动 server.py 与 #374 一键部署同批）
