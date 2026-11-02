@@ -123,6 +123,70 @@ def _onebot_headers():
     return {"Authorization": f"Bearer {ONEBOT_TOKEN}"}
 
 
+# ==================== 【最高安全红线】物理防线（2026-11-02 队长令） ====================
+# 防·毒/骗/越权三层：①Prompt 死命令（prompts.py 双红线）②本层硬闸——非 owner
+# 的文件/链接在进任何模型前被物理截停（防提示词注入/防恶意载荷）③图片类
+# QQ 通道本就无视觉（_image_gate_reply #322）天然免疫多模态注入。
+_HAZARD_FILE_RE = re.compile(r"\[CQ:(file|record)[^\]]*\]", re.IGNORECASE)
+_HAZARD_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+
+_HAZARD_REFUSAL = {
+    "file": "哼！陌生人的文件小橘才不点不开呢，防人之心不可无～🦊",
+    "link": "陌生链接小橘绝对不点哦，这是小橘和主人约好的规矩～🦊",
+}
+
+
+def _stranger_hazard_gate(user_id, raw_message):
+    """非 owner 危险内容硬闸：返回 'file'/'link'=拦下回绝；None=放行。
+    owner 判定与 _owner_title 同源（OWNER_QQ 未配=保守放行，单主人现状）。
+    只看 raw_message 原文（CQ 码形态），不进任何模型。"""
+    if _owner_title(user_id) != "朋友":
+        return None   # 主人本人：全放行（主人的文件/链接是正常工作流）
+    text = str(raw_message or "")
+    if _HAZARD_FILE_RE.search(text):
+        return "file"
+    if _HAZARD_URL_RE.search(text):
+        return "link"
+    return None
+
+
+def _hazard_block_and_report(user_id, raw_message, kind, group_id, sender):
+    """硬闸回执（狐狸腔拒绝原文）+ 日志警示 + 异步报备主人。绝不进模型。"""
+    refusal = _HAZARD_REFUSAL.get(kind, "来历不明的东西小橘一律不理哦～🦊")
+    nick = ((sender or {}).get("nickname") or "") or "陌生人"
+    where = f"群 {group_id}" if group_id else "私聊"
+    print(f"🛡️ [安全红线] {where} | {nick}({user_id}) 发来危险内容"
+          f"（{kind}）：已物理拦截（不进模型），回绝并报备主人。"
+          f"原文摘要：{str(raw_message)[:60]!r}")
+    try:
+        if group_id:
+            requests.post(f"{ONEBOT_API_URL}/send_group_msg",
+                          json={"group_id": group_id, "message": refusal},
+                          timeout=10, headers=_onebot_headers())
+        else:
+            requests.post(f"{ONEBOT_API_URL}/send_private_msg",
+                          json={"user_id": user_id, "message": refusal},
+                          timeout=10, headers=_onebot_headers())
+    except Exception as e:
+        print(f"🛡️ [安全红线] 拒绝回执发送失败（不影响拦截本体）: {e}")
+    # 异步报备主人（绝不阻塞主流程；OWNER_QQ 未配只留日志）
+    owner_qq = (os.environ.get("XIAOJU3_OWNER_QQ", "") or "").strip()
+    if owner_qq:
+        def _report():
+            try:
+                requests.post(
+                    f"{ONEBOT_API_URL}/send_private_msg",
+                    json={"user_id": int(owner_qq), "message":
+                          f"主人！{where}里 {nick}({user_id}) 发来可疑"
+                          f"{'文件' if kind == 'file' else '链接'}，"
+                          f"小橘没理他，已经按红线拒绝啦！"},
+                    timeout=10, headers=_onebot_headers())
+            except Exception as e:
+                print(f"🛡️ [安全红线] 主人报备发送失败: {e}")
+        threading.Thread(target=_report, daemon=True).start()
+    return {"status": "ok", "retcode": 0}
+
+
 def _peer_watch_enabled():
     """多设备互相守望开关（多对端扩展口径，保持不变）：
     env XIAOJU3_PEERS 配置了对端 且 XIAOJU3_WATCH=1 时才开启。"""
@@ -2435,6 +2499,15 @@ def onebot_event(data):
         group_id = data.get('group_id')
         self_id = data.get('self_id')
         self_qq = str(self_id) if self_id is not None else None
+
+        # 🛡️【最高安全红线】硬闸（2026-11-02 队长令）：非 owner 的文件/链接
+        # 在进任何模型/工具前物理截停（防提示词注入/防恶意载荷）——狐狸腔
+        # 回绝 + 日志警示 + 异步报备主人。主人本人全放行。
+        _hazard = _stranger_hazard_gate(user_id, raw_message)
+        if _hazard:
+            return _hazard_block_and_report(
+                user_id, raw_message, _hazard, group_id,
+                data.get('sender') or {})
 
         # 拟人节奏（2026-10-12）：纯文字闲聊入防抖桶延迟回复；工具意图/
         # 媒体/指令即时处理。开关关或非闲聊 → 原同步路径。

@@ -323,5 +323,35 @@ class PillLayoutAndDraftAnchors(unittest.TestCase):
                       "黄条草稿联动文案缺失")
 
 
+
+
+class BulletproofLayoutAnchors(unittest.TestCase):
+    """M2.11.6 队长红线令锚：防弹布局+图标统一+可见版本。"""
+
+    def test_nested_row_forced_column(self):
+        """锚㉘：嵌套 .msg-row 强制纵向（旧嵌套形态即便复活也压不碎）。"""
+        css = _read("mobile.css")
+        self.assertIn(".msg-row .msg-row {", css, "嵌套翻转规则缺失")
+        self.assertIn("flex-direction: column;", css)
+        self.assertIn(".msg-row { display: flex; width: 100%; min-width: 0; }", css)
+
+    def test_bubble_hardening(self):
+        """锚㉙：气泡 85% 封顶+min-width:0+bubble-content 加固。"""
+        css = _read("mobile.css")
+        self.assertIn("max-width: 85%", css, "队长令 85% 封顶")
+        self.assertIn(".bubble-content {", css, "bubble-content 规则缺失")
+        self.assertIn("flex: 1;", css)
+
+    def test_icons_unified(self):
+        """锚㉚：三钮图标统一 24x24 stroke-2。"""
+        html = _read("mobile.html")
+        self.assertEqual(html.count('width="24" height="24"'), 4)
+
+    def test_visible_version(self):
+        """锚㉛：APP_VERSION 对齐当前包（旧包混淆根灶）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("var APP_VERSION = 'Mobile v1.2.2';", js)
+
+
 if __name__ == "__main__":
     unittest.main()

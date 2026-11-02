@@ -4424,7 +4424,9 @@ class AntiRepeatPromptTests(unittest.TestCase):
         self.assertIn("又是呼唤我，看来他挺关心我", content)   # 错误示例
         self.assertIn("<think>用户又在呼唤我，直接回应即可。</think>", content)  # 正确示例
         # 约束位于系统提示词末尾（用户口径"在系统提示词末尾加一句约束"）
-        self.assertTrue(content.rstrip().endswith("有啥需要帮忙的吗？）"))
+        # M2.11.7：SYSTEM_PROMPT 尾部现为最高安全红线段（2026-11-02 队长令）
+        # ——防复读规则仍在正文内，改为段内锚（不再要求末尾）
+        self.assertIn("防复读规则", content)
 
 
 class TodoLinkModeTests(unittest.TestCase):
