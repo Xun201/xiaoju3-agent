@@ -1,0 +1,66 @@
+{
+ "version": 1,
+ "name": "e2e记事本",
+ "trigger": "E2E",
+ "created_at": "2026-10-31 09:14:18",
+ "dpi": 1.5,
+ "steps": [
+  {
+   "type": "click",
+   "window": "xj3_e2e.txt - Notepad",
+   "locator": [
+    {
+     "type": "PaneControl",
+     "name": "桌面 1",
+     "cls": "#32769",
+     "auto": ""
+    },
+    {
+     "type": "WindowControl",
+     "name": "xj3_e2e.txt - Notepad",
+     "cls": "Notepad",
+     "auto": ""
+    },
+    {
+     "type": "PaneControl",
+     "name": "",
+     "cls": "NotepadTextBox",
+     "auto": ""
+    },
+    {
+     "type": "DocumentControl",
+     "name": "文本编辑器",
+     "cls": "RichEditD2DPT",
+     "auto": ""
+    }
+   ],
+   "rel": [
+    0.5,
+    0.5
+   ],
+   "xy": [
+    440,
+    330
+   ],
+   "delay_ms": 0
+  },
+  {
+   "type": "hotkey",
+   "window": "xj3_e2e.txt - Notepad",
+   "combo": "Ctrl+A",
+   "delay_ms": 503
+  },
+  {
+   "type": "type_text",
+   "window": "xj3_e2e.txt - Notepad",
+   "text": "replayed",
+   "delay_ms": 403
+  },
+  {
+   "type": "hotkey",
+   "window": "xj3_e2e.txt - Notepad",
+   "combo": "Ctrl+S",
+   "delay_ms": 432
+  }
+ ]
+}

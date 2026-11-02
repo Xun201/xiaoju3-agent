@@ -1,0 +1,15 @@
+{
+ "version": 1,
+ "name": "probe_iso",
+ "trigger": "",
+ "created_at": "2026-10-31 09:13:29",
+ "dpi": 1.5,
+ "steps": [
+  {
+   "type": "type_text",
+   "window": "ZCode",
+   "text": "r",
+   "delay_ms": 0
+  }
+ ]
+}
