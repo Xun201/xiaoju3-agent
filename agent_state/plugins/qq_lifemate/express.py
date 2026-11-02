@@ -18,6 +18,64 @@ VOICE_PROB = 0.30
 STICKER_PROB = 0.25
 EDGE_VOICE = "zh-CN-XiaoyiNeural"    # 晓伊：更活泼元气（2026-10-27 队长拍板换档）
 
+# ==================== 🚨 全局发送熔断闸（M2.11.8 极刑令，2026-11-02） ====================
+# 所有出站 CQ 消息（语音/表情包）必过的物理门——3 条铁律：
+#   ①冷却锁：上次发送后 60s 内=锁死（防 1 分钟内连环轰炸）
+#   ②指纹去重：10 分钟窗口内同内容 Hash 重复=拦截（防"等你呢"×N 重复刷屏）
+#   ③窗口硬上限：5 分钟窗口内最多 2 条 CQ 消息（1 文字不计——文字走 send_qq
+#     不走 send_cq；CQ 层=语音+表情合计≤2，超量直接 drop 绝不发出）
+import hashlib
+import time as _time
+
+_SEND_LOCK = threading.Lock()
+_LAST_SEND_TS = 0.0
+_SEND_FINGERPRINTS = {}   # {hash_hex: ts} — 24h TTL 自动清理（M2.11.9 队长令加严）
+_CQ_WINDOW_SEC = 300      # 5 分钟窗口
+_CQ_WINDOW_MAX = 2        # 窗口内 CQ 消息硬上限（语音+表情合计）
+_FINGERPRINT_TTL = 86400  # 24h（M2.11.9：10min→24h——同内容 24h 内绝不重发）
+_PROACTIVE_COOLDOWN = 1800  # 30 分钟（M2.11.9 队长令：主动推送最小间隔）
+
+
+def _send_circuit_breaker(cq_message, proactive=False):
+    """全局发送熔断闸：True=放行 / False=拦截。所有 send_cq 调用前置。
+    proactive=True（waker/社交串门等主动推送）时启用 30 分钟冷却。"""
+    global _LAST_SEND_TS
+    with _SEND_LOCK:
+        now = _time.time()
+        # ① 冷却锁（被动回复 60s / 主动推送 30min）
+        cooldown = _PROACTIVE_COOLDOWN if proactive else 60
+        if now - _LAST_SEND_TS < cooldown:
+            print(f"🚫 [express][熔断] 冷却锁（{'主动' if proactive else '被动'}"
+                  f" 距上次 {round(now - _LAST_SEND_TS, 1)}s < {cooldown}s）→ drop")
+            return False
+        # ② 指纹去重（24h 窗口同内容重复——M2.11.9 队长令从 10min 加严到 24h）
+        fp = hashlib.md5(str(cq_message)[:200].encode("utf-8")).hexdigest()
+        # 清过期指纹
+        stale = [k for k, v in _SEND_FINGERPRINTS.items() if now - v > _FINGERPRINT_TTL]
+        for k in stale:
+            del _SEND_FINGERPRINTS[k]
+        if fp in _SEND_FINGERPRINTS:
+            print(f"🚫 [express][熔断] 指纹重复（24h 内已发过）→ drop")
+            return False
+        # ③ 窗口硬上限（5min 内 CQ ≤2 条）
+        recent = sum(1 for v in _SEND_FINGERPRINTS.values()
+                     if now - v < _CQ_WINDOW_SEC)
+        if recent >= _CQ_WINDOW_MAX:
+            print(f"🚫 [express][熔断] 窗口硬上限（{_CQ_WINDOW_SEC}s 内已 {recent} 条 ≥ {_CQ_WINDOW_MAX}）→ drop")
+            return False
+        # 放行：记账
+        _LAST_SEND_TS = now
+        _SEND_FINGERPRINTS[fp] = now
+        return True
+
+
+def _reset_breaker_for_tests():
+    """测试重置（生产不调用）。"""
+    global _LAST_SEND_TS
+    with _SEND_LOCK:
+        _LAST_SEND_TS = 0.0
+        _SEND_FINGERPRINTS.clear()
+
 
 def _onebot_api():
     api = (os.environ.get("ONEBOT_API_URL", "").strip()
@@ -27,8 +85,12 @@ def _onebot_api():
     return api, owner
 
 
-def send_cq(cq_message):
-    """发 CQ 码消息给队长（语音/表情共用）。返回是否成功。"""
+def send_cq(cq_message, proactive=False):
+    """发 CQ 码消息给队长（语音/表情共用）。返回是否成功。
+    M2.11.9 极刑令：前置全局熔断闸（冷却/指纹/硬上限三防）——任何 CQ
+    出站必过此门，超量直接 drop 绝不发出。proactive=True 启用 30min 冷却。"""
+    if not _send_circuit_breaker(cq_message, proactive=proactive):
+        return False   # 熔断拦截（日志已打原因）
     api, owner = _onebot_api()
     if not owner:
         print("🦊 [express] 未配置 XIAOJU3_OWNER_QQ，跳过。")
@@ -207,14 +269,18 @@ def send_sticker(mood=""):
 
 # ────────────────────────── 编排（概率附加） ──────────────────────────
 
-def maybe_express(text_sent, mood="neutral", rng=None):
+def maybe_express(text_sent, mood="neutral", rng=None, max_one=False):
     """文字发完后按概率附加语音/表情。返回描述串（日志/测试用）。
-    rng 注入保证可测；生产传 None 用全局 random。"""
+    rng 注入保证可测；生产传 None 用全局 random。
+    M2.11.8 极刑令（max_one=True）：最多发 1 条附加（语音或表情二选一
+    先到先得）——旧版语音+表情可同轮全中=连珠炮轰炸，真机实锤根治。"""
     r = rng or random
     acts = []
     if r.random() < VOICE_PROB:
         if send_voice(text_sent):
             acts.append("voice")
+    if max_one and acts:
+        return "+".join(acts)   # 已发 1 条（语音）→ 表情不再发
     if r.random() < STICKER_PROB:
         if send_sticker(mood):
             acts.append("sticker")

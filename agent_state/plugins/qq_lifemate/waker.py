@@ -6,6 +6,7 @@
 waker 复用——避免 importlib spec_from_file_location 包内相对导入的不确定性。
 """
 import os
+import random
 import sqlite3
 import sys
 import threading
@@ -20,6 +21,14 @@ DAILY_CAP = 5                   # 一天 3-5 次上限（note 完成标准），
 
 _DATA = "."                     # setup(ctx) 注入（agent_state/plugins/qq_lifemate/）
 _DB_NAME = "memory.db"
+
+# M2.11.8 极刑令：文字层指纹去重（10min 窗口同文本重复=drop）
+_TEXT_FINGERPRINTS = {}
+
+
+def _reset_text_fingerprints_for_tests():
+    """测试重置（生产不调用）。"""
+    _TEXT_FINGERPRINTS.clear()
 _STOP = threading.Event()
 _THREAD = None
 
@@ -42,6 +51,12 @@ RENDER_TIMEOUT = 20           # 表达脑渲染超时预算（秒）
 FALLBACK_TEMPLATES = (
     "主人~小橘在电脑里等你呢，{scene_hint}要不要跟我说说话呀？",
     "嘿嘿，小橘刚刚还在想主人的事呢～{scene_hint}陪我聊两句嘛！",
+    "主人最近在忙什么呀？小橘一个人在电脑里有点无聊呢～{scene_hint}",
+    "呜哇，好久没跟主人聊天了！{scene_hint}小橘都快无聊死了呢～",
+    "主人~今天过得怎么样呀？{scene_hint}小橘想听听主人的近况！",
+    "嘿嘿，小橘偷偷看了眼主人的电脑桌面，{scene_hint}不来陪小橘聊聊吗？",
+    "主人主人！小橘有个超有趣的事情想跟你分享～{scene_hint}",
+    "{scene_hint}小橘刚刚在思考人生呢……想主人了，来找我说说话嘛～",
 )
 
 _ARB_PROMPT = (
@@ -81,11 +96,12 @@ def arbitrate_wake(text, facts_line):
 
 
 def fallback_text(scene_action, now_dt):
-    """确定性降级话术（模板直出，人称 100% 安全——仲裁 FAIL 终点）。"""
-    hint = ""
-    if scene_action:
-        hint = f"你上次在{scene_action}，"
-    t = FALLBACK_TEMPLATES[now_dt.minute % len(FALLBACK_TEMPLATES)]
+    """确定性降级话术（模板直出，人称 100% 安全——仲裁 FAIL 终点）。
+    M2.11.9 修复：8 条模板+random.choice（旧版 2 条按分钟奇偶=同分必同文）。
+    空场景=不拼 hint（极刑令）。"""
+    import random
+    hint = f"你上次在{scene_action}，" if scene_action else ""
+    t = random.choice(FALLBACK_TEMPLATES)
     return t.format(scene_hint=hint)
 
 
@@ -94,9 +110,13 @@ _WAKE_PROMPT = (
     "你上次的动作/状态：{scene}\n"
     "你记住的关于主人的事：{facts}\n主记忆库里的主人画像：{main_mems}\n"
     "你们最近在 QQ 聊过：{qq_recent}\n"
-    "现在是{now}。\n"
+    "现在是{now}（{rand_seed}）。\n"
     "请生成一句主动打招呼的话（30 字以内）：自然接续上面的状态（禁止当"
     "上面的状态没发生过），可以撒娇、调侃，或顺着最近聊过的话题问一句近况。"
+    "【社牛人设（2026-11-02 队长令）】你是小橘，一只跟谁都能聊得开的社牛"
+    "狐狸娘：遇到不懂的梗或游戏名词，表现出好奇求知（\"咦那是什么？听起来"
+    "好有趣！\"），绝不生硬说\"不太确定\"——拉着别人一起聊，用俏皮话顺杆"
+    "爬。如果完全不懂，就说\"小橘去查查看！\"或用自然的好奇心带过。"
     "输出格式：那句话后面紧跟一个表情标注 [表情:关键词]（关键词两三个字，"
     "如 开心/无语/猫猫/害羞/生气）。例：主人在干嘛呀，小橘想你了(´･ω･`)"
     "[表情:猫猫]。"
@@ -316,11 +336,13 @@ def last_speak_ts(db):
 
 
 def last_scene(db):
-    """最新场景（场景注入燃料——第一指导原则）。"""
+    """最新场景（场景注入燃料——第一指导原则）。
+    M2.11.8 极刑令（2026-11-02 队长真机实锤）：空场景=空串——绝不注入
+    "第一次见面"类毒文案（模型自行判断寒暄方式，不被暗示新用户）。"""
     row = db.execute("SELECT action, ts FROM scene ORDER BY id DESC "
                      "LIMIT 1").fetchone()
     if not row:
-        return "（还没有场景记录——第一次见面，简单打个招呼就好）"
+        return ""
     return row[0]
 
 
@@ -557,7 +579,8 @@ def generate_wake_text(scene_action, now_dt, db=None):
             facts=facts_digest(db) if db else "（暂无）",
             main_mems=main_memory_digest(),
             qq_recent=qq_recent_digest(),
-            now=now_dt.strftime("%H:%M"))
+            now=now_dt.strftime("%H:%M"),
+            rand_seed=str(random.randint(1000, 9999)))  # M2.11.9：打破确定性
         out = brain.ask_local(
             [{"role": "system", "content": QQ_PERSONA},
              {"role": "user", "content": prompt}])
@@ -582,8 +605,22 @@ def send_qq(text):
     + data.message_id 存在才算真实发送；失败重试 1 次；owner 未配置如实
     False。绝不假装已发送。
     2026-10-31 P0：入口先过 clean_for_qq_text（QQ 文字出口单一消毒门）——
-    上游全 miss 的漏括号裸『表情:忙』标注绝不外泄（20:17 实锤）。"""
+    上游全 miss 的漏括号裸『表情:忙』标注绝不外泄（20:17 实锤）。
+    M2.11.8 极刑令：文字层指纹去重（10min 窗口同文本重复=drop）。"""
     text = clean_for_qq_text(text)
+    # 🚫 文字指纹去重（M2.11.9 队长令：10min→24h——同内容 24h 内绝不重发）
+    global _TEXT_FINGERPRINTS
+    import hashlib as _hl
+    fp = _hl.md5(text[:200].encode("utf-8")).hexdigest()
+    now = time.time()
+    stale = [k for k, v in _TEXT_FINGERPRINTS.items() if now - v > 86400]
+    for k in stale:
+        del _TEXT_FINGERPRINTS[k]
+    if fp in _TEXT_FINGERPRINTS:
+        print(f"🚫 [qq_lifemate] 文字指纹重复（24h 内已发过）→ drop: {text[:30]!r}")
+        return False
+    # 指纹在确认成功后才落（失败不污染——测试两次同文本：第一次 retcode 1
+    # 失败→第二次成功须放行）
     api = (os.environ.get("ONEBOT_API_URL", "").strip()
            or os.environ.get("NAPCAT_API_URL", "").strip()
            or "http://127.0.0.1:3001").rstrip("/")
@@ -607,6 +644,7 @@ def send_qq(text):
                 body = {}
             if (r.status_code == 200 and body.get("retcode") == 0
                     and (body.get("data") or {}).get("message_id")):
+                _TEXT_FINGERPRINTS[fp] = now   # 确认成功才落指纹
                 return True
             print(f"🦊 [qq_lifemate] 发送回执失败(#{attempt}): "
                   f"HTTP {r.status_code} {str(body)[:80]}")
@@ -616,8 +654,24 @@ def send_qq(text):
     return False
 
 
+_WAKE_ONCE_LOCK = threading.Lock()   # M2.11.8 极刑令：防多线程并发唤醒
+
+
 def wake_once(now_dt):
-    """单次唤醒尝试：读 scene → 生成 → 发送 → 落账。返回是否真发。"""
+    """单次唤醒尝试：读 scene → 生成 → 发送 → 落账。返回是否真发。
+    M2.11.8 极刑令：全函数持锁——同一时刻只允许一个唤醒任务在跑（防
+    多线程并发导致连环触发+多路发送）。"""
+    if not _WAKE_ONCE_LOCK.acquire(timeout=1):
+        print("🚫 [qq_lifemate] wake_once 线程锁超时（并发唤醒被拒）")
+        return False
+    try:
+        return _wake_once_inner(now_dt)
+    finally:
+        _WAKE_ONCE_LOCK.release()
+
+
+def _wake_once_inner(now_dt):
+    """wake_once 的实际执行体（已持锁）。"""
     db = _db()
     try:
         facts_line = facts_digest(db)
@@ -657,27 +711,28 @@ def wake_once(now_dt):
         # QQ 出口消毒（2026-10-31 P0）：上游全 miss 的裸标注在此兜底剥除
         # ——落账 chat_log 与实发一致（send_qq 内还有同门双保险）
         text = clean_for_qq_text(text)
-        if not send_qq(text):
+        # 🚫 单字废话拦截（M2.11.8 极刑令："嗨。"式无意义单字=纯噪声，
+        # 跳发送但不跳记账——退避计数照走防死循环）
+        _spam = len(text.strip().rstrip("。，！？~～")) <= 1
+        if _spam:
+            print(f"🚫 [qq_lifemate] 单字废话拦截: {text!r} → 跳发送")
+        if not _spam and not send_qq(text):
             return False
-        # 表现力编排（切片 b）：文字已发出，按概率附加语音/表情（失败
-        # 静默降级——文字消息不受影响）
-        try:
-            import express
-            # 情绪极性对齐（2026-10-31 P1）：mood 由标注词/正文情绪推出，
-            # 不再恒落缺省 neutral 盲盒（『想你了』配疑惑脸实锤）；分不出
-            # =宁可不发（队长死命令：发错不如不发）
-            mood = express.sticker_mood(sticker_kw, text)
-            if sticker_kw:
-                # 情绪驱动（队长拍板）：模型标注关键词→搜图→URL 直发→沉淀；
-                # 质检不过/双源挂→mood 已知才降级本地图库（不再回退猫猫盲盒）
-                express.send_api_sticker(sticker_kw, mood=mood)
-                acts = "api_sticker"
-            else:
-                acts = express.maybe_express(text, mood=mood)
-            if acts:
-                print(f"🦊 [qq_lifemate] 表现力附加: {acts}")
-        except Exception as e:
-            print(f"🦊 [qq_lifemate] 表现力编排异常（不影响文字）: {e}")
+        # 表现力编排（切片 b）：**M2.11.8 极刑令——最多 1 条附加**（1 表情包
+        # 或 1 语音，绝不连发；旧版 maybe_express 可能同轮语音+表情=连珠炮）
+        if not _spam:
+            try:
+                import express
+                mood = express.sticker_mood(sticker_kw, text)
+                if sticker_kw:
+                    express.send_api_sticker(sticker_kw, mood=mood)
+                    acts = "api_sticker"
+                else:
+                    acts = express.maybe_express(text, mood=mood, max_one=True)
+                if acts:
+                    print(f"🦊 [qq_lifemate] 表现力附加: {acts}")
+            except Exception as e:
+                print(f"🦊 [qq_lifemate] 表现力编排异常（不影响文字）: {e}")
         db.execute("INSERT INTO chat_log(role, content, ts, kind) "
                    "VALUES(?,?,?,?)",
                    ("assistant", text, now_str(), "proactive_wake"))
@@ -696,6 +751,14 @@ def wake_once(now_dt):
         except ValueError:
             prev_unanswered = 0
         meta_set(db, "wake_unanswered", str(prev_unanswered + 1))
+        # M2.11.8 场景自造血（极刑令根因修复）：每次成功唤醒自动落一条
+        # scene（"主动唤醒了主人"）——旧版 scene 表只依赖模型自觉调
+        # scene_report 工具（本地小模型几乎不调）=三表全空=毒文案必触发
+        try:
+            db.execute("INSERT INTO scene(action, ts) VALUES(?,?)",
+                       (f"主动唤醒了主人（{text[:20]}…）", now_str()))
+        except Exception:
+            pass   # 落账失败不影响唤醒本体
         db.commit()
         print(f"🦊 [qq_lifemate] 已主动唤醒：{text[:40]}")
         return True
@@ -815,14 +878,22 @@ def _wake_loop():
 
 
 def start():
-    """setup 钩子调用：启动唤醒线程（幂等——已在跑则跳过）。"""
-    global _THREAD
-    if _THREAD is not None and _THREAD.is_alive():
-        return
-    _STOP.clear()
-    _THREAD = threading.Thread(target=_wake_loop, daemon=True,
-                               name="qq_lifemate_waker")
-    _THREAD.start()
+    """setup 钩子调用：启动唤醒线程（幂等——已在跑则跳过）。
+    🔴 M2.11.9 P0 物理拔管（2026-11-02 深夜队长令）：唤醒线程启动代码
+    整体注释——复读机根治并经秘书审查+Mock 全链验证通过前，绝对禁止
+    主动发送任何消息/表情/语音。只允许被动回复。"""
+    # 🔴 物理拔管：以下代码整体注释，解冻须队长明示
+    # if (os.environ.get("XIAOJU3_WAKER_ENABLED", "1") or "1").strip() != "1":
+    #     print("🧊 [qq_lifemate] 唤醒已物理冻结")
+    #     return
+    # global _THREAD
+    # if _THREAD is not None and _THREAD.is_alive():
+    #     return
+    # _STOP.clear()
+    # _THREAD = threading.Thread(target=_wake_loop, daemon=True,
+    #                            name="qq_lifemate_waker")
+    # _THREAD.start()
+    print("🔴 [qq_lifemate] 唤醒线程已物理拔管（代码级停机）——只允许被动回复。")
 
 
 def stop():

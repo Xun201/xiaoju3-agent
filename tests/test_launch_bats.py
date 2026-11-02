@@ -24,8 +24,9 @@ LOG_CONSOLE = "✅ 控制台已启动 (5003/console)"
 # 启动 bat 的 LLOneBot 改址提醒（架构合并关键提示，必须写入启动日志）
 LLOBOT_HINT_BAT = ("⚠️ QQ webhook 已迁移至 5003：请将 LLOneBot 的 HTTP 上报地址改为 "
                    "http://127.0.0.1:5003/onebot，否则 QQ 会断连")
-# 停止侧精准匹配正则（原样文本，含转义点）
-KILL_REGEX = r"main\.py|xiaoju3_dashboard\.py"
+# 停止侧精准匹配正则（PR#3 后：main.py 不再独立触发，只配项目目录判定；
+# 独有脚本名仍为三件套）
+KILL_REGEX = r"xiaoju3_dashboard\.py|xiaoju3_launcher\.py|desktop_launcher\.py"
 
 
 def read_bytes(path):

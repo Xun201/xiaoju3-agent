@@ -465,18 +465,71 @@ def _filter_weather_results(results):
     return kept
 
 
-def web_search(query, max_results=5):
+# ==================== 搜索防 DDoS 熔断（2026-11-02 队长红线令） ====================
+# 防恶意群友刷 API 额度：单用户 1 次/分钟 + 全局日帽
+import time as _st_time
+import threading as _st_threading
+
+_SEARCH_LOCK = _st_threading.Lock()
+_SEARCH_PER_USER = {}   # {user_or_caller: last_ts}
+_SEARCH_DAILY_COUNT = 0
+_SEARCH_DAILY_DATE = ""
+_SEARCH_DAILY_CAP = 50  # 全局每日上限
+
+
+def _search_rate_limit(caller="global"):
+    """搜索限流闸：True=放行 / str=限流兜底文案。"""
+    global _SEARCH_DAILY_COUNT, _SEARCH_DAILY_DATE
+    with _SEARCH_LOCK:
+        now = _st_time.time()
+        today = _st_time.strftime("%Y-%m-%d")
+        # 日帽重置
+        if _SEARCH_DAILY_DATE != today:
+            _SEARCH_DAILY_DATE = today
+            _SEARCH_DAILY_COUNT = 0
+        # 全局日帽
+        if _SEARCH_DAILY_COUNT >= _SEARCH_DAILY_CAP:
+            return ("哎呀，今天脑容量用超啦，主人明天再让我查吧～"
+                    "🦊💨")
+        # 单用户频率（60s 冷却）
+        last = _SEARCH_PER_USER.get(caller, 0)
+        if now - last < 60:
+            return ("小橘刚查过一轮啦，让小橘歇口气再查～🦊")
+        # 放行：记账
+        _SEARCH_PER_USER[caller] = now
+        _SEARCH_DAILY_COUNT += 1
+        return True
+
+
+def _reset_rate_limit_for_tests():
+    """测试重置（生产不调用）——限流器全局状态在测试间必须清零。"""
+    global _SEARCH_DAILY_COUNT, _SEARCH_DAILY_DATE
+    with _SEARCH_LOCK:
+        _SEARCH_PER_USER.clear()
+        _SEARCH_DAILY_COUNT = 0
+        _SEARCH_DAILY_DATE = ""
+
+
+def web_search(query, max_results=5, caller="global"):
     """联网搜索：按引擎降级链检索，返回中文清单文本（不抛异常）。
 
     - query：搜索关键词；max_results：返回条数上限（默认 5）；
+    - caller：调用者标识（限流用：QQ 用户号/会话 key/global）
     - 自动链（未设 SEARCH_ENGINE）：serper/tavily（配了 Key 才参与）→
       bing → baidu，单引擎失败静默试下一个，全部失败返回固定短文案；
     - 手动链（设了 SEARCH_ENGINE）：只走指定引擎，失败不再降级、快速报错；
     - 无结果 / 关键词为空 → 返回中文提示串（❌/🔍 开头）。
+    - M2.11.9：前置限流闸（单用户 1 次/分钟+全局日帽 50）——超限=无缝
+      兜底话术，绝不暴露 API 报错。空查询不消耗限流配额。
     """
     query = "" if query is None else str(query).strip()
     if not query:
         return "❌ 缺少搜索词：请告诉小橘3号要搜索什么内容。"
+
+    # 🚦 限流闸（空查询已放行=不消耗配额；有效查询才限流）
+    _rl = _search_rate_limit(caller)
+    if _rl is not True:
+        return _rl   # 限流兜底文案（无缝体验）
 
     try:
         max_results = int(max_results)

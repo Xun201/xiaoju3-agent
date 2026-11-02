@@ -397,3 +397,19 @@ v1.2.2.4/vc41（SHA c029c84f…）防弹排版图标统一视觉门测试版；Q
 | QQ 唤醒 | 🧊 物理冻结 | XIAOJU3_WAKER_ENABLED=0（.env）+waker.py start() 门控+生产日志零唤醒事件 |
 | 移动端 CSS | ✅ 视觉 PASS | 裁判四点全过：气泡横排 80% 铺满/胶囊独立一行正上方/图标 24x24 统一/零布局崩坏 |
 | 协作总线 | ✅ 已开通 | XIAOJU3_BUS_ENABLED=1（生产 .env）——ZCode 战报→DeepSeek 审查自动接力 |
+
+---
+
+## Waker 物理拔管+30min 推送冷却（2026-11-02 深夜极刑终段）
+
+### 冻结失效根因
+WAKER_ENABLED=0 写入 .env 但生产插件目录的 waker.py 没有冻结检查代码（上次 deploy_shutil 在冻结代码提交之前跑的）——开关有效但代码不读它。
+
+### 物理拔管（代码级停机）
+waker.py start() 线程启动代码整体注释——不是 env 开关是物理注释，绝对无法启动。解冻须队长明示+Mock 全链验证+秘书审查通过。
+
+### 30min 主动推送冷却
+express.py send_cq 新增 proactive 参数：主动推送（waker/社交串门）冷却 30 分钟，被动回复（主人消息触发的回复）冷却 60 秒。
+
+### 部署
+插件已手动 cp 到 F:/XUNandxiaoju3/agent_state/plugins/（waker.py 3 处拔管标记+express.py 熔断闸）+生产重启 health 200。136 测试全绿。
