@@ -2416,9 +2416,22 @@
         sendRaw(text, false, null);
     }
 
+    /* M2.11.10 闭关令：同消息短窗防重（一问三答根因——多路 flushDrafts/
+     * legacy 回退竞态导致同一条消息被发多次） */
+    var _recentSendFp = "";
+    var _recentSendTs = 0;
+
     function sendRaw(text, skipUserBubble, doneCb) {
         var failed = false;          /* 单次上报口径：失败只在 finally 报一次 */
         if (generating) { return; }
+        var _fp = String(text || '').substring(0, 100);
+        var _now = Date.now();
+        if (_fp === _recentSendFp && _now - _recentSendTs < 5000) {
+            console.warn('[send] 同消息 5s 防重拦截:', String(text).substring(0, 20));
+            return;
+        }
+        _recentSendFp = _fp;
+        _recentSendTs = _now;
         generating = true;
         refreshSend();
         if (!skipUserBubble) { appendUserMessage(text); }   /* 草稿补发不重复画用户气泡 */
@@ -2511,6 +2524,19 @@
             },
         }).catch(function (e) {
             if (finished) { return; }
+            /* M2.11.10 闭关令（一问三答根治）：已收到任何流式帧（think 或
+             * answer）=服务端已在生成——绝不再走 legacy 重发（否则同一条
+             * 消息被模型处理两次=两条不同回复的根因）。只放弃本轮流式，
+             * 不发 legacy、不重试。 */
+            if (accThink || accAnswer) {
+                console.warn('[send] 流式中断但已有帧（think=' + accThink.length
+                    + ' answer=' + accAnswer.length + '）——不走 legacy 防一问多答');
+                if (think.row && think.row.parentNode) { think.row.remove(); }
+                appendErrorBubble('⚠ 回复被网络中断了，请重试一次～');
+                followIfPinned();
+                failed = true;
+                return;
+            }
             if (e && e.xj3Watchdog) {
                 /* 看门狗中断：报错不转 legacy（桌面同款口径） */
                 if (think.row && think.row.parentNode) { think.row.remove(); }
@@ -2519,7 +2545,7 @@
                 failed = true;
                 return;
             }
-            /* 流式失败 → legacy 单帧回退（拷贝自 console.js sendMessageLegacy L5281） */
+            /* 流式失败且零帧 → legacy 单帧回退（安全：服务端没收到请求） */
             fetch(BASE + '/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

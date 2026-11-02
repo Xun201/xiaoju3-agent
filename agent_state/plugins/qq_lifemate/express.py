@@ -88,7 +88,18 @@ def _onebot_api():
 def send_cq(cq_message, proactive=False):
     """发 CQ 码消息给队长（语音/表情共用）。返回是否成功。
     M2.11.9 极刑令：前置全局熔断闸（冷却/指纹/硬上限三防）——任何 CQ
-    出站必过此门，超量直接 drop 绝不发出。proactive=True 启用 30min 冷却。"""
+    出站必过此门，超量直接 drop 绝不发出。proactive=True 启用 30min 冷却。
+    🔴 M2.11.10 终极灭绝令：XIAOJU3_ALLOW_PROACTIVE=0 → 一切主动推送
+    （语音/表情/CQ 码）全部物理拦截——只有主人消息触发的被动回复能通过。"""
+    # 🔴 终极灭绝令：全局禁止主动推送
+    if (os.environ.get("XIAOJU3_ALLOW_PROACTIVE", "1") or "1").strip() == "0":
+        import traceback
+        stack = traceback.format_stack()
+        caller_file = stack[-2] if len(stack) >= 2 else "unknown"
+        print(f"🔴 [express][灭绝令] 主动推送被全局拦截"
+              f"（XIAOJU3_ALLOW_PROACTIVE=0）"
+              f" | 调用方: {caller_file.strip().split(chr(10))[0]}")
+        return False
     if not _send_circuit_breaker(cq_message, proactive=proactive):
         return False   # 熔断拦截（日志已打原因）
     api, owner = _onebot_api()

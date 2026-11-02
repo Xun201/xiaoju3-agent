@@ -895,9 +895,9 @@ button:disabled { cursor: default; }
  * (电脑端 Whisper)、附件上传(电脑端 doc_ingest)。
  * 保留：聊天输入+发送（断网入离线草稿箱）、探活横幅、离线草稿箱、连接设置
  * （本地配置）、关于。
- * 🔴 本块必须位于全部规则之后（媒体查询/先声明被后声明压死前科）——
- *    用 !important 双保险确保 display:none 不被任何后级选择器翻案。 */
-body[data-caps='l0'] [data-needs-server] { display: none !important; }
+ * M2.11.10 闭关令：离线降级不藏按钮——置灰可交互替代 display:none
+ * （队长令：重连期间回形针/麦克风消失=UI 欺骗）。 */
+body[data-caps='l0'] [data-needs-server] { opacity: 0.45; }
 </style>
     <script>
 

@@ -606,7 +606,17 @@ def send_qq(text):
     False。绝不假装已发送。
     2026-10-31 P0：入口先过 clean_for_qq_text（QQ 文字出口单一消毒门）——
     上游全 miss 的漏括号裸『表情:忙』标注绝不外泄（20:17 实锤）。
-    M2.11.8 极刑令：文字层指纹去重（10min 窗口同文本重复=drop）。"""
+    M2.11.8 极刑令：文字层指纹去重（10min 窗口同文本重复=drop）。
+    🔴 M2.11.10 终极灭绝令：XIAOJU3_ALLOW_PROACTIVE=0 → 一切主动文字
+    全部物理拦截——只有主人消息触发的被动回复能通过（堆栈打印揪真凶）。"""
+    # 🔴 终极灭绝令：全局禁止主动推送（含堆栈追踪定位发送来源）
+    if (os.environ.get("XIAOJU3_ALLOW_PROACTIVE", "1") or "1").strip() == "0":
+        import traceback as _tb
+        stack_lines = _tb.format_stack()
+        caller = stack_lines[-2].strip().split('\n')[0] if len(stack_lines) >= 2 else "?"
+        print(f"🔴 [waker][灭绝令] 主动文字被全局拦截"
+              f" | 调用方: {caller}")
+        return False
     text = clean_for_qq_text(text)
     # 🚫 文字指纹去重（M2.11.9 队长令：10min→24h——同内容 24h 内绝不重发）
     global _TEXT_FINGERPRINTS
