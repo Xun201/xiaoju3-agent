@@ -910,6 +910,14 @@ body[data-caps='l0'] [data-needs-server] { display: none !important; }
     </script>
 </head>
 <body data-caps="l0">
+    <!-- M2.10.9 启动加载态（队长令：已存 Token 不许闪配对门）——静态先行，
+         JS 四路解除：探活成功/wave_ack 隧道就绪/配对门弹出/6s 安全兜底 -->
+    <div id="mBoot" style="position:fixed;inset:0;z-index:9998;background:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
+        <div style="font-size:20px;font-weight:700;color:#1f2937;letter-spacing:2px;">小橘3号</div>
+        <div style="width:26px;height:26px;border:3px solid #e5e7eb;border-top-color:#203170;border-radius:50%;animation:xj3spin .9s linear infinite;"></div>
+        <div style="color:#9ca3af;font-size:13px;">正在连接电脑端…</div>
+    </div>
+    <style>@keyframes xj3spin{to{transform:rotate(360deg)}}</style>
     <!-- 能力分级初值保守降级态（纯手机端默认）；探活成功由 mobile.js
          setConnState 升级显示全面板——CSS [data-needs-server] 统一门控 -->
     <div id="mCssDiag" style="position:fixed;top:0;left:0;right:0;z-index:99998;background:#000;color:#0f0;font:11px monospace;padding:4px 6px;white-space:pre-wrap;word-break:break-all;display:none;">（三击顶栏「小橘3号」标题呼出网络诊断——数据由 diagRender 填充）</div>

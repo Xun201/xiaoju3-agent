@@ -338,7 +338,7 @@
         failStreak = ok ? 0 : (failStreak + 1);
         setConnState(ok);
         updateBannerText();
-        if (ok) { flushDrafts(); }
+        if (ok) { hideBootLoader(); flushDrafts(); }   /* M2.10.9：探活成功=加载态退场 */
         /* M2.10.4 队长令：首败即弹配对门（原 failStreak===3 要等 45s）——
          * 真机实锤 30 秒白屏等配对门的根因。APK 内探活失败=主机不可达，
          * 立刻给用户配对入口，不许傻等 3 轮。 */
@@ -658,6 +658,7 @@
     }
 
     function showPairGate() {
+        hideBootLoader();   /* M2.10.9：门亮相=加载态退场（换岗不叠影） */
         /* M2.10.4：门弹出时隐藏两个横幅（黄"未连接"+蓝"中继等待"打架） */
         var cb = document.getElementById('mConnBanner');
         if (cb) { cb.hidden = true; }
@@ -779,15 +780,30 @@
             relayView.appendChild(renderRelaySection(true));
             relayView.appendChild(el('div', 'panel-hint',
                 '出门在外连不上家里局域网时用：开启后经公网加密隧道连接电脑端小橘，'
-                + '中继服务器只见密文。'));
+                + '中继服务器只见密文。切到后台时安卓可能休眠网络连接，回到前台会自动重连。'));
             mainView.hidden = true;
             card.appendChild(relayView);
         }
     }
 
     var pairGateDismissed = false;   /* 用户点过「暂不连接」→ 周期探活不再骚扰 */
+    /* M2.10.9 队长令：启动加载态四路解除 + 已配中继连接期不弹门（闪门根治） */
+    function hideBootLoader() {
+        var b = document.getElementById('mBoot');
+        if (b) { b.remove(); }
+    }
+    function bootGateSuppressed() {
+        /* 已配中继且未确定性失败（degraded=鉴权/解密败，protoMismatch=版本
+         * 不匹配）=正在连接期，不弹门——加载态+等待横幅接管；PC 暂时不在线
+         * 属等待不属失败。用户主动动作（发送等）走 force 直达门。 */
+        return RELAY.on && !RELAY.degraded && !RELAY.protoMismatch;
+    }
     function ensurePairGate(force) {
         if (!force && pairGateDismissed) { return; }   /* 尊重离线使用的选择 */
+        if (!force && bootGateSuppressed()) {
+            console.log('[pairGate] 中继已配置且连接中——不弹门（加载态/等待横幅接管）');
+            return;
+        }
         if (document.getElementById('mPairGate')) { return; }   /* 去重：同时至多一扇门 */
         showPairGate();
     }
@@ -1042,6 +1058,7 @@
                 wsSend({ type: 'signal', to: RELAY.peerId, signal_type: 'key_delivery',
                          payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
                 RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
+                hideBootLoader();   /* M2.10.9：隧道握手完成=加载态退场 */
                 RELAY.hostVerified = false;   /* M2.8③：先标未验证，探活过才升 */
                 relayBanner('');
                 toast('中继隧道已建立（端到端加密）');
@@ -2619,6 +2636,7 @@
             setTimeout(function () { t.remove(); }, 300);
         }, 2600);
     }
+    window.__xj3Toast = toast;   /* M2.10.9 跨 IIFE 桥：dev 暗门在兄弟作用域，toast 必须经此（旧暗门 toast 从未生效的真根） */
 
     /* ---- M2.5 待办三组抽屉（今天/进行中/已完成，队长令） ----
      * 分组=纯函数（零后端改动，用既有字段）：已完成=status≠pending；未完成按
@@ -3043,6 +3061,7 @@
                 var card = el('div', 'panel-card');
                 card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
                 card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
+                card.appendChild(el('div', 'panel-hint', '连点上方「App 版本」行 7 次可开启诊断模式（vConsole）'));
                 card.appendChild(el('div', 'panel-line', '服务版本：v' + v));
                 card.appendChild(el('div', 'panel-line', '定位：本地个人辅助 AI 管家'));
                 body.appendChild(card);
@@ -3054,6 +3073,7 @@
                 var card = el('div', 'panel-card');   /* 离线也亮 App 版本（本地常量） */
                 card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
                 card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
+                card.appendChild(el('div', 'panel-hint', '连点上方「App 版本」行 7 次可开启诊断模式（vConsole）'));
                 body.appendChild(card);
                 body.appendChild(el('div', 'panel-hint', '版本信息获取失败（离线？）'));
             });
@@ -3194,7 +3214,8 @@
         loadHistory();
         initUiEvents();
         /* M2.10.4 队长令：2 秒兜底弹配对门——APK 内无论探活/中继/WS 什么
-         * 状态，2 秒内必须给用户看到配对入口，绝不许白屏傻等 30 秒。 */
+         * 状态，2 秒内必须给用户看到配对入口，绝不许白屏傻等 30 秒。
+         * M2.10.9：已配中继的连接期由 bootGateSuppressed 抑制（闪门根治）。 */
         setTimeout(function () {
             if (inApk() && !document.getElementById('mPairGate')
                 && document.body.getAttribute('data-caps') !== 'l2') {
@@ -3202,6 +3223,18 @@
                 ensurePairGate();
             }
         }, 2000);
+        /* M2.10.9：加载态 6s 安全兜底——任何路径卡死也不许把用户困在 loader */
+        setTimeout(function () { hideBootLoader(); }, 6000);
+        /* M2.10.9 回前台即探活+重连（安卓后台休眠断连的恢复加速） */
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') {
+                linkCheck();
+                if (RELAY.on && (!RELAY.ws || RELAY.ws.readyState !== 1)
+                    && !RELAY.degraded && !RELAY.protoMismatch) {
+                    relayConnect();
+                }
+            }
+        });
     }
 
     if (document.readyState === 'loading') {
@@ -3290,45 +3323,9 @@
         document.head.appendChild(s);
     }
 
-    /* 暗门绑定：关于面板的版本号行（APP_VERSION 展示处）连点 7 次 */
-    function bindDevTrigger() {
-        /* 找关于面板中的版本号元素（panel-body 内含 APP_VERSION 文本的行） */
-        var aboutBody = document.querySelector('.panel-body');
-        if (!aboutBody) { return; }
-        var versionEl = null;
-        var walk = aboutBody.querySelectorAll('*');
-        for (var i = 0; i < walk.length; i++) {
-            if (walk[i].textContent.indexOf('Mobile v') >= 0
-                && walk[i].children.length === 0) {
-                versionEl = walk[i];
-                break;
-            }
-        }
-        if (!versionEl) { return; }
-        versionEl.style.cursor = 'pointer';
-        versionEl.style.userSelect = 'none';
-        versionEl.title = '连点 7 次开启开发者模式';
-        versionEl.addEventListener('click', function () {
-            clickCount += 1;
-            clearTimeout(clickTimer);
-            clickTimer = setTimeout(function () { clickCount = 0; }, 2000);
-            if (clickCount >= CLICK_THRESHOLD) {
-                clickCount = 0;
-                var isOn = localStorage.getItem(DEV_KEY) === '1';
-                if (!isOn) {
-                    localStorage.setItem(DEV_KEY, '1');
-                    loadVConsole();
-                    if (typeof toast === 'function') { toast('开发者模式已开启'); }
-                } else {
-                    localStorage.removeItem(DEV_KEY);
-                    if (typeof toast === 'function') { toast('开发者模式已关闭（重启 APP 生效）'); }
-                }
-            } else if (clickCount >= CLICK_THRESHOLD - 3) {
-                var remain = CLICK_THRESHOLD - clickCount;
-                if (typeof toast === 'function') { toast('再点 ' + remain + ' 次开启开发者模式'); }
-            }
-        });
-    }
+    /* 暗门绑定 M2.10.9：旧 bindDevTrigger（一次性 MutationObserver 只绑首个
+     * panel-body 的版本行，关于面板后渲染=永不绑定，真机实锤暗门已死）已
+     * 退役——改文档级事件委托，见本 IIFE 尾部 document.body click 委托。 */
 
     /* 启动时检查：dev_mode 已开 → 直接加载 vConsole */
     if (localStorage.getItem(DEV_KEY) === '1') {
@@ -3338,14 +3335,36 @@
             loadVConsole();
         }
     }
-    /* DOM 就绪后绑定暗门（关于面板是动态渲染的，用 MutationObserver 兜底） */
-    var mo = new MutationObserver(function () {
-        if (document.querySelector('.panel-body')) {
-            bindDevTrigger();
-            mo.disconnect();
+    /* DOM 就绪后绑定暗门。M2.10.9 修复：旧实现=一次性 MutationObserver 绑定
+     * 首个 .panel-body 里碰巧存在的版本行——关于面板是点开才渲染的，首绑时
+     * 版本行根本不在 DOM=暗门实际已死（真机实锤：连点版本行零反应）。
+     * 改事件委托：任何时刻渲染出的「Mobile v」行点击都走同一条计数逻辑。 */
+    document.body.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (!t || t.children.length > 0 || !t.textContent
+            || t.textContent.indexOf('Mobile v') < 0) { return; }
+        t.style.cursor = 'pointer';
+        t.style.userSelect = 'none';
+        clickCount += 1;
+        clearTimeout(clickTimer);
+        clickTimer = setTimeout(function () { clickCount = 0; }, 2000);
+        if (clickCount >= CLICK_THRESHOLD) {
+            clickCount = 0;
+            var isOn = localStorage.getItem(DEV_KEY) === '1';
+            if (!isOn) {
+                localStorage.setItem(DEV_KEY, '1');
+                loadVConsole();
+                (window.__xj3Toast || function () {})('开发者模式已开启');
+            } else {
+                localStorage.removeItem(DEV_KEY);
+                (window.__xj3Toast || function () {})('开发者模式已关闭（重启 APP 生效）');
+            }
+        } else {
+            /* M2.10.9 队长令：暗门不再暗——每次点击都提示剩余次数 */
+            var remain = CLICK_THRESHOLD - clickCount;
+            (window.__xj3Toast || function () {})('还需点击 ' + remain + ' 次开启诊断模式');
         }
     });
-    mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
 })();
 
 /* ==================== M2.10.8 红墙拆除收尾 ====================

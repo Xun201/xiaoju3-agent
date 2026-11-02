@@ -92,5 +92,35 @@ class ThreeSourceSyncAnchors(unittest.TestCase):
         self.assertEqual(len(set(h)), 1, "入口 html 三源 SHA 不一致: %r" % h)
 
 
+class BootAndDoorAnchors(unittest.TestCase):
+    """M2.10.9 真机三连案锚：启动闪门/暗门提示/后台断连恢复。"""
+
+    def test_boot_loader_in_html(self):
+        """锚⑤：启动加载态必须静态先行（已存 Token 不许闪门）。"""
+        html = _read("mobile.html")
+        self.assertIn('id="mBoot"', html, "启动加载态缺失")
+        self.assertIn("正在连接电脑端", html, "加载态文案缺失")
+
+    def test_gate_suppression(self):
+        """锚⑥：已配中继连接期抑制自动弹门。"""
+        js = _read("mobile_app.js")
+        self.assertIn("function bootGateSuppressed", js, "弹门抑制函数缺失")
+        self.assertIn("不弹门（加载态/等待横幅接管）", js, "抑制路径缺失")
+        self.assertIn("function hideBootLoader", js, "加载态解除函数缺失")
+
+    def test_dev_door_delegation_and_toast(self):
+        """锚⑦：暗门=事件委托（旧一次性绑定死于兄弟作用域）+toast 桥。"""
+        js = _read("mobile_app.js")
+        self.assertIn("__xj3Toast", js, "跨 IIFE toast 桥缺失（旧暗门 toast 哑根）")
+        self.assertIn("还需点击 ' + remain", js, "每击剩余次数提示缺失")
+        self.assertIn("连点上方「App 版本」行 7 次", js, "关于页暗门可见提示缺失")
+
+    def test_visibility_resume_reconnect(self):
+        """锚⑧：回前台即探活+重连（安卓后台休眠恢复加速）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("visibilitychange", js, "可见性监听缺失")
+        self.assertIn("document.visibilityState === 'visible'", js, "回前台分支缺失")
+
+
 if __name__ == "__main__":
     unittest.main()
