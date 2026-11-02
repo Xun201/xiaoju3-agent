@@ -791,14 +791,38 @@
         showPairGate();
     }
     function pairGateCloseOnRelayUp() {
-        /* M2.1（L2）：中继隧道一旦可用（relayUsable）=探活/历史/发送全能
-         * 走隧道，主界面能力齐备——配对门自动关闭进主界面。典型场景：用户
-         * 在门内保存中继配置→reload→隧道握手完成那一瞬（wave_ack 分支调
-         * 用此处）。门不存在时=无操作（幂等）。 */
+        /* M2.1（L2）：中继隧道一旦可用=探活/历史/发送全能走隧道，
+         * 配对门自动关闭进主界面。
+         * M2.10.6 队长令：历史未渲染完不许关门——如果渲染失败，门保留
+         * 并显示红字错误（绝不门关了底下白屏）。 */
         if (!relayUsable()) { return; }
         var gate = document.getElementById('mPairGate');
         if (gate) {
-            pairGateDismissed = true;   /* 门已自动通过，周期探活不再弹回 */
+            /* 检查历史是否已渲染（mStream 有子节点） */
+            var s = document.getElementById('mStream');
+            if (s && s.children.length === 0 && !historyLoaded) {
+                console.warn('[pairGate] 隧道通了但历史未渲染——延迟 2s 再关门');
+                setTimeout(function () {
+                    var s2 = document.getElementById('mStream');
+                    if (s2 && s2.children.length > 0) {
+                        pairGateDismissed = true;
+                        gate.remove();
+                    } else {
+                        console.error('[pairGate] 2s 后历史仍未渲染——门保留+红字提示');
+                        var err = gate.querySelector('.pair-gate-error');
+                        if (!err) {
+                            err = document.createElement('div');
+                            err.className = 'pair-gate-error';
+                            err.style.cssText = 'color:#ef4444;font-size:13px;'
+                                + 'padding:8px;margin-top:8px;text-align:center;';
+                            gate.querySelector('.pair-card').appendChild(err);
+                        }
+                        err.textContent = '⚠ 连接成功但聊天记录加载失败——请截图 vConsole Log 面板';
+                    }
+                }, 2000);
+                return;
+            }
+            pairGateDismissed = true;
             gate.remove();
         }
     }
@@ -990,7 +1014,7 @@
                 /* 中继可达但 PC 不在线：等 presence 上线事件再招手——不是
                  * 降级态（ws 活着，degraded=false，横幅文案=等待而非不可达）。 */
                 RELAY.state = 'down';
-                relayBanner('中继已连接，等待电脑端上线…');
+                relayBanner('中继已连接，正在等待电脑上线并下发密钥…');
             }
             return;
         }
@@ -1062,15 +1086,15 @@
         wsSend({ type: 'signal', to: peer, signal_type: 'wave',
                  payload: { pk: u8ToB64(RELAY.identityPk), fp: RELAY.fp,
                             hello: RELAY.deviceId + ' 请求加密会话' } });
-        /* 招手无人应（PC 未回 wave_ack）：20s 重招，最多 3 轮后静默待 presence */
-        if (RELAY.waveRetry === undefined) { RELAY.waveRetry = 0; }
-        if (RELAY.waveRetry < 3) {
-            RELAY.waveRetry += 1;
-            clearTimeout(RELAY.waveTimer);
-            RELAY.waveTimer = setTimeout(function () {
-                if (RELAY.on && RELAY.state !== 'up' && RELAY.ws) { relayWaveTo(peer); }
-            }, 20000);
-        }
+        /* M2.10.5 队长令：wave_ack 5 秒无回应→显示"等待电脑上线"+持续重试
+         * （原 20s×3 轮后静默——PC 隧道下线时手机无声死掉=配对门反复弹） */
+        clearTimeout(RELAY.waveTimer);
+        RELAY.waveTimer = setTimeout(function () {
+            if (RELAY.on && RELAY.state !== 'up' && RELAY.ws) {
+                relayBanner('正在等待电脑下发密钥…（电脑端小橘需保持运行）');
+                relayWaveTo(peer);   /* 持续重招，不限次数 */
+            }
+        }, 5000);
     }
 
     function relayHandleData(frame) {
@@ -2070,7 +2094,7 @@
                     ? '中继初始化失败，已停用——可关闭中继走局域网直连'
                     : (RELAY.degraded
                         ? '中继不可达：已回退直连模式，恢复后自动重连'
-                        : '中继模式：正在建立加密隧道…'));
+                        : '中继模式：正在等待电脑下发密钥…'));
             return;
         }
         if (!BASE && inApk()) {
@@ -2294,17 +2318,28 @@
     function loadHistory() {
         if (historyLoaded || historyLoading) { return; }
         if (!BASE && inApk() && !RELAY.on) { return; }
+        /* M2.10.7 队长令（晨间 key=no 白屏案）：等密钥≠错误——中继已连但
+         * 会话密钥未到（电脑端离线/握手未完成），此刻拉历史必被 tunnelFetch
+         * 前置检查拒绝并往 vConsole 糊 Error。握手完成（wave_ack 处理器）
+         * 会自动补拉历史，这里静默等待即可。 */
+        if (RELAY.on && !RELAY.sessionKey) {
+            console.info('[history] 等待电脑下发密钥——握手完成后自动补拉聊天记录');
+            return;
+        }
         /* M2.10.2 队长令：历史渲染与探活彻底解绑——不等 health 结果，
          * 直接 fire-and-forget 发 history 请求，拿到 200 立刻渲染 DOM。 */
         historyLoading = true;
         var histTimeout = setTimeout(function () { historyLoading = false; }, 8000);
-        fetch(BASE + '/api/history').then(function (r) { return r.json(); })
+        fetch(BASE + '/api/history').then(function (r) {
+                console.log('[history] HTTP 状态:', r.status, 'ok:', r.ok, '有json:', typeof r.json);
+                return r.json();
+            })
             .then(function (res) {
                 historyLoading = false;
                 console.log('[history] 响应:', JSON.stringify(res).substring(0, 200),
                             '| code=' + (res && res.code), '| data=' + !!res, '| messages=' + (res && res.data && res.data.messages ? res.data.messages.length : 'N/A'));
                 if (!res || res.code !== 200 || !res.data || !res.data.messages) {
-                    console.warn('[history] 判据不符——不渲染（code=' + (res && res.code) + ' hasData=' + !!res + '）');
+                    console.warn('[history] 判据不符——不渲染（code=' + (res && res.code) + '）');
                     return;
                 }
                 historyLoaded = true;
@@ -2314,15 +2349,53 @@
                 var start = Math.max(0, n - HIST_PAGE_SIZE);
                 historyRendered = n - start;
                 var frag = document.createDocumentFragment();
-                if (start > 0) { frag.appendChild(buildHistMoreBtn(start)); }   /* 未渲染余量=start */
+                if (start > 0) { frag.appendChild(buildHistMoreBtn(start)); }
                 for (var i = start; i < n; i++) { frag.appendChild(histRowEl(historyAll[i])); }
                 var s = streamEl();
-                if (!s) { return; }
-                if (s.firstChild) { s.insertBefore(frag, s.firstChild); }   /* 已有消息（草稿补发先行）→历史垫底 */
+                if (!s) {
+                    /* M2.10.6 队长令：streamEl 为 null 也不能静默——暴力找容器 */
+                    console.error('[history] streamEl()=null！mStream 不在 DOM？尝试 querySelector 兜底');
+                    s = document.querySelector('#mStream') || document.querySelector('.stream')
+                        || document.querySelector('main');
+                    if (!s) {
+                        console.error('[history] 所有容器选择器均 null——DOM 结构异常');
+                        return;
+                    }
+                    console.log('[history] 兜底容器找到:', s.tagName, s.id || s.className);
+                }
+                if (s.firstChild) { s.insertBefore(frag, s.firstChild); }
                 else { s.appendChild(frag); }
                 followIfPinned();
+                console.log('[history] 渲染完成：' + historyRendered + ' 条已插入 DOM，容器子节点=' + s.children.length);
             })
-            .catch(function () { historyLoading = false; /* 历史失败不阻塞主流程（探活横幅已示警） */ });
+            .catch(function (err) {
+                historyLoading = false;
+                var em = err && err.message ? err.message : String(err);
+                if (em.indexOf('隧道未就绪') >= 0) {
+                    /* M2.10.7：等待态误入（2s 强刷/竞态）——不算错误，
+                     * 握手完成后 wave_ack 处理器会自动补拉，绝不糊 Error。 */
+                    console.warn('[history] 隧道未就绪（等待电脑下发密钥中），握手后自动补拉');
+                    return;
+                }
+                /* M2.10.6 队长令：catch 绝不静默——打出完整错误+暴力兜底 */
+                console.error('[history] 渲染异常：', em,
+                              err && err.stack ? '\n' + String(err.stack).substring(0, 400) : '');
+                /* 暴力兜底：如果拿到了数据但正常渲染失败，用 innerHTML 硬塞 */
+                if (historyAll && historyAll.length > 0) {
+                    var s2 = document.getElementById('mStream');
+                    if (s2 && s2.children.length === 0) {
+                        console.warn('[history] 暴力兜底：innerHTML 硬塞第一句');
+                        var first = historyAll[historyAll.length - 1];
+                        var who = first && first.role === 'user' ? '你' : '小橘';
+                        var txt = (first && first.content || '').substring(0, 100);
+                        s2.innerHTML = '<div style="padding:12px;margin:8px;border-radius:12px;'
+                            + 'background:' + (who === '你' ? '#e0e7ff' : '#f0fdf4') + '">'
+                            + '<b>' + who + '：</b>' + txt + '</div>'
+                            + '<div style="text-align:center;color:#9ca3af;font-size:12px;padding:8px">'
+                            + '⚠ 渲染异常，已暴力兜底显示最后一条（共' + historyAll.length + '条）</div>';
+                    }
+                }
+            });
     }
 
     function loadEarlierHistory() {
@@ -2930,7 +3003,7 @@
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
      * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
      * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v1.1.2';
+    var APP_VERSION = 'Mobile v1.2.1';
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })

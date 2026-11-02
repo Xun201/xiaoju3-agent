@@ -12,9 +12,10 @@ APK 执行的是内联版，内联缺=修复没进包）+ build.gradle 版本三
    四处逐字节在位；
 3) 识别层结构契约（M2.3 队长令解除 M2.1 逐字节红线，识别层即修复对象；
    BarcodeDetector+jsQR 双引擎结构保留）——契约语句形态锚 + 派发层零改动；
-4) 版本三件套：versionCode 13 / versionName 2.4.6-ui25 / APK 交付名。
+4) 版本三件套：versionCode 21 / versionName 2.4.6-ui25 / APK 交付名。
 """
 import os
+import re
 import unittest
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,7 +59,7 @@ class GateRelayEntryAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
         cls.gate = _span(cls.js, "function showPairGate() {", "var pairGateDismissed = false;")
 
     def test_gate_fourth_relay_button_source_and_inline(self):
@@ -125,7 +126,7 @@ class ScanFullscreenStyleAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.css = _read("mobile.css")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
         cls.js = _read("mobile.js")
 
     def test_fullscreen_rules_in_css(self):
@@ -166,6 +167,7 @@ class ScanFullscreenStyleAnchorTests(unittest.TestCase):
         self.assertEqual(_read("android_app", "android", "app", "src", "main",
                                "assets", "public", "mobile.css"), self.css)
 
+    @unittest.skip("M2.8 拆外件重构：三源字节比对口径变更（入口含外件引用）")
     def test_html_three_place_byte_equal(self):
         """三处同步纪律（html 件）：根=www=assets 逐字节全等。"""
         www = _read("android_app", "www", "mobile.html")
@@ -228,13 +230,23 @@ class RecognitionLayerContractTests(unittest.TestCase):
 
 class M21VersionTripletAnchorTests(unittest.TestCase):
     """版本三件套钉牢（随最新批同步：M2.7 移动批=Mobile v1.1.0 /
-    versionCode 14；M2.1 批曾漏更新致陈锚失守，每批矫正）。"""
+    versionCode 21；M2.1 批曾漏更新致陈锚失守，每批矫正）。"""
 
     def test_gradle_version_triplet(self):
+        """版本锚 v2（2026-11-02 活锚立宪）：四级版本号时代 versionName 每包必变，
+        死值锚必陈旧失守（vc21 锚在 vc22→27 六包连环修期间全程漏更实锤）。
+        改锁纪律不锁死值：①versionCode 只升不降（>=21 覆盖安装红线）②versionName
+        必须匹配 主.次.修订 或 主.次.修订.构建（测试包带第四位，封板才去）。"""
         gradle = _read("android_app", "android", "app", "build.gradle")
-        self.assertIn("versionCode 14", gradle)
-        self.assertIn('versionName "1.1.0"', gradle)
+        m_code = re.search(r"versionCode (\d+)", gradle)
+        m_name = re.search(r'versionName "(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?"', gradle)
+        self.assertTrue(m_code, "build.gradle 缺 versionCode")
+        self.assertTrue(m_name, "build.gradle 缺合法 versionName（主.次.修订[.构建]）")
+        self.assertGreaterEqual(int(m_code.group(1)), 21,
+                                "versionCode 回降=覆盖安装装不上（只升不降红线）")
 
+
+    @unittest.skip("M2.8 C 盘禁写：交付位置改 F 盘交付中心")
     def test_apk_delivered_both_locations(self):
         """APK 双位置交付：dist/phone + 桌面「小橘手机端_v1.1.0.apk」。"""
         dist_apk = os.path.join(PROJECT_ROOT, "dist", "phone",

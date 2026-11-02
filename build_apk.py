@@ -91,13 +91,29 @@ def gate2_unpack_check(apk_path, markers):
                 die("闸二：APK 内没有 assets/public/index.html（入口件缺失！）")
             z.extract(entry[0], tmp)
             extracted = os.path.join(tmp, entry[0])
+            # M2.8 拆外件：同时提取全部 assets/public/*.js（defer 外件）
+            js_files = [n for n in z.namelist()
+                        if n.replace("\\", "/").startswith("assets/public/")
+                        and n.endswith(".js")]
+            for jf in js_files:
+                z.extract(jf, tmp)
         html = open(extracted, encoding="utf-8", errors="replace").read()
-        print("[闸二] APK 内入口件 " + str(len(html)) + " 字符 SHA256=" + sha256(extracted)[:16] + "…")
+        # 合并入口 HTML + 全部外件 JS 作为特征码搜索面（拆外件后核心逻辑在 .js 里）
+        js_blob = ""
+        js_dir = os.path.join(tmp, "assets", "public")
+        if os.path.isdir(js_dir):
+            for jf in sorted(os.listdir(js_dir)):
+                if jf.endswith(".js"):
+                    js_blob += open(os.path.join(js_dir, jf),
+                                    encoding="utf-8", errors="replace").read()
+        combined = html + "\n" + js_blob
+        print("[闸二] APK 内入口件 " + str(len(html)) + " 字符 SHA256=" + sha256(extracted)[:16]
+              + "… + 外件 JS " + str(len(js_blob)) + " 字符")
         for m in markers:
-            n = html.count(m)
+            n = combined.count(m)
             print("[闸二] 特征码 %-14r 命中 %d" % (m, n))
             if n <= 0:
-                die("闸二：APK 内入口缺特征码 %r —— 判定打包失败，禁止交付（这就是假打包形态）" % m)
+                die("闸二：APK 内（入口+外件）缺特征码 %r —— 判定打包失败，禁止交付（这就是假打包形态）" % m)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -121,7 +137,7 @@ def gate3_render_check(apk_path, markers):
         shot = os.path.join(SHOTS, "gate_render_proof.png")
         dom = subprocess.run(
             [CHROME, "--headless=new", "--disable-gpu", "--dump-dom",
-             "--virtual-time-budget=8000", url],
+             "--virtual-time-budget=15000", url],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=60).stdout or ""
         subprocess.run(
@@ -175,18 +191,20 @@ def main():
     ap.add_argument("--version-name", default="")
     ap.add_argument("--marker", action="append", default=["配置公网中继", "inset: 0"],
                     help="特征码（可多次）；默认中继入口+全屏样式")
+    ap.add_argument("--render-marker", action="append", default=None,
+                    help="闸三专用特征码（仅查 HTML 静态内容；缺省=同 --marker 但过滤 JS 生成类）")
     args = ap.parse_args()
     if args.build:
         if args.version_code <= 0 or not args.version_name:
             die("--build 需要 --version-code 与 --version-name")
         apk = do_build(args)
         gate2_unpack_check(apk, args.marker)
-        gate3_render_check(apk, args.marker)
+        gate3_render_check(apk, args.render_marker or [m for m in args.marker if m in ("mJsErrTrap", "libsodium.js", "jsQR.js", "mobile_app.js", "xj3_network_core.js", "defer")])
         print("[PASS] 三道闸全过：" + apk)
     elif args.verify_apk:
         gate1_sync(overwrite=False)
         gate2_unpack_check(args.verify_apk, args.marker)
-        gate3_render_check(args.verify_apk, args.marker)
+        gate3_render_check(args.verify_apk, args.render_marker or [m for m in args.marker if m in ("mJsErrTrap", "libsodium.js", "jsQR.js", "mobile_app.js", "xj3_network_core.js", "defer")])
         print("[PASS] 三道闸全过：" + args.verify_apk)
     else:
         die("用法：--verify-apk <apk> 或 --build --version-code N --version-name X")

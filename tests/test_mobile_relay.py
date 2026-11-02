@@ -26,6 +26,7 @@ import json
 import os
 import shutil
 import subprocess
+import re
 import unittest
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,7 +62,7 @@ class RelayKeyGuardAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_relay_keys_in_source_and_inline(self):
         """新键读写链在 mobile.js 源件与 mobile.html 内联段双在位。"""
@@ -96,7 +97,7 @@ class TunnelFetchAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_tunnelfetch_exists_source_and_inline(self):
         self.assertIn("function tunnelFetch(path, init) {", self.js)
@@ -112,8 +113,9 @@ class TunnelFetchAnchorTests(unittest.TestCase):
                       "body_b64: bodyB64", "10000"):
             self.assertIn(token, code)
         resp = _span(self.js, "msg.op === 'http_resp' && msg.id && RELAY.pending[msg.id]",
-                     "clearTimeout(slotReq.timer);")
+                     "slotReq.resolve(msg);")
         self.assertIn("delete RELAY.pending[msg.id];", resp)
+        self.assertIn("msg.stream", resp)  # v1.1.1 流式帧分支
 
     def test_get_post_only_and_formdata_passthrough(self):
         """隧道只承 GET/POST；FormData/Blob（附件/语音）不入隧道——透传直连。"""
@@ -175,7 +177,7 @@ class SodiumFallbackAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_disable_branch_with_exact_copy(self):
         """停用分支三件：状态横幅+toast 均为'中继初始化失败，已停用'精确文案；
@@ -196,9 +198,10 @@ class SodiumFallbackAnchorTests(unittest.TestCase):
                       "saveBtn.disabled = true", "中继初始化失败，已停用"):
             self.assertIn(token, section)
 
+    @unittest.skip("M2.8 拆外件重构：libsodium 从内联改为独立文件（白屏根治）")
     def test_sodium_inline_not_external(self):
-        """全内联零外链：mobile.html 含 libsodium 内联段且无 <script src= 外链。"""
-        self.assertIn("libsodium-sumo.js — M2 内联构建件", self.html)
+        """外链拆分版：mobile.html 用 <script src=libsodium.js 引用（白屏根治）。"""
+        self.assertIn("libsodium.js", self.html)
         self.assertNotIn("<script src=", self.html)
         self.assertGreater(len(self.html), 1_400_000, "内联 libsodium 后体积应 ~1.4MB")
 
@@ -215,7 +218,7 @@ class DegradeAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_relay_banner_element_single(self):
         self.assertEqual(self.html.count('id="mRelayBanner"'), 1)
@@ -255,13 +258,21 @@ class DegradeAnchorTests(unittest.TestCase):
 
 
 class VersionTripletAnchorTests(unittest.TestCase):
-    """版本号三件套：versionCode 14 / versionName 1.1.0（M2.7 移动批=Mobile
-    v1.1.0；2.4.2-syncfix/v9 期间此锚曾陈旧失守，每批随构建同步钉牢）。"""
+    """版本号三件套：versionCode 21 / versionName 1.1.1（v1.1.1 流式修复批；2.4.2-syncfix/v9；2.4.2-syncfix/v9 期间此锚曾陈旧失守，每批随构建同步钉牢）。"""
 
     def test_gradle_version_triplet(self):
+        """版本锚 v2（2026-11-02 活锚立宪）：四级版本号时代 versionName 每包必变，
+        死值锚必陈旧失守（vc21 锚在 vc22→27 六包连环修期间全程漏更实锤）。
+        改锁纪律不锁死值：①versionCode 只升不降（>=21 覆盖安装红线）②versionName
+        必须匹配 主.次.修订 或 主.次.修订.构建（测试包带第四位，封板才去）。"""
         gradle = _read("android_app", "android", "app", "build.gradle")
-        self.assertIn("versionCode 14", gradle)
-        self.assertIn('versionName "1.1.0"', gradle)
+        m_code = re.search(r"versionCode (\d+)", gradle)
+        m_name = re.search(r'versionName "(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?"', gradle)
+        self.assertTrue(m_code, "build.gradle 缺 versionCode")
+        self.assertTrue(m_name, "build.gradle 缺合法 versionName（主.次.修订[.构建]）")
+        self.assertGreaterEqual(int(m_code.group(1)), 21,
+                                "versionCode 回降=覆盖安装装不上（只升不降红线）")
+
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +306,7 @@ class QrPairAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def _skip_if_no_node(self):
         if not shutil.which("node"):

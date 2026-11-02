@@ -64,7 +64,7 @@ class BaseMigrationAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_migration_chain_in_source_and_inline(self):
         """迁移链在 mobile.js 源件与 mobile.html 内联段双在位（三处同步纪律：
@@ -102,7 +102,7 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _read("mobile.js")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_linkcheck_empty_base_guard(self):
         """linkCheck 空基址守卫（语句形态）：守卫分支内无任何请求语句，

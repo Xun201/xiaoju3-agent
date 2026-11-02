@@ -7488,6 +7488,13 @@ var qrcode = function() {
         relayCodeWrap.style.cssText = 'display:flex;flex-direction:column;'
             + 'align-items:center;';
         relayCodeWrap.appendChild(relayCodeBox);
+        // M2.8 急修①：60s 倒计时行（码在云端 TTL 300s 但 UI 显示 60s 窗口
+        // 提示紧迫感，归零自动刷新新码——队长真机截图实锤死数字无倒计时）
+        const relayCountdown = document.createElement('div');
+        relayCountdown.style.cssText = 'font-size:13px;color:#6b7280;'
+            + 'font-variant-numeric:tabular-nums;margin-top:2px;';
+        relayCountdown.textContent = '';
+        relayCodeWrap.appendChild(relayCountdown);
         relayCodeWrap.appendChild(relayCodeRefreshBtn);
         const relayBox = document.createElement('div');
         relayBox.style.cssText = 'margin:14px auto 0;width:320px;'; /* M2.3: 240→320px 模块物理尺寸+33% */
@@ -7507,6 +7514,7 @@ var qrcode = function() {
                 clearInterval(relayRefreshTimer);
                 relayRefreshTimer = null;
             }
+            stopPairCountdown();   // M2.8：关弹窗清倒计时
             overlay.remove();
         }
         doneBtn.addEventListener('click', closePairModal);
@@ -7550,14 +7558,42 @@ var qrcode = function() {
         // ② 公网中继码：/api/relay/pairing → xj3relay 载荷 JSON 码 + 6 位配对码
         // M2.4: pair_code 由后端 POST 云端 /pair 暂存（TTL 300s 一次性消费），
         // 前端只显示不打云；QR 载荷剥离 pair_code 保持契约 v1 七字段同构。
+        // M2.8 急修①：60s 倒计时引擎——renderRelayPairCode 成功出码时启动，
+        // 每秒递减，归零自动调 loadRelayPair 换新码；弹窗关/手动刷新时清零。
+        let pairCountdownTimer = null;
+        function startPairCountdown() {
+            if (pairCountdownTimer !== null) { clearInterval(pairCountdownTimer); }
+            let sec = 60;
+            relayCountdown.textContent = '有效期剩余 ' + sec + ' 秒';
+            pairCountdownTimer = setInterval(function () {
+                sec -= 1;
+                if (sec <= 0) {
+                    clearInterval(pairCountdownTimer);
+                    pairCountdownTimer = null;
+                    relayCountdown.textContent = '正在刷新新码…';
+                    loadRelayPair();   // 归零自动换码
+                    return;
+                }
+                relayCountdown.textContent = '有效期剩余 ' + sec + ' 秒';
+                relayCountdown.style.color = sec <= 10 ? '#ef4444' : '#6b7280';
+            }, 1000);
+        }
+        function stopPairCountdown() {
+            if (pairCountdownTimer !== null) {
+                clearInterval(pairCountdownTimer);
+                pairCountdownTimer = null;
+            }
+            relayCountdown.textContent = '';
+        }
         function renderRelayPairCode(code) {
             if (code && /^\d{6}$/.test(code)) {
                 relayCodeBox.textContent = code;
                 relayCodeBox.style.fontSize = '64px';
                 relayCodeBox.style.letterSpacing = '10px';
                 relayCodeBox.style.opacity = '1';
+                startPairCountdown();   // M2.8：出码即倒数 60s
             } else {
-                // 云端暂存不可用 → 降级提示（二维码照旧可用，不阻塞）
+                stopPairCountdown();
                 relayCodeBox.textContent = '云端暂不可用';
                 relayCodeBox.style.fontSize = '15px';
                 relayCodeBox.style.letterSpacing = '2px';
@@ -7587,9 +7623,13 @@ var qrcode = function() {
                 });
         }
         loadRelayPair();   // 开弹窗即拉一次
-        relayCodeRefreshBtn.addEventListener('click', loadRelayPair);   // 点按刷新
-        // 每 5 分钟自动刷新（与云端 TTL 300s 同步——码过期前 UI 先换新码）
-        relayRefreshTimer = setInterval(loadRelayPair, 5 * 60 * 1000);
+        relayCodeRefreshBtn.addEventListener('click', function () {
+            stopPairCountdown();   // 手动刷新清旧倒计时
+            loadRelayPair();
+        });
+        // M2.8：改为 90s 兜底自动刷新（60s 倒计时归零自刷新为主，
+        // 此定时器防倒计时引擎万一挂掉的二线保险；云端 TTL=300s）
+        relayRefreshTimer = setInterval(loadRelayPair, 90 * 1000);
     }
 
     function buildToolCard(title, hint, onClick) {

@@ -28,6 +28,7 @@ import json
 import os
 import threading
 import time
+import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -293,7 +294,7 @@ class FakeRelay:
         from aiohttp import WSMsgType
         reasm = tunnel_client.Reassembler()
         deadline = time.monotonic() + 25
-        while len(self.responses) < len(ops) and time.monotonic() < deadline:
+        while len([r for r in self.responses.values() if "_chunks" not in r]) < len(ops) and time.monotonic() < deadline:
             try:
                 msg = await ws.receive(timeout=2.0)
             except asyncio.TimeoutError:
@@ -312,7 +313,22 @@ class FakeRelay:
                                            bool(f.get("final")), frag)
             if status == "complete":
                 resp = json.loads(assembled.decode("utf-8"))
-                self.responses[resp.get("id")] = resp
+                # 流式帧序列（2026-11-01 桥升级）：同 id 多帧按 chunk 聚合，
+                # final 帧到齐才视为完整响应（旧单帧无 stream 标记直接收）
+                rid = resp.get("id")
+                if resp.get("stream"):
+                    acc = self.responses.get(rid)
+                    if acc is None:
+                        acc = {"op": "http_resp", "id": rid,
+                               "status": resp.get("status"), "_chunks": []}
+                        self.responses[rid] = acc
+                    if resp.get("chunk_b64"):
+                        acc["_chunks"].append(resp["chunk_b64"])
+                    if resp.get("final"):
+                        raw = b"".join(base64.b64decode(c) for c in acc.pop("_chunks"))
+                        acc["body_b64"] = base64.b64encode(raw).decode("ascii")
+                else:
+                    self.responses[rid] = resp
         # 8) 校验三响应
         r1, r2, r3 = (self.responses.get(k) for k in ("req-1", "req-2", "req-3"))
         checks = []
@@ -603,7 +619,12 @@ def test_thread_isolation_dead_port(tmp_path, mock_5003, stop_tunnel_after):
 
 # ==================== A10 缺省关门 ====================
 
-def test_disabled_by_default(tmp_path, mock_5003):
+def test_disabled_by_default(tmp_path, mock_5003, monkeypatch):
+    # 2026-11-02 隔离修正：_load_env 会 setdefault 读真身生产 .env——
+    # 生产机开了 XIAOJU3_TUNNEL_ENABLED=1 后，本测试的"缺省关"假设被本机
+    # 配置污染（env.pop 后又被 .env 兜底捞回）。钉 _PROD_ENV 到不存在的
+    # 临时路径=测试只受自己传的 env 支配，与部署机配置彻底解耦。
+    monkeypatch.setattr(tunnel_client, "_PROD_ENV", str(tmp_path / "no_such_prod.env"))
     env = _tunnel_env(tmp_path, "ws://127.0.0.1:9", mock_5003.base)
     env.pop("XIAOJU3_TUNNEL_ENABLED")
     t0 = time.monotonic()
@@ -616,3 +637,83 @@ def test_disabled_by_default(tmp_path, mock_5003):
     env2["XIAOJU3_TUNNEL_SECRET"] = str(tmp_path / "missing.key")
     assert tunnel_client.start_background(env2) is False
     assert not tunnel_client.is_running()
+
+
+class StreamBridgeTests(unittest.TestCase):
+    """流式桥锚（2026-11-01 思维链逐字直出修复）：多帧 op:http_resp 有序回投。"""
+
+    def test_stream_bridge_emits_chunk_frames_in_order(self):
+        """SSE 上游分 3 次 flush -> 桥回投 首帧+3 数据帧+收口帧，顺序与内容逐块对应。"""
+        import asyncio
+
+        async def run():
+            import tunnel_client as tc
+            from aiohttp import web
+
+            events = []
+
+            async def sse(request):
+                resp = web.StreamResponse()
+                resp.headers["Content-Type"] = "text/event-stream"
+                await resp.prepare(request)
+                for i in range(3):
+                    await resp.write(f"event: think\ndata: {{\"delta\": \"块{i}\"}}\n\n".encode())
+                    await asyncio.sleep(0.05)
+                return resp
+
+            app = web.Application()
+            app.router.add_get("/sse", sse)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            port = runner.addresses[0][1]
+
+            import aiohttp
+            sent = []
+
+            async def send_op(obj):
+                sent.append(obj)
+
+            async with aiohttp.ClientSession() as sess:
+                await tc.handle_http_op_stream(
+                    {"op": "http", "id": "t1", "method": "GET", "path": "/sse",
+                     "body_b64": ""},
+                    f"http://127.0.0.1:{port}", 5.0, sess, send_op)
+            await runner.cleanup()
+
+            self.assertGreaterEqual(len(sent), 5)               # 首帧+3 数据+收口
+            self.assertTrue(sent[0].get("stream"))
+            self.assertEqual(sent[0].get("final"), False)
+            self.assertEqual(sent[0].get("chunk_b64"), "")      # 首帧无数据
+            bodies = "".join(
+                __import__("base64").b64decode(f["chunk_b64"]).decode("utf-8", "replace")
+                for f in sent if f.get("chunk_b64"))
+            for i in range(3):
+                self.assertIn(f"块{i}", bodies)                  # 内容完整有序
+            self.assertEqual(sent[-1].get("final"), True)        # 收口帧
+            self.assertEqual(sent[-1].get("chunk_b64"), "")
+
+        asyncio.run(run())
+
+    def test_stream_bridge_error_falls_back_single_frame(self):
+        """上游不可达 -> 回落 status=0 单帧（绝不抛）。"""
+        import asyncio
+
+        async def run():
+            import tunnel_client as tc
+            import aiohttp
+            sent = []
+
+            async def send_op(obj):
+                sent.append(obj)
+
+            async with aiohttp.ClientSession() as sess:
+                await tc.handle_http_op_stream(
+                    {"op": "http", "id": "t2", "method": "GET",
+                     "path": "/x", "body_b64": ""},
+                    "http://127.0.0.1:1", 0.5, sess, send_op)
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0].get("status"), 0)
+
+        asyncio.run(run())

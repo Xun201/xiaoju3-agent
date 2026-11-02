@@ -313,6 +313,66 @@ async def handle_http_op(op, local_base, timeout, session):
         return build_error_resp(rid, repr(e))
 
 
+# 流式桥参数（对齐手机端 SSE 看门狗 30/90/190s 三档的顶档）
+STREAM_SOCK_READ_SEC = 190.0
+STREAM_CHUNK_BYTES = 4096
+
+
+async def handle_http_op_stream(op, local_base, first_timeout, session, send_op):
+    """流式桥（2026-11-01 思维链逐字直出修复）：op:http -> 多帧 op:http_resp。
+
+    旧行为（handle_http_op 保留供兼容/测试）把整个响应攒齐一帧回投——SSE
+    流经隧道被拍成整块，思维链失去逐字效果（队长真机实锤）。新行为：
+      首帧   {op:http_resp, id, status, stream:true, chunk_b64:"", final:false}
+      数据帧 {op:http_resp, id, status, chunk_b64:<块>, final:false}（4KB/块，
+             上游每 flush 一次即回投一次）
+      收口帧 {op:http_resp, id, status, chunk_b64:"", final:true}
+    超时：连接/首字节受 first_timeout；进入流后 sock_read=STREAM_SOCK_READ_SEC。
+    send_op：异步回调（加密分片回投），失败自兜 status=0 单帧，绝不抛。"""
+    rid = op.get("id")
+    if not isinstance(rid, str) or not rid:
+        await send_op(build_error_resp(None, "missing id"))
+        return
+    method = (op.get("method") or "GET").upper()
+    if method not in ("GET", "POST"):
+        await send_op(build_error_resp(rid, f"unsupported method {method!r}"))
+        return
+    path = op.get("path")
+    if not isinstance(path, str) or not path.startswith("/"):
+        await send_op(build_error_resp(rid, f"bad path {path!r}"))
+        return
+    body_b64 = op.get("body_b64") or ""
+    try:
+        body = base64.b64decode(body_b64) if body_b64 else b""
+    except (ValueError, TypeError):
+        await send_op(build_error_resp(rid, "bad body_b64"))
+        return
+    url = local_base + path
+    try:
+        import aiohttp   # 延迟导入：工作线程/测试事件循环内装载
+        headers = {RELAY_VIA_HEADER: RELAY_VIA_VALUE}
+        if method == "POST" and body:
+            headers["Content-Type"] = "application/json"
+        timeout_cfg = aiohttp.ClientTimeout(total=None,
+                                            connect=first_timeout,
+                                            sock_read=STREAM_SOCK_READ_SEC)
+        async with session.request(method, url, data=body if method == "POST" else None,
+                                   headers=headers, timeout=timeout_cfg) as resp:
+            status = int(resp.status)
+            await send_op({"op": "http_resp", "id": rid, "status": status,
+                           "stream": True, "chunk_b64": "", "final": False})
+            async for chunk in resp.content.iter_chunked(STREAM_CHUNK_BYTES):
+                if chunk:
+                    await send_op({"op": "http_resp", "id": rid, "status": status,
+                                   "stream": True,
+                                   "chunk_b64": base64.b64encode(chunk).decode("ascii"),
+                                   "final": False})
+            await send_op({"op": "http_resp", "id": rid, "status": status,
+                           "stream": True, "chunk_b64": "", "final": True})
+    except Exception as e:
+        await send_op(build_error_resp(rid, repr(e)))
+
+
 def dispatch_plain_payload(plaintext):
     """重组完成的明文 -> op dict；非 JSON/非 http op 返回 (None, 原因)。"""
     try:
@@ -475,19 +535,16 @@ async def _client_loop(cfg, stop_event):
 
 
 async def _on_assembled(sess, state, sender, assembled, send_lock, ws, cfg):
-    """重组完成的明文 -> op:http -> 本地桥接 -> op:http_resp 加密分片回投。
-    独立任务执行（不阻塞接收循环）；任何异常自兜（红线：绝不向主进程抛）。"""
-    try:
-        op, why = dispatch_plain_payload(assembled)
-        if op is None:
-            _log(f"丢弃无法派发的载荷: {why}")
-            return
-        resp = await handle_http_op(op, cfg.local_base, cfg.local_timeout, sess)
+    """重组完成的明文 -> op:http -> 流式桥 -> 加密分片回投。
+    独立任务执行（不阻塞接收循环）；任何异常自兜（红线：绝不向主进程抛）。
+    2026-11-01：切换 handle_http_op_stream（SSE 逐块回投，思维链逐字直出）。"""
+    async def send_op(obj):
+        """加密分片回投回调：一个完整 op 帧自动按 relay_data 分片发出。"""
         if state["session_key"] is None:
-            _log("回投前会话密钥已失效（对端重连中），丢弃本响应")
+            _log("回投前会话密钥已失效（对端重连中），丢弃本帧")
             return
         mid = uuid.uuid4().hex[:12]
-        plaintext = encode_frame(resp).encode("utf-8")
+        plaintext = encode_frame(obj).encode("utf-8")
         frags = fragment_payload(plaintext)
         for seq, frag in enumerate(frags):
             data = base64.b64encode(frame_encrypt(state["session_key"], frag)).decode("ascii")
@@ -495,8 +552,13 @@ async def _on_assembled(sess, state, sender, assembled, send_lock, ws, cfg):
                 await ws.send_str(encode_frame(
                     {"type": "relay_data", "to": sender, "data": data,
                      "seq": seq, "final": seq == len(frags) - 1, "mid": mid}))
-        _log(f"op 桥接完成 id={op.get('id')!r} status={resp.get('status')} "
-             f"{len(plaintext)}B 回投 {len(frags)} 片")
+    try:
+        op, why = dispatch_plain_payload(assembled)
+        if op is None:
+            _log(f"丢弃无法派发的载荷: {why}")
+            return
+        await handle_http_op_stream(op, cfg.local_base, cfg.local_timeout, sess, send_op)
+        _log(f"op 流式桥完成 id={op.get('id')!r}")
     except Exception as e:
         _log(f"op 处理异常(已兜住): {e!r}")
 

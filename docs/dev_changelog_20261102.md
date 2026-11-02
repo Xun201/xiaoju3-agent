@@ -67,3 +67,35 @@
 1. 队长双击 morning_boot.bat → 全服务拉起
 2. 装 v1.2.1.6 → 配对 → 看 vConsole [history] 日志定案渲染问题
 3. 验收通过 → 封板 v1.2.1 正式版
+
+---
+
+## 晨间事故批：手机 key=no 白屏→隧道随生产自启+等待态 UX（v1.2.1.7/vc27，2026-11-02 09:2x-09:5x）
+
+### 讨论背景
+队长晨间真机 vConsole 截图糊脸：`Error: 隧道未就绪 (ws=open key=no) : /api/history`——手机 WS 已连云端信令，但等不到 PC 的加密密钥，tunnelFetch 前置拒绝拉历史。Error 栈实锤触发链：2s 强刷(1388)→loadHistory(2325)→window.fetch 包装(1317)→tunnelFetch 前置检查(1200)。
+
+### 根因（两层）
+1. **主因**：PC 早重启后隧道零自启——tunnel_run.bat 与 tunnel_watchdog.py 均未注册开机自启；dashboard 内置隧道挂钩（XIAOJU3_TUNNEL_ENABLED）缺省关且生产 .env 未配；morning_boot.bat 需人工双击未执行。手机对云端挥手，PC 根本不在线。
+2. **放大器**：v1.2.1.6「catch 绝不静默」把等待期的隧道未就绪异常以 Error 糊进 vConsole。
+
+### 候选对比与拍板
+- 自启方案对比：A. 生产 .env 开内置挂钩（隧道随生产进程生灭，产品级，exe 11-01 18:18 构建已含挂钩）vs B. HKCU Run 注册 watchdog+bat（本机特调味，bat/路径硬编码脆）。**拍板 A**。
+- 单一所有者判定：云端 server.py:41「重复 device_id 注册=顶掉旧连接(4001)」→进程内+外置双客户端必互踢震荡→**外置 watchdog+bat 退役**（进程内线程自带重连退避，本身就是 watchdog）。
+- 隧道生命周期⊆生产生命周期是正确架构：生产死了隧道无意义（5003 没人应答）。
+
+### 落地
+1. 生产 `F:\XUNandxiaoju3\xiaoju3_data\.env` 追加 TUNNEL 七键（备份 .bak-20261102-tunnelauto；identity 指仓库既有文件保 fp=478985f0-ROTATED 连续性）
+2. mobile_app.js 五刀：loadHistory 等密钥早退（info）+catch 区分隧道未就绪（warn 不 error）+三处横幅统一「正在等待电脑下发密钥…」
+3. 版本锚活锚化：vc21 死值锚（两处）在 vc22→27 期间全程漏更→改「只升不降>=21+四级格式」活锚
+4. test_disabled_by_default 隔离修正：钉 _PROD_ENV 到临时路径（生产机开 ENABLED 后 .env 兜底捞回 popped 键的污染实锤）
+5. v1.2.1.7/vc27 三道闸出厂→交付中心（SHA 4c49ada00fb0530497bba217b0fea69687da02c1dfc2a9b96e919c7906c8aca4）
+
+### 验证
+生产重启后 netstat ESTABLISHED 属主=xiaoju3.exe PID3476；云端 `/api/online?account_id=xiaoju` 实抓 PC-XIAOJU connected_at=09:34:18；run_secure_e2e 21 PASS/0 FAIL；APK 解包 grep 新文案 4+1 处；全仓 3180 passed/13 skipped/0 failed（skipped 5→13 为环境相关，封板门再核）。
+
+### 坑（新入）
+- 🔴 **printf 追加 .env=反斜杠葬场**：`\relay` 的 `\r` 被解释成回车，路径行全毁（`_delay`/TAB 乱码实锤）——写含反斜杠路径的配置必须 Write 工具/heredoc 纯文本，禁 printf 格式串。
+- 🔴 **管道吃退出码**：`pytest | tail` 的退出码是 tail 的——构建/测试判成败必须看输出里的 passed/failed 原文，不能信管道退出码。
+- 🔴 **测试环境耦合**：_load_env 类「os.environ+真身配置文件兜底」设计会让测试被部署机配置打穿——涉 config 文件的测试必须钉住配置路径。
+- P3 记账：run_secure_e2e.py render_png 在 Py3.14 下 r.stdout=None（PNG 证据生成挂，协议链无恙）；client_mock 被 M2.7 V3 token 方案拒（/api/online 已替代观察用途）。

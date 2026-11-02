@@ -849,6 +849,19 @@
     }
     function relayUsable() { return !!(RELAY.on && RELAY.state === 'up' && RELAY.ws); }
 
+    /* M2.8 急修③：主机验证——relayUsable（WS 连上+wave_ack）≠PC 隧道真通。
+     * 中继状态升 'up' 时发一次 tunnelFetch /api/health：200→hostVerified=true
+     * （状态行才说"已连接"）；非 200/超时→hostVerified=false（"等待主机验证"）。
+     * 30s 周期重验（PC 隧道可能中途下线/恢复），状态面板渲染即时刷新。 */
+    function relayVerifyHost() {
+        if (!relayUsable()) { RELAY.hostVerified = false; return; }
+        tunnelFetch('/api/health', { method: 'GET' }).then(function (r) {
+            RELAY.hostVerified = !!(r && r.ok);
+        }).catch(function () {
+            RELAY.hostVerified = false;
+        });
+    }
+
     function relayBanner(text) {
         /* 独立降级横幅（#mRelayBanner，mobile.html 静态节点）：与连接横幅
          * 分工——连接横幅管主机可达性，本横幅只管中继隧道状态。 */
@@ -992,8 +1005,10 @@
                 wsSend({ type: 'signal', to: RELAY.peerId, signal_type: 'key_delivery',
                          payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
                 RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
+                RELAY.hostVerified = false;   /* M2.8③：先标未验证，探活过才升 */
                 relayBanner('');
                 toast('中继隧道已建立（端到端加密）');
+                relayVerifyHost();            /* M2.8③：立即探 PC 主机真通性 */
                 linkCheck();          /* 隧道就绪立即探活（升 l2 全面板） */
                 loadHistory();        /* 隧道就绪补拉历史（硬前置③：历史必经隧道） */
                 flushDrafts();        /* 隧道恢复=网络恢复，补发草稿箱 */
@@ -1093,9 +1108,37 @@
         try { msg = JSON.parse(text); } catch (e) { return; }
         if (msg && msg.op === 'http_resp' && msg.id && RELAY.pending[msg.id]) {
             var slotReq = RELAY.pending[msg.id];
-            delete RELAY.pending[msg.id];
-            clearTimeout(slotReq.timer);
-            slotReq.resolve(msg);
+            if (msg.stream) {
+                /* 流式帧序列（2026-11-01 思维链逐字直出修复：PC 桥逐块回投） */
+                var chunkBytes = new Uint8Array(0);
+                try { chunkBytes = msg.chunk_b64 ? b64ToU8(msg.chunk_b64) : new Uint8Array(0); }
+                catch (e) { chunkBytes = new Uint8Array(0); }
+                clearTimeout(slotReq.timer);
+                /* 空闲看门狗：每 chunk 到达即重置 190s（对齐 PC 流式桥顶档） */
+                slotReq.timer = setTimeout(function () {
+                    if (slotReq.streamCtl) { try { slotReq.streamCtl.close(); } catch (e2) {} }
+                    delete RELAY.pending[msg.id];
+                }, 190000);
+                if (!slotReq.streamStarted) {
+                    slotReq.streamStarted = true;
+                    slotReq.textParts = [];
+                    slotReq.resolve(tunnelStreamResponse(msg, slotReq));
+                }
+                if (msg.final) {
+                    clearTimeout(slotReq.timer);
+                    try { slotReq.streamCtl.close(); } catch (e3) {}
+                    slotReq.streamDone = true;
+                    delete RELAY.pending[msg.id];
+                } else if (chunkBytes.length) {
+                    slotReq.textParts.push(chunkBytes);
+                    try { slotReq.streamCtl.enqueue(chunkBytes); } catch (e4) {}
+                }
+            } else {
+                /* 旧式单帧（错误响应/非流式 PC 端兼容） */
+                delete RELAY.pending[msg.id];
+                clearTimeout(slotReq.timer);
+                slotReq.resolve(msg);
+            }
         }
     }
 
@@ -1129,10 +1172,41 @@
         var url = (BASE || '') + path;
         return window.__xj3NativeFetch(url, init);
     }
+    function tunnelStreamResponse(firstFrame, slotReq) {
+        /* 流式 Response 替身（2026-11-01）：body.getReader() 返回真 ReadableStream
+         * ——chunk 帧到达即 enqueue，chatStream 的 reader 逐块拿到，思维链恢复
+         * 逐字直出。text()/json() 聚合全文（流关闭后可读，兼容非 reader 消费者）。 */
+        var status = firstFrame.status;
+        var ctl = null;
+        var stream = new ReadableStream({
+            start: function (controller) { ctl = controller; slotReq.streamCtl = ctl; }
+        });
+        return {
+            ok: status >= 200 && status < 300,
+            status: status,
+            url: '(relay-tunnel)stream/' + (firstFrame.id || ''),
+            text: function () {
+                return new Promise(function (resolve) {
+                    var wait = setInterval(function () {
+                        if (slotReq.streamDone) {
+                            clearInterval(wait);
+                            var all = slotReq.textParts || [];
+                            var n = 0, i;
+                            for (i = 0; i < all.length; i++) { n += all[i].length; }
+                            var merged = new Uint8Array(n), off = 0;
+                            for (i = 0; i < all.length; i++) { merged.set(all[i], off); off += all[i].length; }
+                            resolve(new TextDecoder().decode(merged));
+                        }
+                    }, 80);
+                });
+            },
+            json: function () {
+                return this.text().then(function (t) { return JSON.parse(t); });
+            },
+            body: { getReader: function () { return stream.getReader(); } }
+        };
+    }
     function tunnelResponse(msg) {
-        /* Response 替身：ok/status/json()/text()/body.getReader()（chatStream
-         * 流式解析按整段单 chunk 供帧——隧道为请求-响应型，SSE 逐帧变一次性，
-         * 渲染管线不动）。 */
         var bytes = new Uint8Array(0);
         try { bytes = msg.body_b64 ? b64ToU8(msg.body_b64) : new Uint8Array(0); }
         catch (e) { bytes = new Uint8Array(0); }
@@ -1237,6 +1311,7 @@
             if (RELAY.ws && RELAY.ws.readyState === 1) {
                 wsSend({ type: 'ping', ts: Date.now() / 1000 });
             }
+            relayVerifyHost();   /* M2.8③：每 30s 复验主机真通性（PC 可中途下线） */
         }, PHONE_PING_MS);
     }
     function phonePingNow() {                  /* 验收/调试钩子：立即发一次 ping */
@@ -1405,7 +1480,14 @@
     function relayStatusText() {
         if (!RELAY.on) { return '未启用（局域网/同源直连）'; }
         if (RELAY.sodiumOk === false) { return '初始化失败，已停用'; }
-        if (relayUsable()) { return '已连接（端到端加密：SealedBox+XChaCha20）'; }
+        if (relayUsable()) {
+            /* M2.8 急修③：假阳性根治——WS 连上+wave_ack≠PC 隧道真通。op:http
+             * 探活（tunnelFetch /api/health）成功才升"已连接"；否则只说
+             * "已连中继，等待主机验证"（队长真机截图实锤显示已连但实际不通）。 */
+            return RELAY.hostVerified
+                ? '已连接（端到端加密：SealedBox+XChaCha20）'
+                : '已连接中继，等待主机验证…';
+        }
         if (RELAY.degraded) { return '中继不可达（已回退直连，30s 自动重连）'; }
         return '正在建立加密隧道…';
     }
@@ -1434,7 +1516,10 @@
         }
         var url = pairCodeUrl(c, relayAddr);
         return fetch(url, { method: 'GET' }).then(function (r) {
-            if (r.status !== 200) { return { ok: false, reason: 'notfound', status: r.status, url: url }; }
+            if (r.status !== 200) {
+                return { ok: false, reason: r.status === 404 ? 'notfound' : 'server',
+                         status: r.status, url: url };
+            }
             return r.json().then(function (doc) {
                 if (!adoptRelayPayload(JSON.stringify(doc))) {
                     return { ok: false, reason: 'badpayload', url: url };
@@ -1535,7 +1620,14 @@
                 if (r.ok) { return; }   /* adopt 已 toast，0.8s 后整体重生 */
                 pairBtn.disabled = false;
                 pairBtn.textContent = '连接';
-                pairHint.textContent = '配对码无效或已过期，请刷新电脑上的码';
+                /* M2.8④：错误分类（网络不通≠码过期，人话分开） */
+                if (r.reason === 'network') {
+                    pairHint.textContent = '无法连接中继服务器，请检查网络或稍后重试';
+                } else if (r.reason === 'notfound') {
+                    pairHint.textContent = '配对码无效或已过期——请看电脑上的倒计时，在有效期内输入';
+                } else {
+                    pairHint.textContent = '配对失败（' + (r.reason || '未知') + '），请刷新电脑上的码';
+                }
                 pairHint.style.display = '';
             });
         }
@@ -2794,7 +2886,7 @@
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
      * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
      * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v1.1.0';
+    var APP_VERSION = 'Mobile v1.1.2';
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })

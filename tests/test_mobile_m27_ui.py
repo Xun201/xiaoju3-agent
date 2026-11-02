@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""M2.7 移动批回归锚（Mobile v1.1.0，2026-11-01）：九特性语句形态锚 +
+"""M2.7 移动批回归锚（Mobile v1.1.2，2026-11-01）：九特性语句形态锚 +
 内联段同步锚。锚定对象：mobile.js / mobile.css 源件 + mobile.html 内联段
 （三处同步纪律：APK 执行内联版，内联缺=修复没进包）。
 
@@ -13,7 +13,7 @@
   ⑦ todos 写请求带 ts（POST body ts / DELETE ?ts=，LWW 防覆盖）
   ⑧ 思维链真流式直出（流式期零占位结构；详锚在 test_mobile_m25_ui.py）
   ⑨ 配对码行修复（输入框 flex:1+连接钮 width:80px;flex-shrink:0）
-  ⑩ 版本治理（APP_VERSION='Mobile v1.1.0' 关于页展示）
+  ⑩ 版本治理（APP_VERSION='Mobile v1.1.2' 关于页展示）
 """
 import os
 import unittest
@@ -46,7 +46,7 @@ class M27SourceBase(unittest.TestCase):
     def setUpClass(cls):
         cls.js = _read("mobile.js")
         cls.css = _read("mobile.css")
-        cls.html = _read("mobile.html")
+        cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
 
 # ---------------------------------------------------------------------------
@@ -296,9 +296,9 @@ class PairRowAndVersionAnchorTests(M27SourceBase):
         self.assertNotIn("'flex:none;font-weight:600;'", self.js)
 
     def test_app_version_display(self):
-        """锚⑩：APP_VERSION='Mobile v1.1.0'（UI 只展示清晰大版本）关于页
+        """锚⑩：APP_VERSION='Mobile v1.1.2'（UI 只展示清晰大版本）关于页
         双路径展示（在线/离线兜底）。"""
-        self.assertIn("var APP_VERSION = 'Mobile v1.1.0';", self.js)
+        self.assertIn("var APP_VERSION = 'Mobile v1.1.2';", self.js)
         about = _span(self.js, "function renderAboutPanel(body) {", "/* ==================== 6.6")
         self.assertEqual(about.count("'App 版本：' + APP_VERSION"), 2)
 

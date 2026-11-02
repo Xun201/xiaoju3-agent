@@ -1014,7 +1014,7 @@
                 /* 中继可达但 PC 不在线：等 presence 上线事件再招手——不是
                  * 降级态（ws 活着，degraded=false，横幅文案=等待而非不可达）。 */
                 RELAY.state = 'down';
-                relayBanner('中继已连接，等待电脑端上线…');
+                relayBanner('中继已连接，正在等待电脑上线并下发密钥…');
             }
             return;
         }
@@ -1091,7 +1091,7 @@
         clearTimeout(RELAY.waveTimer);
         RELAY.waveTimer = setTimeout(function () {
             if (RELAY.on && RELAY.state !== 'up' && RELAY.ws) {
-                relayBanner('正在等待电脑上线…（电脑端小橘需保持运行）');
+                relayBanner('正在等待电脑下发密钥…（电脑端小橘需保持运行）');
                 relayWaveTo(peer);   /* 持续重招，不限次数 */
             }
         }, 5000);
@@ -2094,7 +2094,7 @@
                     ? '中继初始化失败，已停用——可关闭中继走局域网直连'
                     : (RELAY.degraded
                         ? '中继不可达：已回退直连模式，恢复后自动重连'
-                        : '中继模式：正在建立加密隧道…'));
+                        : '中继模式：正在等待电脑下发密钥…'));
             return;
         }
         if (!BASE && inApk()) {
@@ -2318,6 +2318,14 @@
     function loadHistory() {
         if (historyLoaded || historyLoading) { return; }
         if (!BASE && inApk() && !RELAY.on) { return; }
+        /* M2.10.7 队长令（晨间 key=no 白屏案）：等密钥≠错误——中继已连但
+         * 会话密钥未到（电脑端离线/握手未完成），此刻拉历史必被 tunnelFetch
+         * 前置检查拒绝并往 vConsole 糊 Error。握手完成（wave_ack 处理器）
+         * 会自动补拉历史，这里静默等待即可。 */
+        if (RELAY.on && !RELAY.sessionKey) {
+            console.info('[history] 等待电脑下发密钥——握手完成后自动补拉聊天记录');
+            return;
+        }
         /* M2.10.2 队长令：历史渲染与探活彻底解绑——不等 health 结果，
          * 直接 fire-and-forget 发 history 请求，拿到 200 立刻渲染 DOM。 */
         historyLoading = true;
@@ -2362,8 +2370,15 @@
             })
             .catch(function (err) {
                 historyLoading = false;
+                var em = err && err.message ? err.message : String(err);
+                if (em.indexOf('隧道未就绪') >= 0) {
+                    /* M2.10.7：等待态误入（2s 强刷/竞态）——不算错误，
+                     * 握手完成后 wave_ack 处理器会自动补拉，绝不糊 Error。 */
+                    console.warn('[history] 隧道未就绪（等待电脑下发密钥中），握手后自动补拉');
+                    return;
+                }
                 /* M2.10.6 队长令：catch 绝不静默——打出完整错误+暴力兜底 */
-                console.error('[history] 渲染异常：', err && err.message ? err.message : String(err),
+                console.error('[history] 渲染异常：', em,
                               err && err.stack ? '\n' + String(err.stack).substring(0, 400) : '');
                 /* 暴力兜底：如果拿到了数据但正常渲染失败，用 innerHTML 硬塞 */
                 if (historyAll && historyAll.length > 0) {
@@ -2988,7 +3003,7 @@
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
      * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
      * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v1.1.2';
+    var APP_VERSION = 'Mobile v1.2.1';
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })
