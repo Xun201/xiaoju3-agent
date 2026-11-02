@@ -338,7 +338,23 @@
         failStreak = ok ? 0 : (failStreak + 1);
         setConnState(ok);
         updateBannerText();
-        if (ok) { hideBootLoader(); flushDrafts(); }   /* M2.10.9：探活成功=加载态退场 */
+        if (ok) {
+            hideBootLoader();   /* M2.10.9：探活成功=加载态退场 */
+            flushDrafts();
+            /* M2.11 混合保活：后台恢复的首次成功探活=toast+历史重建 */
+            if (recoveringFromBg) {
+                recoveringFromBg = false;
+                toast('已恢复连接');
+                historyLoaded = false;
+                historyAll = null;
+                var st = document.getElementById('mStream');
+                if (st) {
+                    while (st.firstChild) { st.removeChild(st.firstChild); }
+                }
+                loadHistory();   /* 全量重建（mBoot 遮罩下完成，不闪白） */
+                setTimeout(function () { hideBootLoader(); }, 600);
+            }
+        }
         /* M2.10.4 队长令：首败即弹配对门（原 failStreak===3 要等 45s）——
          * 真机实锤 30 秒白屏等配对门的根因。APK 内探活失败=主机不可达，
          * 立刻给用户配对入口，不许傻等 3 轮。 */
@@ -379,7 +395,57 @@
     }
     function startLinkCheck() {
         linkCheck();                                   /* 启动即探一次 */
-        linkTimer = setInterval(linkCheck, 15000);     /* 15s 周期（同桌面） */
+        if (!linkTimer) { linkTimer = setInterval(linkCheck, 15000); }   /* 15s 周期（同桌面）；幂等 */
+    }
+
+    /* ==================== M2.11 混合保活·默认层（队长拍板 2026-11-02） ====================
+     * 后台休眠（hidden）=停探活/重连/ping 三定时器（防后台定时器风暴+省电）；
+     * 回前台（visible）=1-2s 加载动画→重连→toast 恢复提示→历史重建，全程
+     * mBoot 遮罩过渡不闪白。高级层=FGS 开关（xj3_keepalive，默认关）。 */
+    var bgPaused = false;
+    var recoveringFromBg = false;
+    function pauseBackgroundTimers() {
+        if (bgPaused) { return; }
+        bgPaused = true;
+        if (linkTimer) { clearInterval(linkTimer); linkTimer = null; }
+        if (phonePingTimer) { clearInterval(phonePingTimer); phonePingTimer = null; }
+        clearTimeout(RELAY.retryTimer);
+        console.log('[bg] 后台休眠：探活/重连/ping 定时器已停');
+    }
+    function resumeBackgroundTimers() {
+        if (!bgPaused) { return; }
+        bgPaused = false;
+        if (!linkTimer) { linkTimer = setInterval(linkCheck, 15000); }
+        startPhonePing();
+        console.log('[bg] 回前台：定时器已恢复');
+    }
+    function showBootLoader(text) {
+        hideBootLoader();
+        var b = document.createElement('div');
+        b.id = 'mBoot';
+        b.style.cssText = 'position:fixed;inset:0;z-index:9998;background:#ffffff;'
+            + 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;';
+        b.innerHTML = '<div style="font-size:20px;font-weight:700;color:#1f2937;letter-spacing:2px;">小橘3号</div>'
+            + '<div style="width:26px;height:26px;border:3px solid #e5e7eb;border-top-color:#203170;'
+            + 'border-radius:50%;animation:xj3spin .9s linear infinite;"></div>'
+            + '<div style="color:#9ca3af;font-size:13px;">' + (text || '正在连接电脑端…') + '</div>';
+        document.body.appendChild(b);
+    }
+    function resumeFromBackground() {
+        if (RELAY.on && RELAY.ws && RELAY.ws.readyState === 1 && !RELAY.degraded) {
+            /* WS 还活着（FGS 保活层生效）——只补探活+增量，不铺恢复动画 */
+            console.log('[bg] 回前台：WS 仍在线（保活层生效），直接增量刷新');
+            linkCheck();
+            return;
+        }
+        recoveringFromBg = true;
+        showBootLoader('正在恢复连接…');
+        if (RELAY.on && (!RELAY.ws || RELAY.ws.readyState !== 1)
+            && !RELAY.degraded && !RELAY.protoMismatch) {
+            relayConnect();
+        }
+        linkCheck();
+        setTimeout(function () { hideBootLoader(); }, 5000);   /* 兜底：不困人 */
     }
 
     /* ==================== 6.8 配对门（netfix：22b0d12 console.js 形态回迁） ====================
@@ -780,9 +846,9 @@
             relayView.appendChild(renderRelaySection(true));
             relayView.appendChild(el('div', 'panel-hint',
                 '出门在外连不上家里局域网时用：开启后经公网加密隧道连接电脑端小橘，'
-                + '中继服务器只见密文。连接期间安卓通知栏会挂一条「小橘正在后台运行」'
-                + '常驻通知（前台服务硬性规定）——正是它保证切后台/息屏不断线；'
-                + '嫌碍眼可在系统设置里关该应用的通知（关闭后恢复切后台断连）。'));
+                + '中继服务器只见密文。默认切后台休眠、回前台 1-2 秒自动恢复；'
+                + '需要后台/息屏不断线请勾选上方「后台保活（试验性）」'
+                + '（会挂常驻通知+息屏耗电增加）。'));
             mainView.hidden = true;
             card.appendChild(relayView);
         }
@@ -1061,7 +1127,7 @@
                          payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
                 RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
                 hideBootLoader();   /* M2.10.9：隧道握手完成=加载态退场 */
-                nativeKeepAlive(true);   /* M2.11：隧道 up=前台服务挂常驻通知保活 */
+                if (keepAliveWanted()) { nativeKeepAlive(true); }   /* M2.11：FGS 开关驱动（默认关） */
                 RELAY.hostVerified = false;   /* M2.8③：先标未验证，探活过才升 */
                 relayBanner('');
                 toast('中继隧道已建立（端到端加密）');
@@ -1369,6 +1435,11 @@
             if (on) { ka.start({}); } else { ka.stop({}); }
             return true;
         } catch (e) { console.warn('[keepAlive] 原生桥调用失败（不影响连接）', e); return false; }
+    }
+    /* M2.11 高级层开关（队长拍板 2026-11-02）：默认关（'0'/缺省）——v1.2.1.3
+     * 的"隧道 up 自动挂通知"收回为开关驱动；真机耗电数据回填后再议默认值。 */
+    function keepAliveWanted() {
+        try { return localStorage.getItem('xj3_keepalive') === '1'; } catch (e) { return false; }
     }
 
     function relayDegrade(text) {
@@ -1744,6 +1815,30 @@
         row.appendChild(chk);
         row.appendChild(chkText);
         card.appendChild(row);
+        /* M2.11 高级层：后台保活（试验性）开关——队长拍板分层混合方案；
+         * 默认关。开启=FGS 常驻通知+息屏保活（KeepAliveService 全链路）。 */
+        var kaRow = el('label', 'panel-line');
+        kaRow.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:6px;';
+        var kaChk = el('input');
+        kaChk.type = 'checkbox';
+        kaChk.checked = keepAliveWanted();
+        kaChk.setAttribute('aria-label', '后台保活（试验性）');
+        var kaText = el('span', null, '后台保活（试验性）');
+        kaText.style.fontSize = '13px';
+        kaRow.appendChild(kaChk);
+        kaRow.appendChild(kaText);
+        card.appendChild(kaRow);
+        var kaHint = el('div', 'panel-hint',
+            '开启后通知栏会显示运行状态，且息屏耗电会增加（切后台/息屏保持与电脑的连接；'
+            + '默认关闭=切后台休眠，回前台 1-2 秒自动恢复）');
+        kaHint.style.cssText = 'font-size:11px;color:#9ca3af;margin:2px 0 0;';
+        card.appendChild(kaHint);
+        kaChk.addEventListener('change', function () {
+            try {
+                localStorage.setItem('xj3_keepalive', kaChk.checked ? '1' : '0');
+            } catch (e) { /* 忽略 */ }
+            location.reload();   /* 与中继开关同款：落键重载走干净启停链路 */
+        });
         /* M2.2 反人类 UI 清理落点：<details>『高级（开发者选项）』默认折叠
          * +小字灰显——本机编号/令牌手输框/账号框/服务器地址全收进去，普通
          * 用户视线里只剩：扫一扫大按钮+状态行+启用开关。 */
@@ -3219,8 +3314,8 @@
 
     /* ==================== 初始化 ==================== */
     function init() {
-        /* M2.11：中继未开=清掉上次会话可能残留的保活服务（页面重载不清服务） */
-        if (!RELAY.on) { nativeKeepAlive(false); }
+        /* M2.11：保活开关未开（默认）=清掉上次会话可能残留的保活服务（页面重载不清服务） */
+        if (!keepAliveWanted()) { nativeKeepAlive(false); }
         bindDrawer();
         bindStream();
         bindComposer();
@@ -3245,14 +3340,17 @@
         }, 2000);
         /* M2.10.9：加载态 6s 安全兜底——任何路径卡死也不许把用户困在 loader */
         setTimeout(function () { hideBootLoader(); }, 6000);
-        /* M2.10.9 回前台即探活+重连（安卓后台休眠断连的恢复加速） */
+        /* M2.10.9→M2.11 混合保活：hidden=休眠停表；visible=快连恢复流程。
+         * 只有真从后台回来（bgPaused）才走恢复——初始加载的 visible 事件
+         * 不算（实测实锤：否则每次开 APP 都误弹「已恢复连接」）。 */
         document.addEventListener('visibilitychange', function () {
             if (document.visibilityState === 'visible') {
-                linkCheck();
-                if (RELAY.on && (!RELAY.ws || RELAY.ws.readyState !== 1)
-                    && !RELAY.degraded && !RELAY.protoMismatch) {
-                    relayConnect();
+                if (bgPaused) {
+                    resumeBackgroundTimers();
+                    resumeFromBackground();
                 }
+            } else if (document.visibilityState === 'hidden') {
+                pauseBackgroundTimers();
             }
         });
     }

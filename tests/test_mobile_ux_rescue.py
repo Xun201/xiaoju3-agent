@@ -151,5 +151,34 @@ class ForegroundServiceAnchors(unittest.TestCase):
                                 "停服务挂点不足（降级/协议不匹配/开机清理）")
 
 
+
+
+class HybridKeepAliveAnchors(unittest.TestCase):
+    """M2.11 分层混合保活锚（队长拍板 2026-11-02：默认休眠快连+FGS 可选默认关）。"""
+
+    def test_bg_pause_resume(self):
+        """锚⑫：hidden 停三定时器/visible 走恢复流程且须真从后台回来。"""
+        js = _read("mobile_app.js")
+        self.assertIn("function pauseBackgroundTimers", js)
+        self.assertIn("function resumeFromBackground", js)
+        self.assertIn("if (bgPaused) {", js, "初始加载 visible 不得触发恢复（双弹实锤教训）")
+
+    def test_fgs_switch_default_off(self):
+        """锚⑬：FGS 开关默认关（v1.2.1.3 自动挂通知行为收回）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("function keepAliveWanted", js)
+        self.assertIn("localStorage.getItem('xj3_keepalive') === '1'", js)
+        self.assertIn("if (keepAliveWanted()) { nativeKeepAlive(true); }", js,
+                      "wave_ack 挂点必须开关驱动")
+        self.assertIn("开启后通知栏会显示运行状态，且息屏耗电会增加", js, "代价小字缺失")
+
+    def test_recovery_flow(self):
+        """锚⑭：恢复流程=加载动画+toast+历史全量重建。"""
+        js = _read("mobile_app.js")
+        self.assertIn("正在恢复连接", js)
+        self.assertIn("toast('已恢复连接')", js)
+        self.assertIn("historyLoaded = false", js)
+
+
 if __name__ == "__main__":
     unittest.main()
