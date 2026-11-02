@@ -1,0 +1,21 @@
+
+# 2026-11-03 开发日志（M3 批 1：能力分级落地）
+
+## M3 批 1：capabilities 端点+手机端消费+#330 防吹牛
+
+### 讨论背景
+计划书 M3 批 1 开工（M2 收官后）。三件：①relay server `/api/capabilities` 端点（A 方案承载）②手机端消费→`data-caps-cloud` 标记驱动 `[data-needs-cloud]` 显隐（与 needs-server 正交）③#330 防吹牛（QQ 通道 Prompt 红线）。
+
+### 落地
+1. `_dev/relay/server.py`：`api_capabilities` 处理器+路由注册——契约 `{ok, service, tier:"L2", caps:{cloud_relay:true, push:false, search:false}}`（push=RS3 前置 false，落地翻 true；search=本服务器不代理搜索）
+2. `mobile_app.js`：`fetchCapabilities()`（幂等一次性、4s 超时、失败静默=增强信息不阻塞）→ `body[data-caps-cloud=on/off]`
+3. `mobile.html` CSS：`body[data-caps-cloud='off'] [data-needs-cloud] { opacity:0.45; pointer-events:none }`（云能力关闭=置灰禁点，与 needs-server 的探活口径正交）
+4. `prompts.py` QQ_CLOUD_SYSTEM：#330 防吹牛红线（做不了直接说做不了+严禁将来时承诺+引导话术"主人可以在电脑端让我做哦"）
+
+### 测试
+- `tests/test_m3_capabilities.py` 5 锚（处理器/路由/契约/手机消费/needs-cloud 标记）
+- `tests/test_waker_antirepeat.py` +锚⑤ #330（共 10）
+- relay 54 全绿
+
+### 部署注记
+relay server.py 需同步云端（scp）才生效——与待办 #374 一键部署同批。手机端下次打包生效。

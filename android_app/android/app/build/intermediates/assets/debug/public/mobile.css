@@ -1,0 +1,877 @@
+/* =========================================================
+ * mobile.css — 小橘3号 移动端 MA1 骨架样式
+ * 规格来源：_dev/docs/design_mobile_ui.md §二/§三/§四/§五/§六/§八
+ *          design_mobile_architecture.md §四（键盘/视口硬规）
+ * 令牌与桌面同源：#fafafa / #ffffff / #2563eb / #22c55e / #f59e0b / #dc2626
+ * 图标：全部内联 SVG（Lucide/Feather 线性风），零 Emoji（AGENTS.md UI 图标铁律）
+ * ========================================================= */
+
+:root {
+    /* MA2.1 令牌对齐桌面（队长指令：视觉色值严格复用桌面端 CSS 变量）：
+     * 值=index.html :root 同名令牌（--color-primary #203170 系） */
+    --header-h: 52px;              /* M2.11.11：标题栏高度（横幅 top 用） */
+    --bg-drawer: #fafafa;          /* 抽屉底色（桌面侧栏同值） */
+    --bg-chat: #f9fbfe;            /* 聊天区底色（桌面 --color-bg-chat 同值） */
+    --primary: #203170;            /* 主色（桌面 --color-primary 同值：标题/用户气泡/发送钮） */
+    --primary-hover: #2f4488;      /* 主色悬停（桌面 --color-primary-hover 同值） */
+    --ok: #2fa24c;                 /* 状态绿（桌面 --color-success 同值） */
+    --warn: #f59e0b;               /* 状态橙（失联横幅/橙点） */
+    --danger: #e0433f;             /* 状态红（桌面 --color-danger 同值） */
+    --text-1: #1f2937;
+    --text-2: #6b7280;
+    --border: #e0e4ec;             /* 分隔线（桌面 --color-border 同值） */
+    --fill: #eef2fb;               /* 输入框/折叠条底（桌面 --color-progress-track 同值） */
+    --radius-bubble: 12px;         /* 气泡 12px（UI 文档 §八） */
+    --radius-card: 12px;           /* 卡片 12px */
+    --radius-btn: 10px;            /* 按钮 10px */
+    --page-margin: 16px;           /* 页面边距 16px */
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+
+body {
+    margin: 0;
+    background: var(--bg-chat);
+    color: var(--text-1);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                 "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 16px;               /* 移动正文 16px 底线（UI 文档 §三） */
+    line-height: 1.5;
+    overflow: hidden;              /* 页面级永不滚动，滚动只属于消息流 */
+    -webkit-tap-highlight-color: transparent;
+}
+
+button { font: inherit; color: inherit; touch-action: manipulation; }
+button:not(:disabled) { cursor: pointer; }
+button:disabled { cursor: default; }
+
+/* ==================== 三段布局（UI 文档 §二） ==================== */
+.app {
+    height: 100vh;
+    height: 100dvh;                /* resizes-content 下键盘弹出随布局视口收缩 */
+    display: flex;
+    flex-direction: column;
+}
+
+/* ---------- 顶栏 56px ---------- */
+.topbar {
+    flex: none;
+    background: var(--bg-chat);
+    border-bottom: 1px solid var(--border);
+    padding-top: env(safe-area-inset-top, 0px);   /* 状态栏/挖孔不遮挡顶栏 */
+}
+.topbar-row {
+    height: 56px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 16px 0 4px;
+}
+.topbar-title {
+    flex: 1;
+    margin: 0;
+    font-size: 17px;               /* 标题 17px（UI 文档 §三） */
+    font-weight: 600;
+}
+
+.icon-btn {
+    flex: none;
+    width: 48px;                   /* 汉堡菜单钮 48px 热区（UI 文档 §二） */
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    border-radius: 12px;
+    color: var(--text-1);
+}
+.icon-btn:active { transform: scale(0.97); }   /* 按压反馈（UI 文档 §八） */
+
+/* ---------- 连接状态点（绿/橙） ---------- */
+.conn-dot {
+    flex: none;
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+}
+.conn-dot--ok   { background: var(--ok);   box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18); }
+.conn-dot--warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18); }
+
+/* ---------- 失联橙横幅（默认 hidden；MA3 探活触发，恢复自动消失） ---------- */
+.conn-banner {
+    /* M2.11.11 终极审判令：文档流内布局（自动推内容下移，绝不覆盖聊天
+     * 气泡——旧版 fixed 覆盖=裁判实锤欢迎气泡被横幅切顶）。 */
+    position: relative;
+    left: 0;
+    right: 0;
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) var(--page-margin) 10px;
+    background: var(--warn);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* M2 中继状态横幅：蓝紫底与失联橙区分（隧道状态≠主机失联）；叠在连接横幅
+   之下（+连接横幅高度，避免双横幅互相遮挡） */
+.conn-banner--relay {
+    top: calc(46px + env(safe-area-inset-top, 0px));
+    background: #3b4a9f;
+    z-index: 69;
+}
+
+/* ---------- 消息流：flex:1 独立滚动 ---------- */
+.stream-wrap {
+    flex: 1;
+    min-height: 0;                 /* flex 子项允许收缩 */
+    position: relative;
+    background: var(--bg-chat);
+}
+.stream {
+    position: absolute;
+    inset: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: var(--page-margin);
+}
+
+/* ---------- 气泡：fit-content + max-width:80%（UI 文档 §三） ---------- */
+/* M2.11.6 队长红线令（气泡挤压根治）：行全宽+min-width:0 兜底；
+ * 嵌套 .msg-row 一律强制翻转纵向——旧嵌套形态（胶囊与气泡同 flex 行）
+ * 即便因任何缓存/旧包复活，也被本规则物理压成上下布局，绝无横向挤压。 */
+.msg-row { display: flex; width: 100%; min-width: 0; }
+.msg-row .msg-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    min-width: 0;
+}
+.msg-row + .msg-row { margin-top: 12px; }             /* 跨发送方 12px */
+.msg-row--them { justify-content: flex-start; }
+.msg-row--me   { justify-content: flex-end; }
+.msg-row--them + .msg-row--them,
+.msg-row--me   + .msg-row--me   { margin-top: 4px; }  /* 同侧聚合 4px */
+
+.bubble {
+    width: fit-content;            /* 短消息贴内容，不撑满 */
+    max-width: 85%;                /* M2.11.6 队长令：85% 封顶 */
+    min-width: 0;
+    padding: 10px 14px;
+    border-radius: var(--radius-bubble);
+    font-size: 16px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.bubble-content {
+    flex: 1;
+    width: fit-content;
+    max-width: 100%;
+    min-width: 0;
+    word-break: break-word;
+}
+.bubble--them {
+    background: var(--bg-chat);    /* 小橘左侧白卡 */
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(31, 41, 55, 0.06);
+}
+.bubble--me {
+    background: var(--primary);    /* 用户右侧深蓝 */
+    color: #fff;
+}
+
+/* ---------- M2.11.3 思维链（队长令：全量对标 DeepSeek 网页/App） ----------
+ * 三态：①思考期=.think-toggle.is-loading 胶囊（spinner+「正在深度思考…」，
+ * 思考文本只内部累积不外显——灰字流式直出形态退役）②思考完=灰底胶囊
+ * 「已深度思考 (用时 X.X 秒) >」（chevron）③展开=.think-stream 浅灰底
+ * Markdown 块（字号略小+左侧竖线），首 answer 帧即折叠开打字机。 */
+.think-card { width: fit-content; max-width: 86%; }
+.think-toggle {
+    min-height: 40px;              /* 触控 44px 硬规近似（胶囊形态） */
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 999px;          /* DeepSeek 胶囊 */
+    background: #f2f2f7;
+    color: #5d5d66;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+}
+.think-toggle:active { transform: scale(0.97); background: #e9e9f0; }
+.think-toggle.is-loading { color: #6b6b74; }
+.think-spin {
+    width: 13px; height: 13px;
+    border: 2px solid #d9d9e0;
+    border-top-color: #5d5d66;
+    border-radius: 50%;
+    animation: xj3spin .8s linear infinite;
+    flex: none;
+}
+.think-chevron { transition: transform 0.2s ease; }
+.think-toggle.is-open .think-chevron { transform: rotate(90deg); }   /* ▸→▾ */
+.think-acc {
+    display: grid;
+    grid-template-rows: 0fr;       /* 收起（0 高度，布局流内） */
+    transition: grid-template-rows 0.28s ease;
+}
+.think-acc.is-open { grid-template-rows: 1fr; }
+.think-acc-inner { overflow: hidden; min-height: 0; }
+.think-stream {
+    margin-top: 6px;
+    padding: 10px 14px 10px 12px;
+    background: #f8f8fa;           /* DeepSeek 展开块浅灰底 */
+    border-left: 3px solid #d9d9e0; /* 左侧竖线点缀 */
+    border-radius: 10px;
+    font-size: 13px;               /* 比正文略小 */
+    color: #6b6b74;
+    line-height: 1.65;
+    word-break: break-word;
+}
+
+/* ---------- HITL 确认卡（按钮纵排全宽 ≥44px；UI 文档 §三） ---------- */
+.hitl-card {
+    width: fit-content;
+    max-width: 80%;
+    min-width: 240px;
+    padding: 12px;
+    background: var(--bg-chat);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    box-shadow: 0 1px 2px rgba(31, 41, 55, 0.06);
+}
+.hitl-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--primary);
+    font-size: 14px;
+    font-weight: 600;
+}
+.hitl-summary {
+    margin: 8px 0 12px;
+    font-size: 16px;
+    line-height: 1.5;
+}
+.hitl-actions {
+    display: flex;
+    flex-direction: column;        /* 按钮纵排 */
+    gap: 8px;
+}
+.hitl-btn {
+    width: 100%;                   /* 全宽 */
+    min-height: 44px;              /* 确认卡钮 ≥44px */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: none;
+    border-radius: var(--radius-btn);
+    font-size: 16px;
+    font-weight: 500;
+}
+.hitl-btn:active { transform: scale(0.97); }
+.hitl-btn--approve { background: var(--primary); color: #fff; }
+.hitl-btn--reject {
+    background: var(--bg-chat);
+    color: var(--danger);
+    border: 1px solid var(--danger);
+}
+.hitl-input {
+    margin-top: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-btn);
+    background: var(--fill);
+    color: var(--text-1);
+    font-size: 16px;               /* 输入类 ≥16px 防聚焦缩放（架构文档 §四.4） */
+}
+.hitl-input:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+
+/* ---------- 回到底部悬浮钮（≥44px，右下浮现，淡入 0.2s） ---------- */
+.scroll-fab {
+    position: absolute;
+    right: var(--page-margin);
+    bottom: var(--page-margin);
+    z-index: 5;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    background: var(--bg-chat);
+    color: var(--primary);
+    font-size: 13px;
+    box-shadow: 0 4px 12px rgba(31, 41, 55, 0.16);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+.scroll-fab.is-visible { opacity: 1; visibility: visible; pointer-events: auto; }
+.scroll-fab:active { transform: scale(0.97); }
+
+/* ---------- 底部输入条（键盘上方；安全区 padding-bottom） ---------- */
+.composer {
+    flex: none;
+    background: var(--bg-chat);
+    border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom, 0px);   /* 手势条安全区硬规 */
+}
+.composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 8px 12px;
+}
+.composer-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 42px;              /* 1 行：22px 行高 + 上下 10px */
+    max-height: 108px;             /* 4 行封顶（22px × 4 + 20px），超出内部滚动 */
+    padding: 10px 14px;
+    border: none;
+    border-radius: var(--radius-card);
+    background: var(--fill);
+    color: var(--text-1);
+    font-size: 16px;               /* 硬规：输入框字号 16px（防 iOS 聚焦缩放） */
+    line-height: 22px;
+    resize: none;
+    outline: none;
+}
+.composer-input:focus { box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25); }
+
+.round-btn {
+    flex: none;
+    width: 48px;                   /* 语音/发送钮 48px（UI 文档 §五） */
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-2);
+}
+.round-btn:active { transform: scale(0.97); }
+.round-btn--primary { background: var(--primary); color: #fff; }
+.round-btn--primary:disabled { background: #d1d5db; color: #fff; }   /* 空内容灰态 */
+
+/* ==================== modal drawer（UI 文档 §四） ==================== */
+.drawer-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(0, 0, 0, 0.45);   /* 半透明遮罩，阻断下层交互 */
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.25s ease, visibility 0.25s ease;
+}
+.drawer-scrim.is-shown { opacity: 1; visibility: visible; }
+
+.drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 60;
+    width: min(85vw, 320px);       /* UI 文档 §四 */
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-drawer);
+    border-right: 1px solid var(--border);
+    transform: translateX(-102%);  /* 从左滑入 */
+    transition: transform 0.25s ease;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.drawer.is-open { transform: translateX(0); box-shadow: 0 0 24px rgba(31, 41, 55, 0.18); }
+
+.drawer-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+}
+.drawer-avatar {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--primary);
+    color: #fff;
+}
+.drawer-name { font-size: 16px; font-weight: 600; }
+.drawer-conn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+    font-size: 13px;
+    color: var(--text-2);
+}
+.drawer-conn .conn-dot { width: 8px; height: 8px; }
+
+.drawer-nav {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 0;
+}
+.drawer-foot {
+    flex: none;
+    border-top: 1px solid var(--border);
+    padding: 8px 0;
+}
+
+.drawer-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: calc(100% - 16px);
+    min-height: 48px;              /* 条目高 ≥48px（UI 文档 §四） */
+    margin: 2px 8px;
+    padding: 0 12px;
+    border: none;
+    border-radius: var(--radius-btn);
+    background: transparent;
+    font-size: 16px;
+    text-align: left;
+    color: var(--text-1);
+}
+.drawer-item svg { flex: none; color: var(--text-2); }
+.drawer-item:active { transform: scale(0.98); }
+.drawer-item.is-active {
+    background: rgba(37, 99, 235, 0.10);
+    color: var(--primary);
+    font-weight: 500;
+}
+.drawer-item.is-active svg { color: var(--primary); }
+
+/* ==================== 横屏不破版（UI 文档 §七，可选级） ==================== */
+@media (orientation: landscape) {
+    /* 三段 flex 布局天然自适应高度，无需额外裁剪；此处仅约束气泡上限避免
+       超宽屏长句一行铺满全屏（80% 封顶仍生效） */
+    .stream { padding-top: 12px; }
+}
+
+/* ==================== MA2 流式态补强（错误气泡/来源标签/HITL 结果）。
+ * M2.7⑧：think 骨架屏样式整块退役删除（队长真机截图急修——流式期绝不
+ * 出现任何占位结构，think 帧逐字直出 .think-live 浅灰小字）。 ==================== */
+.bubble--error {
+    border: 1px solid rgba(220, 38, 38, 0.25);
+    background: #fef2f2;
+    color: #b91c1c;
+}
+.msg-src {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 11px;
+    opacity: 0.65;
+}
+.hitl-result {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #475569;
+}
+.hitl-btn:disabled { opacity: 0.45; }
+
+/* ==================== MA2.1 面板层（待办/快捷指令/连接设置/关于） ==================== */
+.panel {
+    position: fixed;
+    inset: 0;
+    z-index: 120;                    /* 高于抽屉(100)/横幅(70)，低于 toast(200) */
+    background: var(--bg-chat);
+    display: flex;
+    flex-direction: column;
+}
+.panel[hidden] { display: none; }
+.panel-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 56px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-drawer);
+    flex: 0 0 auto;
+}
+.panel-title { font-size: 17px; font-weight: 700; color: var(--text-1); margin: 0; }
+.panel-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--page-margin);
+}
+.panel-group {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-2);
+    margin: 14px 0 6px;
+}
+.panel-hint { font-size: 13px; color: var(--text-2); line-height: 1.6; margin: 10px 0; }
+.panel-card {
+    background: var(--bg-drawer);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 12px 14px;
+    margin-bottom: 12px;
+}
+.panel-line { font-size: 14px; color: var(--text-1); line-height: 1.8; }
+.panel-btn {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin: 8px 0;
+    padding: 10px 14px;
+    font-size: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-btn);
+    background: var(--bg-drawer);
+    color: var(--text-1);
+}
+.panel-btn--warn { color: var(--danger); border-color: rgba(224, 67, 63, 0.35); }
+.todo-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;                /* 触控目标 ≥44px（UI 文档硬规） */
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-btn);
+    background: var(--bg-drawer);
+    margin: 6px 0;
+    text-align: left;
+}
+.todo-row--done { opacity: 0.55; }
+.todo-row--done .todo-text { text-decoration: line-through; }
+.todo-dot {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid var(--primary);
+}
+.todo-row--done .todo-dot { background: var(--primary); }
+.todo-text { flex: 1; font-size: 14px; color: var(--text-1); line-height: 1.4; }
+.todo-pri {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--primary);
+    border: 1px solid var(--primary);
+    border-radius: 6px;
+    padding: 1px 6px;
+}
+
+/* ==================== M2.5 待办三组抽屉（今天/进行中/已完成，队长令） ====================
+ * 组头=组名+数量徽标（微信未读红点风：今天=橙红/进行中=蓝/已完成=灰）+
+ * chevron 旋转；已完成默认收起（收起组零 DOM，展开才建条目）；
+ * 勾选完成=is-dropping 300ms 掉落 → 挪入已完成组 is-landing 落位动画。 */
+.todo-group { margin: 4px 0 10px; }
+.todo-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;              /* 触控目标 ≥44px */
+    padding: 8px 6px;
+    border: none;
+    border-radius: var(--radius-btn);
+    background: var(--fill);
+    color: var(--text-1);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+}
+.todo-group-title { flex: 1; }
+.todo-badge {
+    flex: 0 0 auto;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;          /* 红点风胶囊 */
+    font-size: 12px;
+    font-weight: 700;
+    color: #fff;
+}
+.todo-badge--today { background: #f97316; }        /* 今天=橙红 */
+.todo-badge--ongoing { background: var(--primary); }  /* 进行中=蓝 */
+.todo-badge--done { background: #94a3b8; }         /* 已完成=灰 */
+.todo-badge--zero { display: none; }               /* 0 条不显徽标（红点风口径） */
+.todo-chevron { flex: 0 0 auto; transition: transform 0.2s ease; color: var(--text-2); }
+.todo-group-head.is-open .todo-chevron { transform: rotate(90deg); }
+.todo-items[hidden] { display: none; }
+.todo-row {
+    transition: transform 0.3s ease, opacity 0.3s ease;   /* 掉落/落位基础过渡 */
+}
+.todo-row.is-dropping {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);       /* "掉"出旧组 */
+}
+.todo-row.is-landing { animation: todo-land 0.3s ease; }
+@keyframes todo-land {
+    0% { opacity: 0; transform: translateY(-14px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .todo-row { transition: none; }
+    .todo-row.is-landing { animation: none; }
+}
+.quick-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin-top: 8px;
+}
+.quick-chip {
+    min-height: 48px;
+    padding: 10px;
+    font-size: 14px;
+    border: 1px solid var(--primary);
+    border-radius: var(--radius-btn);
+    background: var(--bg-drawer);
+    color: var(--primary);
+}
+
+/* ==================== M2.7⑥ 待办手势（队长令：左滑删除/右滑完成） ====================
+ * .todo-swipe=手势包装层（定位壳+overflow 裁剪）；hint 层垫底随滑动渐显
+ * （左=红删除/右=绿完成）；行本体跟手 translateX（阻尼封顶），松手提交
+ * 或弹回。与既有抽屉动画协同：is-dropping/is-landing 不变，另增
+ * is-deleting（左滑出+淡出）。 */
+.todo-swipe {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-btn);
+    margin: 6px 0;
+}
+.todo-swipe .todo-row {
+    margin: 0;
+    width: 100%;
+    position: relative;
+    z-index: 1;
+    background: var(--bg-drawer);
+}
+.todo-swipe-hint {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 18px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #fff;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+.todo-swipe-hint--del { justify-content: flex-start; background: var(--danger); }
+.todo-swipe-hint--done { justify-content: flex-end; background: var(--ok); }
+.todo-swipe.is-swipe-del .todo-swipe-hint--del,
+.todo-swipe.is-swipe-done .todo-swipe-hint--done { opacity: 1; }
+.todo-swipe .todo-row.is-deleting {
+    opacity: 0;
+    transform: translateX(-64%) scale(0.98);
+    transition: transform 0.18s ease, opacity 0.18s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .todo-swipe .todo-row.is-deleting { transition: none; }
+}
+
+/* ==================== M2.7⑤ 历史分页（加载更早按钮） ==================== */
+.hist-more-row { justify-content: center; }
+.hist-more-btn {
+    min-height: 40px;
+    padding: 0 18px;
+    border: 1px dashed var(--border);
+    border-radius: 999px;
+    background: var(--bg-drawer);
+    color: var(--text-2);
+    font-size: 13px;
+}
+.hist-more-btn:active { transform: scale(0.97); }
+
+/* 吐司（轻提示）：z 最高，底部悬浮不挡输入条 */
+.toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+    transform: translateX(-50%) translateY(8px);
+    z-index: 200;
+    max-width: 86vw;
+    padding: 10px 16px;
+    font-size: 13px;
+    color: #fff;
+    background: rgba(31, 41, 55, 0.92);
+    border-radius: 10px;
+    opacity: 0;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+}
+.toast.is-shown { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast--err { background: rgba(224, 67, 63, 0.95); }
+
+/* 麦克风录音态：红点脉冲（录制中再点一次=停止转写） */
+.round-btn.mic-rec { border-color: var(--danger); color: var(--danger); }
+.round-btn.mic-rec::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--danger);
+    animation: mic-pulse 1s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
+}
+
+/* ==================== M2.1 扫码全屏（体验对齐微信/支付宝，2026-11-01 队长令） ====================
+ * 配对门「扫码连接」点开的全屏扫码器：识别层（getUserMedia+BarcodeDetector）
+ * 在 mobile.js 零改动，本块只管皮——全屏黑底+video 铺满+顶部白字+右上角 X+
+ * 四角取景框（仪式感）。z-index 99999=全应用最高（盖过配对门 9999）。 */
+.pair-scan {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    background: #000;
+}
+.pair-scan__video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;               /* 铺满全屏（微信同款裁切） */
+    display: block;
+    background: #000;
+}
+.pair-scan__top {
+    position: absolute;
+    top: calc(18px + env(safe-area-inset-top, 0px));
+    left: 0;
+    right: 0;
+    text-align: center;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+}
+.pair-scan__close {
+    position: absolute;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: 12px;
+    width: 40px;                     /* 触控目标 ≥40px */
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.45);
+    border: none;
+    border-radius: 50%;
+    color: #fff;
+}
+.pair-scan__frame {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(72vw, 300px);
+    height: min(72vw, 300px);
+    border-radius: 14px;
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);   /* 框外压暗（取景仪式感） */
+    pointer-events: none;
+}
+.pair-scan__corner {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    border: 3px solid #fff;
+}
+.pair-scan__corner--tl { left: -1px;  top: -1px;    border-right: none;  border-bottom: none;  border-radius: 14px 0 0 0; }
+.pair-scan__corner--tr { right: -1px; top: -1px;    border-left: none;   border-bottom: none;  border-radius: 0 14px 0 0; }
+.pair-scan__corner--bl { left: -1px;  bottom: -1px; border-right: none;  border-top: none;     border-radius: 0 0 0 14px; }
+.pair-scan__corner--br { right: -1px; bottom: -1px; border-left: none;   border-top: none;     border-radius: 0 0 14px 0; }
+.pair-scan__beam {
+    position: absolute;
+    left: 8%;
+    right: 8%;
+    top: 10%;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, #7db3ff, transparent);
+    animation: pair-scan-beam 2.2s ease-in-out infinite;
+}
+@keyframes pair-scan-beam {
+    0%, 100% { top: 10%; }
+    50%      { top: calc(90% - 2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .pair-scan__beam { animation: none; }
+}
+.pair-scan__hint {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: calc(14% + env(safe-area-inset-bottom, 0px));
+    text-align: center;
+    color: #e5e7eb;
+    font-size: 13px;
+    line-height: 1.6;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+}
+.pair-scan__album {                  /* M2.3 相册兜底（微信同款右下角入口） */
+    position: absolute;
+    right: 20px;
+    bottom: calc(4% + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 12px 20px;
+    min-height: 44px;                /* 触控目标 ≥44px */
+    background: rgba(15, 23, 42, 0.55);
+    border: none;
+    border-radius: 999px;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* ==================== 能力分级门控（2026-10-31 队长指令：L2/L0 自适应降级） ====================
+ * 纯手机端（探活不可达，body 能力属性=降级态）：隐藏"没有电脑根本用不了"的
+ * 重型模块——待办面板(/api/todos)、快捷指令(系统自检/选股等)、语音转写
+ * (电脑端 Whisper)、附件上传(电脑端 doc_ingest)。
+ * 保留：聊天输入+发送（断网入离线草稿箱）、探活横幅、离线草稿箱、连接设置
+ * （本地配置）、关于。
+ * M2.11.10 闭关令：离线降级不藏按钮——置灰可交互替代 display:none
+ * （队长令：重连期间回形针/麦克风消失=UI 欺骗）。 */
+body[data-caps='l0'] [data-needs-server] { opacity: 0.45; }

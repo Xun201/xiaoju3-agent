@@ -1,0 +1,20 @@
+-- Merging decision tree log ---
+manifest
+ADDED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml:2:1-8:12
+INJECTED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml:2:1-8:12
+	package
+		INJECTED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml
+	xmlns:amazon
+		ADDED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml:3:1-57
+	xmlns:android
+		ADDED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml:2:11-69
+application
+ADDED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml:4:1-6:15
+uses-sdk
+INJECTED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml
+INJECTED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from F:\Orangepi_number3\android_app\android\capacitor-cordova-android-plugins\src\main\AndroidManifest.xml

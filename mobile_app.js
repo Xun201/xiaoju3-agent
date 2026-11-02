@@ -411,6 +411,38 @@
     function startLinkCheck() {
         linkCheck();                                   /* 启动即探一次 */
         if (!linkTimer) { linkTimer = setInterval(linkCheck, 15000); }   /* 15s 周期（同桌面）；幂等 */
+        fetchCapabilities();                           /* M3：能力清单拉取（幂等一次性） */
+    }
+
+    /* ==================== M3 能力分级·capabilities 消费（2026-11-02） ====================
+     * 中继可达时拉一次 /api/capabilities → body 标记 data-caps-cloud=on/off
+     * → CSS [data-needs-cloud] 统一门控（与 needs-server 正交）。
+     * 失败静默（capabilities 是增强信息，不是功能依赖）。 */
+    var capsFetched = false;
+    function fetchCapabilities() {
+        if (capsFetched) { return; }
+        capsFetched = true;
+        var relayUrl = (localStorage.getItem('xj3_relay_url') || '').trim();
+        if (!relayUrl) { return; }
+        var httpBase = relayUrl.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://')
+            .replace(/\/ws\/?$/, '').replace(/\/$/, '');
+        var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+        var timer = ctl ? setTimeout(function () { ctl.abort(); }, 4000) : null;
+        fetch(httpBase + '/api/capabilities', ctl ? { signal: ctl.signal } : undefined)
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (timer) { clearTimeout(timer); }
+                var caps = (j && j.caps) || {};
+                document.body.setAttribute('data-caps-cloud',
+                    caps.cloud_relay ? 'on' : 'off');
+                console.log('[caps] 能力清单:', JSON.stringify(caps),
+                            'tier=' + (j && j.tier));
+            })
+            .catch(function () {
+                if (timer) { clearTimeout(timer); }
+                /* 拉取失败=不标记（保守不隐藏云功能） */
+                console.info('[caps] capabilities 拉取失败（增强信息，不影响功能）');
+            });
     }
 
     /* ==================== M2.11 混合保活·默认层（队长拍板 2026-11-02） ====================

@@ -66,6 +66,14 @@ class SocialButterflyPromptTests(unittest.TestCase):
         self.assertIn("社牛", c, "QQ_CLOUD_SYSTEM 必须含社牛人设")
         self.assertIn("不太确定", c)   # 应存在"绝不说不太确定"的指令
 
+    def test_qq_cloud_anti_bragging(self):
+        """锚⑤：#330 防吹牛红线（M3 批 1，2026-11-03）。"""
+        import prompts
+        c = prompts.QQ_CLOUD_SYSTEM["content"]
+        self.assertIn("防吹牛红线", c, "#330 防吹牛缺失")
+        self.assertIn("做不了的事直接说做不了", c)
+        self.assertIn("电脑端让我做哦", c)   # 引导话术在位
+
 
 class SearchRateLimitTests(unittest.TestCase):
     """锚④：搜索防 DDoS 熔断。"""

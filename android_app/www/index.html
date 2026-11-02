@@ -900,6 +900,11 @@ button:disabled { cursor: default; }
  * M2.11.10 闭关令：离线降级不藏按钮——置灰可交互替代 display:none
  * （队长令：重连期间回形针/麦克风消失=UI 欺骗）。 */
 body[data-caps='l0'] [data-needs-server] { opacity: 0.45; }
+
+/* M3 能力分级（2026-11-03）：needs-cloud=依赖云中转的功能——云能力关闭
+ * （data-caps-cloud='off'，由 /api/capabilities 驱动）时置灰+禁点。
+ * 与 needs-server 正交：needs-server 看 PC 探活，needs-cloud 看中继能力。 */
+body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: none; }
 </style>
     <script>
 

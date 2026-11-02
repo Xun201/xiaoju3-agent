@@ -1,0 +1,3105 @@
+/* =========================================================
+ * mobile.js — 小橘3号 移动端 MA2 网络接线层（IIFE）
+ * 规格来源：_dev/docs/design_mobile_ui.md / design_mobile_architecture.md
+ *          design_mobile_features.md（对照表：HITL 卡✅/协作面板❌）
+ * MA2 范围：探活横幅 / 历史加载 / /api/chat/stream 流式（think+answer 双帧）
+ *           / /api/events 总线（bus_reply+collab_msg HITL 卡）/ legacy 回退。
+ * 拷贝复用策略（架构文档 §三）：网络与渲染函数定点拷贝自 console.js@ee66ef0，
+ *   每函数带溯源注释；同步清单=_dev/mobile_sync_checklist.md；桌面 console.js 零改动。
+ * 沿用 MA1：抽屉/stick-to-bottom/自增高/visualViewport 兜底/Enter=换行（无 keydown 发送）。
+ * netfix（2026-10-31 P0-2 断连根治）：旧键迁移(xj3_api_base→xj3_mobile_base)/
+ *   APK 空基址守卫(不发虚空探活)/配对门回迁(扫码+手输,22b0d12 形态)/
+ *   三击标题诊断面板(#mCssDiag)/probeBase 换 XJ3Net 核心转发+诊断回调。
+ * M2 中继（2026-11-01 任务②）：libsodium-sumo 内联接入（window.sodium+
+ *   await ready，WASM 失败→asm.js 备份→再失败=控件置灰停用，硬前置①）+
+ *   中继模式（xj3_relay_url/xj3_relay_on 新键零迁移）+tunnelFetch 隧道运输
+ *   （wave→wave_ack→key_delivery KEM-DEM，XChaCha20 密文帧，op:http 收发）+
+ *   探活/历史/对话统一走隧道（硬前置③）+30s 降级横幅回退直连（断网降级）。
+ * M2.1 真机补丁（2026-11-01 队长两截图实锤）：扫码全屏重构（微信/支付宝
+ *   体感；识别层零改动只换 UI 皮）+配对门直连中继入口（renderRelaySection
+ *   双宿主复用，门内即见开关/预填地址/令牌/本机编号；relayUsable=自动关门）。
+ * M2.7 移动批（2026-11-01，Mobile v1.1.0）：①register 带 protocol_version:1
+ *   +PROTOCOL_MISMATCH 显式人话停重连 ②V5 局域网优先 0.5s 探活分流 ③V4 手机
+ *   30s 主动 ping ④草稿箱回执驱动逐条泵 ⑤历史惰性 50 条+加载更早分页
+ *   ⑥待办手势左滑删除/右滑完成 ⑦todos 写请求带 ts ⑧思维链真流式直出
+ *   （删骨架/占位/流式折叠形态）⑨配对码行 flex 修复（输入框被挤实锤）。
+ * 全局污染：唯一例外 window.__xj3Mobile（验收/调试钩子）。
+ * ========================================================= */
+(function () {
+    'use strict';
+
+    function $(sel) { return document.querySelector(sel); }
+
+    /* ---------- 元素引用 ---------- */
+    var drawer = $('#mDrawer');
+    var scrim = $('#mScrim');
+    var menuBtn = $('#mMenuBtn');
+    var stream = $('#mStream');
+    var fab = $('#mScrollBottomBtn');
+    var input = $('#mInput');
+    var sendBtn = $('#mSendBtn');
+    var composer = $('#mComposer');
+    var micBtn = $('#mMicBtn');
+    var banner = $('#mConnBanner');
+    var connDot = $('#mConnDot');
+    var drawerConnDot = $('#mDrawerConnDot');
+    var drawerConnText = $('#mDrawerConnText');
+
+    /* ---------- API 基址（单点；MA3 接候选切换） ----------
+     * 缺省 ''=同源相对路径（mobile.html 经 /console/mobile.html 同源托管，
+     * 对齐 console.js 的相对路径策略——探活函数已按 base 参数化）。
+     * netfix（2026-10-31 P0-2）旧键迁移：v2.2.x console.js 壳扫码配对写的
+     * 是 xj3_api_base（fce91ee:console.js:124/180 考古实锤），换 mobile 壳
+     * 后该值成孤儿数据（新壳零读取零迁移）→ 覆盖升级即 BASE='' 断连。
+     * 迁移规则：新键为空而旧键有值 → 一次性迁入 xj3_mobile_base；幂等=
+     * 新键已有值永不重迁（saved 先行早退），旧键保留不删（回滚旧 APK
+     * 配对不丢）。 */
+    var BASE_SRC = '默认空（同源相对）';
+    var BASE = (function () {
+        try {
+            var saved = localStorage.getItem('xj3_mobile_base');
+            if (saved) { BASE_SRC = '已保存地址（xj3_mobile_base）'; return saved; }
+            var legacy = localStorage.getItem('xj3_api_base');
+            if (legacy) {
+                try { localStorage.setItem('xj3_mobile_base', legacy); } catch (e) { /* 忽略 */ }
+                BASE_SRC = '旧配对键迁移（xj3_api_base→xj3_mobile_base）';
+                return legacy;
+            }
+        } catch (e) { /* 隐私模式忽略 */ }
+        var injected = (typeof window.__XJ3_MOBILE_BASE === 'string')
+            ? window.__XJ3_MOBILE_BASE : '';
+        if (injected) { BASE_SRC = '注入（window.__XJ3_MOBILE_BASE）'; }
+        return injected;
+    })();
+
+    /* APK 环境判定（22b0d12 console.js 同款口径 window.Capacitor）：
+     * 空基址守卫/配对门只在 Capacitor 壳内启用——浏览器同源托管
+     * （/console/mobile.html）BASE='' 是合法形态，不许弹门。 */
+    function inApk() {
+        try {
+            return !!(window.Capacitor && (
+                typeof window.Capacitor.isNativePlatform !== 'function' ||
+                window.Capacitor.isNativePlatform()));
+        } catch (e) { return false; }
+    }
+
+    /* ---------- 网络诊断（netfix：诊断面板数据源） ----------
+     * probeBase 只回 bool 的旧口径下，失败类别全被 catch 吞掉——断连排查
+     * 只能瞎猜。此处集中记录，供三击顶栏标题呼出的诊断面板（#mCssDiag
+     * 复用）与 window.__xj3Mobile.diag（验收/调试钩子）展示。 */
+    var DIAG = {
+        base: BASE, baseSrc: BASE_SRC,
+        env: inApk() ? 'APK（Capacitor）' : '浏览器',
+        last: null                       /* 最近一次探活 {url,ts,ok,err} */
+    };
+    function diagRecord(entry) {
+        DIAG.last = entry;
+        diagRender();
+    }
+    function diagRender() {
+        var d = document.getElementById('mCssDiag');
+        if (!d || d.style.display === 'none' || !DIAG.last) { return; }
+        var t = DIAG.last.ts instanceof Date ? DIAG.last.ts : new Date();
+        d.textContent = '[小橘3号 网络诊断]\n'
+            + '环境: ' + DIAG.env + ' | 能力级: '
+            + (document.body && document.body.getAttribute('data-caps')) + '\n'
+            + '基址: ' + (DIAG.base || '（空=同源相对）') + '\n'
+            + '来源: ' + DIAG.baseSrc + '\n'
+            + '最近探活: GET ' + DIAG.last.url + ' @'
+            + t.toLocaleTimeString('zh-CN', { hour12: false }) + '\n'
+            + '结果: ' + (DIAG.last.ok ? '✅ ok' : '❌ ' + DIAG.last.err);
+    }
+
+    /* ==================== 1. 抽屉开合（MA1 原样） ==================== */
+    function openDrawer() {
+        drawer.classList.add('is-open');
+        scrim.classList.add('is-shown');
+        drawer.setAttribute('aria-hidden', 'false');
+        menuBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    function closeDrawer() {
+        drawer.classList.remove('is-open');
+        scrim.classList.remove('is-shown');
+        drawer.setAttribute('aria-hidden', 'true');
+        menuBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function bindDrawer() {
+        menuBtn.addEventListener('click', openDrawer);
+        scrim.addEventListener('click', closeDrawer);
+        var items = drawer.querySelectorAll('.drawer-item');
+        Array.prototype.forEach.call(items, function (item) {
+            item.addEventListener('click', function () {
+                Array.prototype.forEach.call(items, function (it) {
+                    var active = it === item;
+                    it.classList.toggle('is-active', active);
+                    if (active) { it.setAttribute('aria-current', 'page'); }
+                    else { it.removeAttribute('aria-current'); }
+                });
+                /* MA2.1（队长真机反馈"侧边栏按钮全死"）：每个条目必须有真实
+                 * 去处——聊天=回消息流，其余=打开对应面板（待办/快捷指令/
+                 * 连接设置/关于）。只关抽屉无下文=体感死按钮。 */
+                handleNav(item.dataset.nav);
+                closeDrawer();
+            });
+        });
+        var tsX = null, tsY = null;
+        drawer.addEventListener('touchstart', function (e) {
+            if (e.touches.length !== 1) { tsX = null; return; }
+            tsX = e.touches[0].clientX;
+            tsY = e.touches[0].clientY;
+        }, { passive: true });
+        drawer.addEventListener('touchend', function (e) {
+            if (tsX === null) { return; }
+            var t = e.changedTouches[0];
+            var dx = t.clientX - tsX;
+            var dy = t.clientY - tsY;
+            tsX = null;
+            if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                closeDrawer();
+            }
+        }, { passive: true });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { closeDrawer(); }
+        });
+    }
+
+    /* ==================== 2. 消息流 stick-to-bottom（MA1 原样） ====================
+     * M2.5 滚动红线（队长令）：思维链流式出字只允许"真正贴底"时跟随——
+     * nearBottom(px) 参数化阈值，思维链走 40px 紧口径（上滑看历史时新字
+     * 静默追加，绝不拉回底部）；普通消息流维持 80px 旧口径不变。 */
+    var FOLLOW_THRESHOLD = 80;
+    var THINK_FOLLOW_THRESHOLD = 40;   /* M2.5：思维链流式跟随的贴底判定 */
+    var following = true;
+
+    function streamAppend(row) {
+        var s = streamEl();
+        if (!s) { return; }        /* 流缺失=静默跳过（极端时序防御） */
+        s.appendChild(row);
+    }
+
+    function streamEl() {
+        /* 惰性解析+自愈（排雷批）：内联后元素捕获时序曾致 null——
+         * 调用时重查 DOM，仍无则如实返回 null 由调用方防御 */
+        if (stream && stream.isConnected) { return stream; }
+        stream = document.getElementById('mStream');
+        return stream;
+    }
+
+    function nearBottom(px) {
+        var s = streamEl();
+        if (!s) { return true; }   /* 无流=默认跟随（不做强制滚动） */
+        var th = (px === undefined) ? FOLLOW_THRESHOLD : px;
+        return s.scrollHeight - s.scrollTop - s.clientHeight <= th;
+    }
+
+    function scrollToBottom(smooth) {
+        var s = streamEl();
+        if (!s) { return; }
+        if (smooth && typeof s.scrollTo === 'function') {
+            s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' });
+        } else {
+            s.scrollTop = s.scrollHeight;
+        }
+    }
+
+    function followIfPinned() {
+        /* 渲染管线统一出口：仅跟随态吸底，流式绝不强制拉扯 */
+        if (following) { scrollToBottom(false); }
+    }
+
+    function bindStream() {
+        streamEl().addEventListener('scroll', function () {
+            following = nearBottom();
+            fab.classList.toggle('is-visible', !following);
+        }, { passive: true });
+        fab.addEventListener('click', function () {
+            following = true;
+            fab.classList.remove('is-visible');
+            scrollToBottom(true);
+        });
+    }
+
+    /* ==================== 3. textarea 自增高（MA1 原样） ==================== */
+    var INPUT_MAX_HEIGHT = 108;
+
+    function autoGrow() {
+        input.style.height = 'auto';
+        var h = Math.min(input.scrollHeight, INPUT_MAX_HEIGHT);
+        input.style.height = h + 'px';
+        input.style.overflowY = input.scrollHeight > INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
+    }
+
+    function refreshSend() {
+        sendBtn.disabled = generating || input.value.trim().length === 0;
+    }
+
+    function bindComposer() {
+        input.addEventListener('input', function () {
+            autoGrow();
+            refreshSend();
+        });
+        /* Enter=换行不发送（UI 文档 §五）；发送只靠按钮 */
+        sendBtn.addEventListener('click', function () {
+            var text = input.value.trim();
+            if (!text || generating) { return; }
+            input.value = '';
+            autoGrow();
+            refreshSend();
+            sendMessage(text);
+        });
+        autoGrow();
+        refreshSend();
+    }
+
+    /* ==================== 4. visualViewport 键盘兜底（MA1 原样） ==================== */
+    function bindViewportFallback() {
+        var vv = window.visualViewport;
+        if (!vv) { return; }
+        var MIN_KEYBOARD = 120;
+        function applyViewport() {
+            if (!composer) { return; }   /* head 阶段元素未就绪防御（排雷批） */
+            var scale = vv.scale || 1;
+            if (Math.abs(scale - 1) > 0.01) {
+                composer.style.transform = '';
+                return;
+            }
+            var overlap = Math.round(window.innerHeight - (vv.offsetTop + vv.height));
+            if (overlap > MIN_KEYBOARD) {
+                composer.style.transform = 'translateY(-' + overlap + 'px)';
+            } else {
+                composer.style.transform = '';
+            }
+        }
+        vv.addEventListener('resize', applyViewport);
+        vv.addEventListener('scroll', applyViewport);
+    }
+
+    /* ==================== 5. 连接状态（MA1 setConnState + MA2 探活触发源） ==================== */
+    function setConnState(ok) {
+        banner.hidden = ok;
+        /* 能力分级（2026-10-31 队长指令：移动端自适应降级）：探活状态唯一落点
+         * 追加 body 能力属性切换——可达='l2' 全面板；不可达='l0' 重型模块
+         * 由 CSS [data-needs-server] 统一门控隐藏。初值保守 'l0'（mobile.html
+         * body 标签），探活成功才升 'l2'。探活/重载逻辑本体零改动。 */
+        if (document.body) {
+            document.body.setAttribute('data-caps', ok ? 'l2' : 'l0');
+        }
+        if (connDot) {
+            connDot.classList.toggle('conn-dot--ok', ok);
+            connDot.classList.toggle('conn-dot--warn', !ok);
+            connDot.setAttribute('aria-label', ok ? '连接状态：已连接' : '连接状态：重连中');
+            connDot.setAttribute('title', ok ? '已连接' : '重连中…');
+        }
+        if (drawerConnDot) {
+            drawerConnDot.classList.toggle('conn-dot--ok', ok);
+            drawerConnDot.classList.toggle('conn-dot--warn', !ok);
+        }
+        if (drawerConnText) { drawerConnText.textContent = ok ? '已连接' : '重连中…'; }
+    }
+
+    /* ==================== 6. 探活自愈（拷贝自 console.js@ee66ef0 probeBase L2687 /
+     *                        xj3LinkCheck L2739，移动端 MA2 只探当前 base 不换址） ==================== */
+    function probeBase(base) {
+        /* netfix：探活唯一实现=XJ3Net.probeBase（防拷贝漂移红线，桌面
+         * console.js:2689 同款转发形态）；本层只挂诊断记录（失败类别
+         * 透出）。URL/5s 超时/j.status==='ok' 判据口径零改动。 */
+        return XJ3Net.probeBase(base, 5000, diagRecord);
+    }
+
+    var linkTimer = null;
+    var failStreak = 0;               /* 连续探活失败计数（无效基址兜底触发器） */
+
+    /* ==================== 6.1 M2.7② V5 局域网优先（队长 16:45 拍板） ====================
+     * 手机连接时先 0.5s 探活局域网直连（原生 fetch 强制直连，绝不经隧道包装）：
+     * 通了→一切 /api/ 流量走直连（省电省流量），到家自动切换；不通→走公网
+     * 中继隧道（有隧道时）。LINK.lanAlive 三态：null=未知（未启用/未探测）、
+     * true=直连可达（路由优先直连）、false=不可达（中继可用则走隧道）。
+     * 每轮 15s 探活都重探局域网（探针成本 0.5s，超时即判死不拖泥带水）。 */
+    var LINK = { lanAlive: null };
+    function lanProbeFast() {
+        if (!BASE) { return Promise.resolve(false); }   /* 无直连基址=无可探 */
+        var nativeFetch = window.__xj3NativeFetch || window.fetch;
+        var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+        var timer = ctl ? setTimeout(function () { ctl.abort(); }, 500) : null;
+        var url = BASE + '/api/health';
+        return nativeFetch(url, ctl ? { signal: ctl.signal } : undefined)
+            .then(function (r) { return r.json(); })
+            .then(function (j) { return !!(j && j.status === 'ok'); })
+            .catch(function () { return false; })
+            .finally(function () { if (timer) { clearTimeout(timer); } });
+    }
+
+    function applyProbeResult(ok) {
+        failStreak = ok ? 0 : (failStreak + 1);
+        setConnState(ok);
+        updateBannerText();
+        if (ok) { flushDrafts(); }   /* 恢复在线→补发草稿箱（含启动遗留） */
+        /* 无效基址兜底（netfix）：APK 内地址连续 3 轮探活失败（约45s）
+         * =基址失联——唤起配对门重连。===3 只在跨越阈值那一次触发
+         * （用户取消门后不再骚扰，探活恢复即复位）；浏览器端不弹，
+         * 横幅+草稿箱口径照旧。 */
+        if (!ok && inApk() && failStreak === 3) { ensurePairGate(); }
+    }
+
+    function linkCheck() {
+        /* 空基址守卫（netfix）：APK 内 BASE='' 时同源 /api/health 探活会
+         * 被 Capacitor WebViewLocalServer '**' 通配+html5mode 劫持成
+         * 200+index.html → r.json() 必炸 → 永假 → 15s 一轮的永久离线
+         * 死循环（探活请求根本没出 WebView，手机网络再好也无济于事；
+         * bf4b6a8 真机 ERR_CONNECTION_REFUSED@http://localhost/ 同根）。
+         * 守卫=不发虚空请求，直接离线态+唤起配对门——绝不静默滑进永久
+         * 离线。浏览器同源托管不触发（inApk() 门控）。 */
+        if (!BASE && inApk() && !RELAY.on) {
+            setConnState(false);
+            updateBannerText();
+            ensurePairGate();
+            return;
+        }
+        if (RELAY.on && BASE) {
+            /* M2.7② V5 分流：中继开且有局域网基址→先 0.5s 探直连；
+             * 通=直连口径（探活即直连），不通=落常规探活（有隧道走隧道）。 */
+            lanProbeFast().then(function (lanOk) {
+                LINK.lanAlive = lanOk;
+                if (lanOk) {
+                    applyProbeResult(true);
+                    return;
+                }
+                probeBase(BASE).then(applyProbeResult);
+            });
+            return;
+        }
+        probeBase(BASE).then(applyProbeResult);
+    }
+    function startLinkCheck() {
+        linkCheck();                                   /* 启动即探一次 */
+        linkTimer = setInterval(linkCheck, 15000);     /* 15s 周期（同桌面） */
+    }
+
+    /* ==================== 6.8 配对门（netfix：22b0d12 console.js 形态回迁） ====================
+     * v2.2.x 旧壳的 pairProbe『断连自动弹门扫码秒连』+扫码主路径在换 mobile
+     * 壳时全灭（grep 零痕迹，考古实锤）——断连只剩菜单三层深的手输自救，
+     * 体感即"永久离线"。本节按 22b0d12 既有形态回迁：扫码主路径
+     * （getUserMedia 后摄+BarcodeDetector）+手输折叠兜底+xiaoju3://connect
+     * 载荷解析+逐候选探活（XJ3Net.probeBase 唯一实现，首个 ok 落键重载）。
+     * M2.3 扫码修复（2026-11-01 队长真机两码全灭实锤，识别层开放重修）：
+     * ① jsQR 1.4.0 兜底回迁内联（_dev/js/jsQR.js 经 m2_build_mobile.py 内联
+     *    段 0.5，全内联零外链纪律不变）——BarcodeDetector 在无 GMS 的国产
+     *    WebView 常缺席，缺席即全灭是本次主根因；
+     * ② 双引擎串联保留（BarcodeDetector 有则先→同帧 jsQR 兜底，谁先命中
+     *    谁出货）——console.js:22b0d12 既有结构回归；
+     * ③ 相机流约束升格 1280x720 下限+1920 ideal+后摄（逐级放宽防过约束）；
+     * ④ 解码画布=视频原生帧整帧（长边 cap 1280 只降不升），与 CSS 显示
+     *    几何（object-fit:cover）完全解耦；
+     * ⑤ 相册兜底（微信同款）：右下角【相册】→ file input → 同一双引擎
+     *    解码 → 命中走既有分发（xj3relay/xiaoju3://connect 两分支零改动）。 */
+    function parsePairingPayload(text) {
+        /* 解析二维码载荷：xiaoju3://connect?ips=a,b&port=5003（新）/
+         * http://ip:port 直填（兼容手输）。返回候选 base 列表。 */
+        var s = String(text || '').trim();
+        if (!s) { return []; }
+        var m = s.match(/^xiaoju3:\/\/connect\?([^#]+)/);
+        if (m) {
+            var q = new URLSearchParams(m[1]);
+            var ips = (q.get('ips') || '').split(',')
+                .map(function (x) { return x.trim(); }).filter(Boolean);
+            var port = q.get('port') || '5003';
+            return ips.map(function (ip) {
+                return 'http://' + ip + ':' + port;
+            });
+        }
+        if (/^https?:\/\//.test(s)) { return [s.replace(/\/+$/, '')]; }
+        return [];
+    }
+
+    function pairConnect(candidates) {
+        /* 逐候选探活，首个 /api/health ok 的写入 xj3_mobile_base 并重载
+         * （键=新壳唯一键；与 BASE 迁移链同键，无双写）。 */
+        var i = 0;
+        var gate = document.getElementById('mPairGate');
+        var statusEl = gate ? gate.querySelector('.pair-status') : null;
+        function setStatus(t) { if (statusEl) { statusEl.textContent = t; } }
+        function next() {
+            if (i >= candidates.length) {
+                setStatus('扫到的地址都连不上——请确认电脑端小橘在线，或改用手动输入');
+                return;
+            }
+            var base = candidates[i++];
+            setStatus('正在连接 ' + base + ' …');
+            XJ3Net.probeBase(base).then(function (ok) {
+                if (!ok) { next(); return; }
+                try { localStorage.setItem('xj3_mobile_base', base); } catch (e) { /* 忽略 */ }
+                window.location.reload();
+            });
+        }
+        next();
+    }
+
+    function openPairScanner() {
+        /* 扫码器（M2.1 全屏重构，体验对齐微信/支付宝，队长真机实锤令）：
+         * 🔴识别层（getUserMedia 后摄 + BarcodeDetector 原生解码，180ms 逐帧
+         * 轮询）一行不动——本函数只换 UI 层的皮：全屏黑底（.pair-scan
+         * position:fixed;inset:0;z-index:99999）+video object-fit:cover 铺满
+         * +顶部居中白字'对准二维码'+右上角 X 关闭+四角取景框（仪式感）。
+         * 样式全部走 mobile.css .pair-scan* 类（可锚可验，computed 可查）。 */
+        var overlay = document.createElement('div');
+        overlay.className = 'pair-scan';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-label', '扫码连接');
+        var video = document.createElement('video');
+        video.className = 'pair-scan__video';
+        video.setAttribute('playsinline', '');
+        video.muted = true;
+        var topHint = document.createElement('div');
+        topHint.className = 'pair-scan__top';
+        topHint.textContent = '对准二维码';
+        var closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'pair-scan__close';
+        closeBtn.setAttribute('aria-label', '关闭扫码');
+        closeBtn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" '
+            + 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            + 'stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" '
+            + 'x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+        var frame = document.createElement('div');
+        frame.className = 'pair-scan__frame';
+        ['--tl', '--tr', '--bl', '--br'].forEach(function (pos) {
+            var corner = document.createElement('span');
+            corner.className = 'pair-scan__corner pair-scan__corner' + pos;
+            frame.appendChild(corner);
+        });
+        var beam = document.createElement('span');
+        beam.className = 'pair-scan__beam';
+        frame.appendChild(beam);
+        var hint = document.createElement('div');
+        hint.className = 'pair-scan__hint';
+        hint.textContent = '打开后请稍候——首次会请求相机权限';
+        /* M2.3 相册兜底（微信同款）：右下角【相册】按钮 + 隐藏 file input——
+         * 相机识别不了/二维码在截图里时，从相册选图走同一双引擎解码。 */
+        var albumBtn = document.createElement('button');
+        albumBtn.type = 'button';
+        albumBtn.className = 'pair-scan__album';
+        albumBtn.setAttribute('aria-label', '从相册识别二维码');
+        albumBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" '
+            + 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            + 'stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" '
+            + 'height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/>'
+            + '<path d="M21 15l-5-5L5 21"/></svg><span>相册</span>';
+        var albumInput = document.createElement('input');
+        albumInput.type = 'file';
+        albumInput.accept = 'image/*';
+        albumInput.style.display = 'none';
+        overlay.appendChild(video);
+        overlay.appendChild(frame);
+        overlay.appendChild(topHint);
+        overlay.appendChild(closeBtn);
+        overlay.appendChild(hint);
+        overlay.appendChild(albumBtn);
+        overlay.appendChild(albumInput);
+        document.body.appendChild(overlay);
+        var stopped = false;
+        var streamRef = null;
+        var SCAN_MAX_EDGE = 1280;   /* 解码画布长边上限（整帧、只降不升） */
+        function stop() {
+            stopped = true;
+            if (streamRef) { streamRef.getTracks().forEach(function (t) { t.stop(); }); }
+            if (overlay.parentNode) { overlay.remove(); }
+        }
+        closeBtn.addEventListener('click', stop);
+        function onDecode(text) {
+            if (stopped) { return; }
+            /* M2.2 派发层只加这一优先分支：xj3relay 中继码→领养四键自动
+             * 开启；其余形态走既有 parsePairingPayload 局域网码链（零改动）。
+             * M2.3 识别层重修，本派发层结构保持不变。 */
+            if (adoptRelayPayload(text)) { stop(); return; }
+            var candidates = parsePairingPayload(text);
+            if (candidates.length) {
+                stop();
+                pairConnect(candidates);
+            } else {
+                hint.textContent = '二维码不是小橘的配对码，请重试';
+            }
+        }
+        /* 双引擎（M2.3 回迁）：BarcodeDetector 有则先（原生快），无论其
+         * 存在与否同帧必试 jsQR（纯 JS，无 GMS 依赖）——谁先命中谁出货。
+         * 实时视频帧与相册图共用本入口，两路径行为一致。 */
+        var Detector = window.BarcodeDetector || null;
+        var detectorRef = null;
+        if (Detector) {
+            try { detectorRef = new Detector({ formats: ['qr_code'] }); }
+            catch (e) { detectorRef = null; }
+        }
+        function decodeCanvas(cv, cb) {
+            var done = false;
+            function finish(t) { if (!done) { done = true; cb(t); } }
+            function jsqrPass() {
+                if (typeof jsQR !== 'function') { finish(null); return; }
+                try {
+                    var c2 = cv.getContext('2d', { willReadFrequently: true });
+                    var d = c2.getImageData(0, 0, cv.width, cv.height);
+                    var found = jsQR(d.data, d.width, d.height);
+                    finish(found && found.data ? found.data : null);
+                } catch (e) { finish(null); }
+            }
+            if (detectorRef) {
+                try {
+                    detectorRef.detect(cv).then(function (bars) {
+                        var t = bars && bars.length ? bars[0].rawValue : null;
+                        if (t) { finish(t); return; }
+                        jsqrPass();
+                    }).catch(function () { jsqrPass(); });
+                    return;
+                } catch (e) { /* 同步炸（个别 WebView 实现）→ 落 jsQR */ }
+            }
+            jsqrPass();
+        }
+        function decodeImageFile(file) {
+            /* 相册兜底解码路径：file → Image → 解码画布（同一 SCAN_MAX_EDGE
+             * cap 1280）→ decodeCanvas 双引擎 → 命中走 onDecode 既有分发。 */
+            if (!file) { return; }
+            hint.textContent = '正在识别相册图片…';
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            function fail(msg) {
+                URL.revokeObjectURL(url);
+                hint.textContent = msg;
+            }
+            img.onload = function () {
+                try {
+                    var w = img.naturalWidth, h = img.naturalHeight;
+                    var scale = Math.min(1, SCAN_MAX_EDGE / Math.max(w, h));
+                    var cv = document.createElement('canvas');
+                    cv.width = Math.max(1, Math.round(w * scale));
+                    cv.height = Math.max(1, Math.round(h * scale));
+                    cv.getContext('2d', { willReadFrequently: true })
+                        .drawImage(img, 0, 0, cv.width, cv.height);
+                    decodeCanvas(cv, function (text) {
+                        URL.revokeObjectURL(url);
+                        if (text) { onDecode(text); return; }
+                        hint.textContent = '相册图片里没找到小橘的配对码，请换一张';
+                    });
+                } catch (e) { fail('相册图片读取失败，请换一张'); }
+            };
+            img.onerror = function () { fail('相册图片读取失败，请换一张'); };
+            img.src = url;
+        }
+        albumBtn.addEventListener('click', function () { albumInput.click(); });
+        albumInput.addEventListener('change', function () {
+            var f = albumInput.files && albumInput.files[0];
+            albumInput.value = '';   /* 清值=同名重选可再触发 change */
+            decodeImageFile(f);
+        });
+        function run() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                hint.textContent = '此设备不支持相机，请用相册或手动输入';
+                return;
+            }
+            /* 相机流约束（M2.3）：1280x720 下限+1920x1080 ideal+后摄——
+             * 无分辨率请求时 WebView 默认给 640x480 级低清流，密集中继码
+             * 模块糊成一团；逐级放宽防个别设备过约束直接失败。 */
+            navigator.mediaDevices.getUserMedia(
+                { video: { facingMode: 'environment',
+                           width: { min: 1280, ideal: 1920 },
+                           height: { min: 720, ideal: 1080 } }, audio: false })
+                .catch(function () {
+                    return navigator.mediaDevices.getUserMedia(
+                        { video: { facingMode: 'environment' }, audio: false });
+                })
+                .catch(function () {
+                    return navigator.mediaDevices.getUserMedia(
+                        { video: true, audio: false });
+                })
+                .then(function (s) {
+                    streamRef = s;
+                    video.srcObject = s;
+                    return video.play();
+                })
+                .then(function () {
+                    if (!detectorRef && typeof jsQR !== 'function') {
+                        hint.textContent = '此 WebView 不支持扫码识别，请用相册或手动输入';
+                        return;
+                    }
+                    var canvas = document.createElement('canvas');
+                    var ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    hint.textContent = '相机已就绪（' + (video.videoWidth || '?')
+                        + '×' + (video.videoHeight || '?') + '），对准二维码';
+                    (function loop() {
+                        if (stopped) { return; }
+                        if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+                            /* 解码画布=视频原生帧整帧（长边 cap 1280，只降不升），
+                             * 坐标零 CSS 参与——object-fit:cover 只改显示不改帧，
+                             * 解码循环与 UI 容器几何完全解耦。 */
+                            var w = video.videoWidth, h = video.videoHeight;
+                            var scale = Math.min(1, SCAN_MAX_EDGE / Math.max(w, h));
+                            canvas.width = Math.max(1, Math.round(w * scale));
+                            canvas.height = Math.max(1, Math.round(h * scale));
+                            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                            decodeCanvas(canvas, function (text) {
+                                if (text) { onDecode(text); return; }
+                                setTimeout(loop, 180);
+                            });
+                            return;
+                        }
+                        setTimeout(loop, 180);
+                    })();
+                })
+                .catch(function () {
+                    hint.textContent = '相机打开失败（权限未授予）——可用相册或手动输入';
+                });
+        }
+        run();
+    }
+
+    function showPairGate() {
+        /* 首启/断连配对门：扫码为主（像正经 App），手动输入折叠兜底；
+         * 可"暂不连接"离线用（L0 底线：聊天+草稿箱永存，门绝不锁死）。 */
+        var overlay = document.createElement('div');
+        overlay.id = 'mPairGate';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-label', '连接小橘主机');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.55);'
+            + 'display:flex;align-items:center;justify-content:center;padding:24px;';
+        var card = document.createElement('div');
+        card.style.cssText = 'background:#fff;border-radius:16px;padding:22px 18px;'
+            + 'width:min(86vw,340px);box-shadow:0 12px 40px rgba(15,23,42,0.25);'
+            + 'color:#1f2937;font-size:14px;';
+        var titleEl = document.createElement('div');
+        titleEl.style.cssText = 'font-size:17px;font-weight:700;margin-bottom:6px;';
+        titleEl.textContent = '连接小橘';
+        var msgEl = document.createElement('p');
+        msgEl.style.cssText = 'margin:0 0 6px;color:#6b7280;line-height:1.5;';
+        msgEl.textContent = '扫电脑端「连接手机」二维码，或手动输入主机地址。'
+            + '消息会先存草稿箱，连上后自动发送。';
+        var statusEl = document.createElement('div');
+        statusEl.className = 'pair-status';
+        statusEl.style.cssText = 'min-height:18px;margin:0 0 10px;color:#b45309;'
+            + 'font-size:12px;line-height:1.4;';
+        var scanBtn = document.createElement('button');
+        scanBtn.type = 'button';
+        scanBtn.className = 'panel-btn';
+        scanBtn.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;'
+            + 'font-weight:600;background:#203170;border-color:#203170;color:#fff;';
+        scanBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" '
+            + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            + 'stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>'
+            + '<span>扫码连接</span>';
+        scanBtn.addEventListener('click', function () {
+            /* M2.1 关闭交互：门不再自毁——全屏扫码器（z 99999）盖在门
+             * （z 9999）之上，X 关闭即回到门，流程像微信（不点穿）。 */
+            openPairScanner();
+        });
+        var manual = document.createElement('details');
+        manual.style.cssText = 'margin-top:12px;font-size:12px;color:#6b7280;';
+        var summary = document.createElement('summary');
+        summary.style.cssText = 'cursor:pointer;';
+        summary.textContent = '手动输入地址（备用）';
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'hitl-input';
+        input.placeholder = 'http://198.18.31.0:5003';
+        input.setAttribute('aria-label', '服务器地址');
+        var saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'panel-btn';
+        saveBtn.textContent = '保存并连接';
+        saveBtn.addEventListener('click', function () {
+            var base = input.value.trim().replace(/\/+$/, '');
+            if (!base) { return; }
+            try { localStorage.setItem('xj3_mobile_base', base); } catch (e) { /* 忽略 */ }
+            window.location.reload();
+        });
+        var relayBtn = document.createElement('button');
+        relayBtn.type = 'button';
+        relayBtn.className = 'panel-btn';
+        relayBtn.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;'
+            + 'font-weight:600;';
+        relayBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" '
+            + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            + 'stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/>'
+            + '<path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>'
+            + '<path d="M2 12h20"/></svg>'
+            + '<span>配置公网中继（出门在外用）</span>';
+        relayBtn.addEventListener('click', function () { showGateRelay(); });
+        var laterBtn = document.createElement('button');
+        laterBtn.type = 'button';
+        laterBtn.className = 'panel-btn';
+        laterBtn.style.cssText = 'border:none;background:none;color:#6b7280;min-height:36px;';
+        laterBtn.textContent = '暂不连接（离线使用，消息存草稿箱）';
+        laterBtn.addEventListener('click', function () {
+            pairGateDismissed = true;   /* 记住选择：15s 周期探活不再自动弹门 */
+            if (overlay.parentNode) { overlay.remove(); }
+        });
+        manual.appendChild(summary);
+        manual.appendChild(input);
+        manual.appendChild(saveBtn);
+        /* M2.1：门内容整体收进 mainView——点「配置公网中继」时让位给中继卡
+         * 视图（返回键换回），四钮（扫码/手输/中继/暂不）布局不变。
+         * 卡片加 max-height+overflow-y：门内挂中继卡后小屏不裁底。 */
+        card.style.cssText += 'max-height:calc(100dvh - 48px);overflow-y:auto;';
+        var mainView = document.createElement('div');
+        mainView.appendChild(titleEl);
+        mainView.appendChild(msgEl);
+        mainView.appendChild(statusEl);
+        mainView.appendChild(scanBtn);
+        mainView.appendChild(manual);
+        mainView.appendChild(relayBtn);
+        mainView.appendChild(laterBtn);
+        card.appendChild(mainView);
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+
+        function showGateRelay() {
+            /* M2.1 配对门直连中继入口（队长令：现路径埋三层太深）：直接在
+             * 门上下文渲染中继模式卡——复用 renderRelaySection(true)（该函数
+             * 只依赖 el()+RELAY 模块态，无主界面 DOM 闭包依赖，直接挂入）；
+             * 开门即见 开关+预填地址+令牌框+本机编号；保存=写键后 reload，
+             * 中继连上（relayUsable）门自动关闭进主界面（pairGateCloseOnRelayUp）。 */
+            var relayView = document.createElement('div');
+            var backBtn = el('button', 'panel-btn', '返回上一步');
+            backBtn.type = 'button';
+            backBtn.addEventListener('click', function () {
+                relayView.remove();
+                mainView.hidden = false;
+            });
+            relayView.appendChild(backBtn);
+            relayView.appendChild(renderRelaySection(true));
+            relayView.appendChild(el('div', 'panel-hint',
+                '出门在外连不上家里局域网时用：开启后经公网加密隧道连接电脑端小橘，'
+                + '中继服务器只见密文。'));
+            mainView.hidden = true;
+            card.appendChild(relayView);
+        }
+    }
+
+    var pairGateDismissed = false;   /* 用户点过「暂不连接」→ 周期探活不再骚扰 */
+    function ensurePairGate(force) {
+        if (!force && pairGateDismissed) { return; }   /* 尊重离线使用的选择 */
+        if (document.getElementById('mPairGate')) { return; }   /* 去重：同时至多一扇门 */
+        showPairGate();
+    }
+    function pairGateCloseOnRelayUp() {
+        /* M2.1（L2）：中继隧道一旦可用（relayUsable）=探活/历史/发送全能
+         * 走隧道，主界面能力齐备——配对门自动关闭进主界面。典型场景：用户
+         * 在门内保存中继配置→reload→隧道握手完成那一瞬（wave_ack 分支调
+         * 用此处）。门不存在时=无操作（幂等）。 */
+        if (!relayUsable()) { return; }
+        var gate = document.getElementById('mPairGate');
+        if (gate) {
+            pairGateDismissed = true;   /* 门已自动通过，周期探活不再弹回 */
+            gate.remove();
+        }
+    }
+
+    /* ==================== 6.82 中继模式（M2 2026-11-01 任务②：跨公网加密隧道） ====================
+     * 线缆契约（双端共同遵守，不得擅改）：
+     *   帧=RS2 既有：register{account_id,device_id,device_type,token} /
+     *   signal{to,signal_type,payload} / relay_data{to,data:b64密文帧,seq,final,mid}。
+     *   加密=KEM-DEM 既有：手机=发起方，会话密钥 random32→SealedBox(PC公钥)封装
+     *   经 signal/key_delivery 投递；数据帧=XChaCha20-Poly1305-IETF nonce24||密文
+     *   （对齐 _dev/relay/crypto.py:102 frame_encrypt / framing.py:18 ≤16KB 分片）。
+     *   隧道载荷 op：请求 {op:"http",id,method,path,body_b64} / 响应
+     *   {op:"http_resp",id,status,body_b64}；correlation=id 严格匹配，超时 10s。
+     *   流程复刻 client_mock --secure（_dev/relay/client_mock.py:194-258）：
+     *   register→register_ack(查 devices_online 拿 PC)→wave→PC 回 wave_ack→
+     *   手机才发 key_delivery→密文互发（WS 有序：密钥先于密文到达）。
+     * 硬前置①（红线）：window.sodium+await ready，ready 失败/异常 → 中继控件
+     *   置灰+提示'中继初始化失败，已停用'——绝不白屏绝不崩，本节入口 catch 全包。
+     * 硬前置③：探活/历史/对话统一走 tunnelFetch（本文件既有 fetch 调用零改——
+     *   经 transportFetch 包装层路由）；模式切换=写配置后 location.reload 一次
+     *   性重拉历史（零断层规则，见 renderSettingsPanel 保存钮注释）。
+     * 断网降级：wss 连接失败 → 30s 内降级横幅'中继不可达'+回退直连（有局域网
+     *   基址走直连，无基址诚实离线），30s 周期自动重连恢复即回隧道。 */
+    var RELAY = {
+        on: false, url: '', state: 'off',   /* off|init|connecting|up|down */
+        sodiumOk: null, degraded: false, ws: null,
+        sessionKey: null, peerPk: null, peerId: null,
+        deviceId: '', accountId: '', fp: '', lastErr: '',
+        pending: {}, reasm: {}, opSeq: 0, midSeq: 0,
+        retryTimer: null, decryptFails: 0,
+        protoMismatch: false                /* M2.7①：协议不匹配=停重连（升级前重连无意义） */
+    };
+    /* M2.7①（三端同批纪律，AGENTS.md 版本治理立宪）：register 帧必带
+     * protocol_version；不匹配服务器回 PROTOCOL_MISMATCH 错误帧——本端显式
+     * 人话提示「版本不兼容，请升级电脑端/手机端」，绝不静默失联。
+     * 同批递增方：_dev/relay/server.py PROTOCOL_VERSION / tunnel_client.py。 */
+    var PROTOCOL_VERSION = 1;
+    (function readRelayConfig() {
+        /* 新键 xj3_relay_url / xj3_relay_on（'1'开）；迁移纪律：无旧键不迁移。 */
+        try {
+            RELAY.on = localStorage.getItem('xj3_relay_on') === '1';
+            RELAY.url = (localStorage.getItem('xj3_relay_url') || '').trim();
+            RELAY.deviceId = localStorage.getItem('xj3_relay_device') || '';
+            RELAY.accountId = localStorage.getItem('xj3_relay_account') || 'xiaoju';
+            if (!RELAY.url) { RELAY.on = false; }
+            RELAY.state = RELAY.on ? 'init' : 'off';
+        } catch (e) { RELAY.on = false; RELAY.state = 'off'; }
+    })();
+
+    function relayToken() {
+        /* 接入令牌：XJ3RelayToken 注入优先，复用配置键 xj3_relay_token 兜底。 */
+        try {
+            if (typeof window.XJ3RelayToken === 'string' && window.XJ3RelayToken) {
+                return window.XJ3RelayToken;
+            }
+            return localStorage.getItem('xj3_relay_token') || '';
+        } catch (e) { return ''; }
+    }
+    function relayUsable() { return !!(RELAY.on && RELAY.state === 'up' && RELAY.ws); }
+
+    /* M2.8 急修③：主机验证——relayUsable（WS 连上+wave_ack）≠PC 隧道真通。
+     * 中继状态升 'up' 时发一次 tunnelFetch /api/health：200→hostVerified=true
+     * （状态行才说"已连接"）；非 200/超时→hostVerified=false（"等待主机验证"）。
+     * 30s 周期重验（PC 隧道可能中途下线/恢复），状态面板渲染即时刷新。 */
+    function relayVerifyHost() {
+        if (!relayUsable()) { RELAY.hostVerified = false; return; }
+        tunnelFetch('/api/health', { method: 'GET' }).then(function (r) {
+            RELAY.hostVerified = !!(r && r.ok);
+        }).catch(function () {
+            RELAY.hostVerified = false;
+        });
+    }
+
+    function relayBanner(text) {
+        /* 独立降级横幅（#mRelayBanner，mobile.html 静态节点）：与连接横幅
+         * 分工——连接横幅管主机可达性，本横幅只管中继隧道状态。 */
+        try {
+            var el = document.getElementById('mRelayBanner');
+            if (!el) { return; }
+            var span = el.querySelector('span');
+            if (!text) { el.hidden = true; return; }
+            if (span) { span.textContent = text; }
+            el.hidden = false;
+        } catch (e) { /* 横幅失败绝不影响主流程 */ }
+    }
+
+    /* ---- b64 工具（标准字母表=atob/btoa 口径，与 PC 端 Python base64 互通；
+     * sodium.to_base64 默认变体非标准填充，禁用） ---- */
+    var B64A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    function u8ToB64(u8) {
+        var out = '', i;
+        for (i = 0; i + 2 < u8.length; i += 3) {
+            var n = (u8[i] << 16) | (u8[i + 1] << 8) | u8[i + 2];
+            out += B64A[(n >> 18) & 63] + B64A[(n >> 12) & 63] + B64A[(n >> 6) & 63] + B64A[n & 63];
+        }
+        var rem = u8.length - i;
+        if (rem === 1) { var n1 = u8[i] << 16; out += B64A[(n1 >> 18) & 63] + B64A[(n1 >> 12) & 63] + '=='; }
+        else if (rem === 2) { var n2 = (u8[i] << 16) | (u8[i + 1] << 8); out += B64A[(n2 >> 18) & 63] + B64A[(n2 >> 12) & 63] + B64A[(n2 >> 6) & 63] + '='; }
+        return out;
+    }
+    function b64ToU8(s) {
+        var bin = atob(s), u = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) { u[i] = bin.charCodeAt(i); }
+        return u;
+    }
+
+    /* ---- 身份密钥（X25519，localStorage 持久=重启不换身份，fingerprint 稳定） ---- */
+    function loadOrCreateIdentity() {
+        var sodium = window.sodium;
+        var doc = null;
+        try { doc = JSON.parse(localStorage.getItem('xj3_relay_identity') || 'null'); }
+        catch (e) { doc = null; }
+        if (doc && doc.sk && doc.pk) {
+            /* 本构建（0.8.4）无 crypto_box_keypair_from_secretkey 符号（符号面
+             * 实测）——pk/sk 成对由本端生成并存储，装载时仅做 32B 长度校验；
+             * 损坏即弃并重生成身份（M1 crypto.py 同语义）。 */
+            var sk = b64ToU8(doc.sk), pk = b64ToU8(doc.pk);
+            if (sk.length === 32 && pk.length === 32) {
+                return { publicKey: pk, privateKey: sk };
+            }
+        }
+        var kp = sodium.crypto_box_keypair();
+        try {
+            localStorage.setItem('xj3_relay_identity', JSON.stringify({
+                pk: u8ToB64(kp.publicKey), sk: u8ToB64(kp.privateKey),
+                created_at: new Date().toISOString()
+            }));
+        } catch (e) { /* 隐私模式：本会话临时身份（重启换身份可接受） */ }
+        return kp;
+    }
+    function fingerprintOf(pk) {
+        /* fingerprint=sha256(pk) 前 8 hex（对齐 crypto.py:76）；http 环境
+         * crypto.subtle 缺席时以 'n/a' 诚实示明，绝不装假值。
+         * 恒返回 Promise（调用方 .then 链式，非 Promise 会 TypeError）。 */
+        if (!(window.crypto && window.crypto.subtle && window.crypto.subtle.digest)) {
+            return Promise.resolve('n/a');
+        }
+        return window.crypto.subtle.digest('SHA-256', pk).then(function (h) {
+            var hex = '', arr = new Uint8Array(h);
+            for (var i = 0; i < 4; i++) { hex += ('0' + arr[i].toString(16)).slice(-2); }
+            return hex;
+        }).catch(function () { return 'n/a'; });
+    }
+
+    /* ---- WS 帧收发 ---- */
+    function wsSend(frame) {
+        try {
+            if (RELAY.ws && RELAY.ws.readyState === 1) { RELAY.ws.send(JSON.stringify(frame)); }
+        } catch (e) { RELAY.lastErr = 'send: ' + e.message; }
+    }
+    function tunnelSendPlain(obj) {
+        /* 明文对象 → JSON → UTF-8 → ≤16KB 分片 → 每片独立加密(nonce24||ct)
+         * → relay_data 逐片投递（对齐 client_mock send_relay）。 */
+        var sodium = window.sodium;
+        var bytes = new TextEncoder().encode(JSON.stringify(obj));
+        var FRAG = 16 * 1024, frags = [], i;
+        for (i = 0; i < bytes.length; i += FRAG) { frags.push(bytes.subarray(i, i + FRAG)); }
+        if (!frags.length) { frags.push(new Uint8Array(0)); }
+        var mid = 'ph-' + (++RELAY.midSeq) + '-' + Date.now();
+        for (var seq = 0; seq < frags.length; seq++) {
+            var nonce = sodium.randombytes_buf(24);
+            var ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
+                frags[seq], null, null, nonce, RELAY.sessionKey);
+            var frame = new Uint8Array(24 + ct.length);
+            frame.set(nonce, 0); frame.set(ct, 24);
+            wsSend({ type: 'relay_data', to: RELAY.peerId, data: u8ToB64(frame),
+                     seq: seq, final: seq === frags.length - 1, mid: mid });
+        }
+        return mid;
+    }
+
+    function relayOnFrame(frame) {
+        var t = frame.type;
+        if (t === 'ping') { wsSend({ type: 'pong', ts: frame.ts || Date.now() / 1000 }); return; }
+        if (t === 'pong') { RELAY.lastPongAt = Date.now(); return; }   /* M2.7③：30s 主动 ping 的应答（活性佐证） */
+        if (t === 'register_ack') {
+            var peer = null;
+            try { peer = localStorage.getItem('xj3_relay_peer') || ''; } catch (e) { peer = ''; }
+            if (!peer) {
+                var others = frame.devices_online || [];
+                for (var i = 0; i < others.length; i++) {
+                    if (others[i] && others[i].device_type === 'PC' && others[i].device_id !== RELAY.deviceId) {
+                        peer = others[i].device_id; break;
+                    }
+                }
+            }
+            if (peer) { relayWaveTo(peer); }
+            else {
+                /* 中继可达但 PC 不在线：等 presence 上线事件再招手——不是
+                 * 降级态（ws 活着，degraded=false，横幅文案=等待而非不可达）。 */
+                RELAY.state = 'down';
+                relayBanner('中继已连接，等待电脑端上线…');
+            }
+            return;
+        }
+        if (t === 'presence' && frame.event === 'online' && frame.device_type === 'PC') {
+            relayWaveTo(frame.device_id);
+            return;
+        }
+        if (t === 'signal') {
+            var st = frame.signal_type, payload = frame.payload || {};
+            if (st === 'wave_ack' && frame.from) {
+                /* 发起方收到招手应答：生成会话密钥并 SealedBox 封装投递
+                 * （key_delivery 先于首条密文——WS 有序，client_mock 同款）。 */
+                var sodium = window.sodium;
+                try { RELAY.peerPk = b64ToU8(payload.pk || ''); }
+                catch (e) { RELAY.peerPk = new Uint8Array(0); }
+                if (!RELAY.peerPk || RELAY.peerPk.length !== 32) {
+                    RELAY.lastErr = 'wave_ack 公钥非法'; relayDegrade('中继握手失败（对端公钥非法）'); return;
+                }
+                RELAY.peerId = frame.from;
+                RELAY.sessionKey = sodium.randombytes_buf(32);
+                var sealed = sodium.crypto_box_seal(RELAY.sessionKey, RELAY.peerPk);
+                wsSend({ type: 'signal', to: RELAY.peerId, signal_type: 'key_delivery',
+                         payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
+                RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
+                RELAY.hostVerified = false;   /* M2.8③：先标未验证，探活过才升 */
+                relayBanner('');
+                toast('中继隧道已建立（端到端加密）');
+                relayVerifyHost();            /* M2.8③：立即探 PC 主机真通性 */
+                linkCheck();          /* 隧道就绪立即探活（升 l2 全面板） */
+                loadHistory();        /* 隧道就绪补拉历史（硬前置③：历史必经隧道） */
+                flushDrafts();        /* 隧道恢复=网络恢复，补发草稿箱 */
+                pairGateCloseOnRelayUp();   /* M2.1 L2：门内配好中继即自动关门进主界面 */
+            }
+            return;
+        }
+        if (t === 'relay_data') {
+            relayHandleData(frame);
+            return;
+        }
+        if (t === 'error') {
+            if (frame.code === 'PROTOCOL_MISMATCH') {
+                /* M2.7①：版本不兼容=显式人话+停重连（对齐 PC tunnel_client
+                 * stop 语义——升级前重连无意义），横幅/状态双落点，绝不静默。 */
+                RELAY.protoMismatch = true;
+                RELAY.lastErr = '协议不匹配: ' + (frame.message || '');
+                RELAY.state = 'down';
+                try {
+                    if (RELAY.ws) { RELAY.ws.onclose = null; RELAY.ws.onerror = null; RELAY.ws.close(); }
+                } catch (e) { /* 关闭失败忽略 */ }
+                RELAY.ws = null;
+                clearTimeout(RELAY.retryTimer);
+                relayBanner('版本不兼容，请升级电脑端/手机端（升级后自动恢复）');
+                toast('版本不兼容，请升级电脑端/手机端', true);
+                updateBannerText();
+                return;
+            }
+            RELAY.lastErr = '服务器: ' + (frame.code || '') + ' ' + (frame.message || '');
+            relayDegrade('中继拒绝接入（' + (frame.code === 'AUTH_FAILED' ? '令牌不匹配，检查 xj3_relay_token' : (frame.code || '错误')) + '）');
+            return;
+        }
+        if (t === 'delivery_failed') { RELAY.lastErr = '投递失败(对端离线?)'; return; }
+    }
+
+    function relayWaveTo(peer) {
+        if (RELAY.state === 'up') { return; }
+        RELAY.peerId = peer;
+        RELAY.state = 'connecting';
+        relayBanner('中继已连接，正在与电脑端握手…');
+        wsSend({ type: 'signal', to: peer, signal_type: 'wave',
+                 payload: { pk: u8ToB64(RELAY.identityPk), fp: RELAY.fp,
+                            hello: RELAY.deviceId + ' 请求加密会话' } });
+        /* 招手无人应（PC 未回 wave_ack）：20s 重招，最多 3 轮后静默待 presence */
+        if (RELAY.waveRetry === undefined) { RELAY.waveRetry = 0; }
+        if (RELAY.waveRetry < 3) {
+            RELAY.waveRetry += 1;
+            clearTimeout(RELAY.waveTimer);
+            RELAY.waveTimer = setTimeout(function () {
+                if (RELAY.on && RELAY.state !== 'up' && RELAY.ws) { relayWaveTo(peer); }
+            }, 20000);
+        }
+    }
+
+    function relayHandleData(frame) {
+        var sodium = window.sodium;
+        if (!RELAY.sessionKey) { return; }             /* 密文先于密钥=协议乱序，弃 */
+        if (frame.from !== RELAY.peerId) { return; }   /* 只收对端 */
+        var bytes;
+        try { bytes = b64ToU8(frame.data || ''); } catch (e) { return; }
+        if (bytes.length < 24 + 16) { return; }
+        var pt;
+        try {
+            pt = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+                null, bytes.subarray(24), null, bytes.subarray(0, 24), RELAY.sessionKey);
+        } catch (e) {
+            RELAY.decryptFails += 1;
+            RELAY.lastErr = '帧解密失败x' + RELAY.decryptFails;
+            if (RELAY.decryptFails >= 5) { relayDegrade('中继解密连续失败，已回退直连'); }
+            return;
+        }
+        /* 重组（Reassembler 语义对齐 framing.py:30：按 mid 收片、乱序容忍、
+         * 集齐恰返回一次；final 已到仍不齐=corrupt 报废该 mid）。 */
+        var mid = frame.mid || 'default', seq = frame.seq | 0, final = !!frame.final;
+        var slot = RELAY.reasm[mid];
+        if (!slot) { slot = RELAY.reasm[mid] = { parts: {}, finalSeq: null }; }
+        if (slot.parts.hasOwnProperty(seq)) { return; }       /* duplicate */
+        slot.parts[seq] = pt;
+        if (final) { slot.finalSeq = seq; }
+        var fs = slot.finalSeq;
+        if (fs === null) { return; }
+        var complete = true;
+        for (var s = 0; s <= fs; s++) { if (!slot.parts.hasOwnProperty(s)) { complete = false; break; } }
+        if (!complete) {
+            if (Object.keys(slot.parts).length > fs + 1) { delete RELAY.reasm[mid]; }  /* corrupt */
+            return;
+        }
+        var total = 0;
+        for (var k = 0; k <= fs; k++) { total += slot.parts[k].length; }
+        var assembled = new Uint8Array(total), off = 0;
+        for (var k2 = 0; k2 <= fs; k2++) { assembled.set(slot.parts[k2], off); off += slot.parts[k2].length; }
+        delete RELAY.reasm[mid];
+        var text;
+        try { text = new TextDecoder().decode(assembled); }
+        catch (e) { return; }
+        var msg;
+        try { msg = JSON.parse(text); } catch (e) { return; }
+        if (msg && msg.op === 'http_resp' && msg.id && RELAY.pending[msg.id]) {
+            var slotReq = RELAY.pending[msg.id];
+            if (msg.stream) {
+                /* 流式帧序列（2026-11-01 思维链逐字直出修复：PC 桥逐块回投） */
+                var chunkBytes = new Uint8Array(0);
+                try { chunkBytes = msg.chunk_b64 ? b64ToU8(msg.chunk_b64) : new Uint8Array(0); }
+                catch (e) { chunkBytes = new Uint8Array(0); }
+                clearTimeout(slotReq.timer);
+                /* 空闲看门狗：每 chunk 到达即重置 190s（对齐 PC 流式桥顶档） */
+                slotReq.timer = setTimeout(function () {
+                    if (slotReq.streamCtl) { try { slotReq.streamCtl.close(); } catch (e2) {} }
+                    delete RELAY.pending[msg.id];
+                }, 190000);
+                if (!slotReq.streamStarted) {
+                    slotReq.streamStarted = true;
+                    slotReq.textParts = [];
+                    slotReq.resolve(tunnelStreamResponse(msg, slotReq));
+                }
+                if (msg.final) {
+                    clearTimeout(slotReq.timer);
+                    try { slotReq.streamCtl.close(); } catch (e3) {}
+                    slotReq.streamDone = true;
+                    delete RELAY.pending[msg.id];
+                } else if (chunkBytes.length) {
+                    slotReq.textParts.push(chunkBytes);
+                    try { slotReq.streamCtl.enqueue(chunkBytes); } catch (e4) {}
+                }
+            } else {
+                /* 旧式单帧（错误响应/非流式 PC 端兼容） */
+                delete RELAY.pending[msg.id];
+                clearTimeout(slotReq.timer);
+                slotReq.resolve(msg);
+            }
+        }
+    }
+
+    /* ---- op:http 请求（tunnelFetch 核心；correlation=id 严格匹配，10s 超时） ---- */
+    function tunnelFetch(path, init) {
+        var id = 'r' + (++RELAY.opSeq) + '-' + Date.now();
+        var method = ((init && init.method) || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'POST') {
+            return Promise.reject(new Error('中继隧道只支持 GET/POST：' + method));
+        }
+        var bodyB64 = '';
+        if (init && typeof init.body === 'string') {
+            bodyB64 = u8ToB64(new TextEncoder().encode(init.body));
+        } else if (init && init.body != null) {
+            /* FormData/Blob（附件上传/语音转写）不入隧道（op 契约只载 JSON
+             * body_b64）——透传直连，无局域网基址时如实失败。 */
+            return relayDirectFetch(path, init);
+        }
+        return new Promise(function (resolve, reject) {
+            RELAY.pending[id] = {
+                resolve: resolve,
+                timer: setTimeout(function () {
+                    delete RELAY.pending[id];
+                    reject(new Error('中继请求超时(10s)：' + path));
+                }, 10000)
+            };
+            tunnelSendPlain({ op: 'http', id: id, method: method, path: path, body_b64: bodyB64 });
+        });
+    }
+    function relayDirectFetch(path, init) {
+        var url = (BASE || '') + path;
+        return window.__xj3NativeFetch(url, init);
+    }
+    function tunnelStreamResponse(firstFrame, slotReq) {
+        /* 流式 Response 替身（2026-11-01）：body.getReader() 返回真 ReadableStream
+         * ——chunk 帧到达即 enqueue，chatStream 的 reader 逐块拿到，思维链恢复
+         * 逐字直出。text()/json() 聚合全文（流关闭后可读，兼容非 reader 消费者）。 */
+        var status = firstFrame.status;
+        var ctl = null;
+        var stream = new ReadableStream({
+            start: function (controller) { ctl = controller; slotReq.streamCtl = ctl; }
+        });
+        return {
+            ok: status >= 200 && status < 300,
+            status: status,
+            url: '(relay-tunnel)stream/' + (firstFrame.id || ''),
+            text: function () {
+                return new Promise(function (resolve) {
+                    var wait = setInterval(function () {
+                        if (slotReq.streamDone) {
+                            clearInterval(wait);
+                            var all = slotReq.textParts || [];
+                            var n = 0, i;
+                            for (i = 0; i < all.length; i++) { n += all[i].length; }
+                            var merged = new Uint8Array(n), off = 0;
+                            for (i = 0; i < all.length; i++) { merged.set(all[i], off); off += all[i].length; }
+                            resolve(new TextDecoder().decode(merged));
+                        }
+                    }, 80);
+                });
+            },
+            json: function () {
+                return this.text().then(function (t) { return JSON.parse(t); });
+            },
+            body: { getReader: function () { return stream.getReader(); } }
+        };
+    }
+    function tunnelResponse(msg) {
+        var bytes = new Uint8Array(0);
+        try { bytes = msg.body_b64 ? b64ToU8(msg.body_b64) : new Uint8Array(0); }
+        catch (e) { bytes = new Uint8Array(0); }
+        var text = new TextDecoder().decode(bytes);
+        return {
+            ok: msg.status >= 200 && msg.status < 300,
+            status: msg.status,
+            url: '(relay-tunnel)http_resp/' + (msg.id || ''),
+            text: function () { return Promise.resolve(text); },
+            json: function () {
+                try { return Promise.resolve(JSON.parse(text)); }
+                catch (e) { return Promise.reject(e); }
+            },
+            body: {
+                getReader: function () {
+                    var done = false;
+                    return { read: function () {
+                        if (done) { return Promise.resolve({ done: true }); }
+                        done = true;
+                        return Promise.resolve({ done: false, value: bytes });
+                    } };
+                }
+            }
+        };
+    }
+
+    /* ---- transportFetch：开关开=替代 fetch 的运输层（硬前置③统一入口） ----
+     * 安装即全局接管 window.fetch（native 实现存 __xj3NativeFetch 供降级直连）；
+     * 只路由 /api/ 路径（相对 / BASE 前缀 / 本页同源绝对），其余（配对候选
+     * 探活等外源 URL）一律原样直连——绝不偷跑外网流量进隧道。 */
+    function installTransportFetch() {
+        if (window.__xj3NativeFetch) { return; }   /* 幂等（重复执行保护） */
+        /* native 取向：window.fetch 优先；桩环境/非浏览器宿主 window 与
+         * globalThis 可能是两个对象，兜底 globalThis.fetch（真机两者同一）。
+         * 双双缺席则不接管（无 fetch 可包=直连本来就不存在）。 */
+        var nativeFetch = (typeof window.fetch === 'function') ? window.fetch.bind(window)
+            : ((typeof globalThis !== 'undefined' && typeof globalThis.fetch === 'function')
+                ? globalThis.fetch.bind(globalThis) : null);
+        if (!nativeFetch) { return; }
+        window.__xj3NativeFetch = nativeFetch;
+        window.fetch = function (input, init) {
+            try {
+                if (!RELAY.on) { return nativeFetch(input, init); }
+                var url = (typeof input === 'string') ? input
+                    : (input && input.url) || String(input);
+                var path = apiPathOf(url);
+                if (path === null) { return nativeFetch(input, init); }
+                /* M2.7② V5 局域网优先：直连探活通过（LINK.lanAlive）→
+                 * /api/ 流量走原生直连（省电省流量），隧道只作外出兜底。 */
+                if (LINK.lanAlive) { return nativeFetch(input, init); }
+                if (relayUsable()) {
+                    /* op 超时/失败只影响本次请求（上抛给调用方走既有失败链），
+                     * 不在此翻降级态——隧道死活由 ws onclose/onerror 判定，
+                     * 避免单次超时引发状态反复横跳。 */
+                    return tunnelFetch(path, init).then(tunnelResponse);
+                }
+                /* 隧道未就绪=降级直连：原样透传（BASE 前缀/同源相对路径由
+                 * 调用方构造的 url 自带——APK 空基址撞资产服务器劫持由探活
+                 * 诊断如实归类，中继横幅已另行示警，不发额外人造错误）。 */
+                return nativeFetch(input, init);
+            } catch (e) {
+                return Promise.reject(e);
+            }
+        };
+    }
+    function apiPathOf(url) {
+        var s = String(url || '');
+        if (s.indexOf('/api/') === 0) { return s; }
+        if (BASE && s.indexOf(BASE + '/') === 0) { return s.slice(BASE.length); }
+        try {
+            var origin = window.location && window.location.origin;
+            if (origin && s.indexOf(origin + '/api/') === 0) { return s.slice(origin.length); }
+        } catch (e) { /* 无 origin 桩环境 */ }
+        return null;
+    }
+
+    /* ---- 连接生命周期 ---- */
+    function relayDegrade(text) {
+        if (!RELAY.on) { return; }
+        RELAY.state = 'down';
+        RELAY.degraded = true;
+        relayBanner(text || '中继不可达：已回退直连模式，恢复后自动重连');
+        updateBannerText();
+        linkCheck();
+        scheduleRelayRetry();
+    }
+    function scheduleRelayRetry() {
+        clearTimeout(RELAY.retryTimer);
+        if (!RELAY.on) { return; }
+        if (RELAY.protoMismatch) { return; }   /* M2.7①：版本不匹配停重连（升级前无意义） */
+        RELAY.retryTimer = setTimeout(relayConnect, 30000);   /* 30s 周期重连 */
+    }
+
+    /* ---- M2.7③ V4 分型心跳（队长 16:45 拍板）：手机 30s 主动 ping ----
+     * 服务端 Phone 型 pong 超时放宽 90s（PC 15s 一刀切会误判省电策略下的
+     * 手机掉线）；本端 30s 一 ping 主动保活（任何入站帧也刷新活性）。 */
+    var PHONE_PING_MS = 30000;
+    var phonePingTimer = null;
+    function startPhonePing() {
+        if (phonePingTimer) { return; }        /* 幂等：单实例 interval 贯穿页面生命周期 */
+        phonePingTimer = setInterval(function () {
+            if (RELAY.ws && RELAY.ws.readyState === 1) {
+                wsSend({ type: 'ping', ts: Date.now() / 1000 });
+            }
+            relayVerifyHost();   /* M2.8③：每 30s 复验主机真通性（PC 可中途下线） */
+        }, PHONE_PING_MS);
+    }
+    function phonePingNow() {                  /* 验收/调试钩子：立即发一次 ping */
+        if (RELAY.ws && RELAY.ws.readyState === 1) {
+            wsSend({ type: 'ping', ts: Date.now() / 1000 });
+            return true;
+        }
+        return false;
+    }
+    function relayConnect() {
+        if (!RELAY.on || !RELAY.sodiumOk) { return; }
+        clearTimeout(RELAY.retryTimer);
+        try { if (RELAY.ws) { RELAY.ws.onclose = null; RELAY.ws.onerror = null; RELAY.ws.close(); } }
+        catch (e) { /* 旧连接清场失败忽略 */ }
+        RELAY.ws = null;
+        RELAY.state = 'connecting';
+        var wsUrl = RELAY.url.replace(/\/+$/, '');
+        if (!/\/ws$/.test(wsUrl)) { wsUrl += '/ws'; }   /* server.py 路由=/ws */
+        var ws;
+        try { ws = new WebSocket(wsUrl); }
+        catch (e) {
+            RELAY.lastErr = 'WebSocket 构造失败: ' + e.message;
+            relayDegrade();
+            return;
+        }
+        RELAY.ws = ws;
+        var failTimer = setTimeout(function () {
+            if (RELAY.state === 'connecting') {
+                RELAY.lastErr = '连接超时(10s)';
+                try { ws.close(); } catch (e) { /* */ }
+            }
+        }, 10000);
+        ws.onopen = function () {
+            clearTimeout(failTimer);
+            RELAY.waveRetry = 0;
+            wsSend({
+                type: 'register', account_id: RELAY.accountId,
+                device_id: RELAY.deviceId, device_type: 'Phone',
+                token: relayToken(),
+                protocol_version: PROTOCOL_VERSION   /* M2.7①：三端同批校验，缺/错=服务器 PROTOCOL_MISMATCH */
+            });
+            startPhonePing();   /* M2.7③：注册即起 30s 主动 ping 心跳 */
+        };
+        ws.onmessage = function (ev) {
+            try { relayOnFrame(JSON.parse(ev.data)); }
+            catch (e) { RELAY.lastErr = '坏帧: ' + e.message; }
+        };
+        ws.onclose = function () {
+            clearTimeout(failTimer);
+            if (RELAY.ws === ws) { RELAY.ws = null; }
+            if (RELAY.on) {
+                RELAY.lastErr = RELAY.lastErr || '连接关闭';
+                relayDegrade();
+            }
+        };
+        ws.onerror = function () { RELAY.lastErr = 'wss 连接失败（不可达/证书不受信）'; };
+    }
+
+    function relayInit() {
+        /* 中继总入口：sodium 就绪检查（硬前置①）→ 身份/编号就绪 → 连接。
+         * 任一步失败=控件置灰停用提示，绝不抛出绝不白屏。 */
+        if (!RELAY.on) { return; }
+        var banned = [];
+        if (!window.sodium || !window.sodium.ready) { banned.push('sodium 缺席'); }
+        if (typeof window.TextEncoder === 'undefined' || typeof window.TextDecoder === 'undefined') {
+            banned.push('TextEncoder 缺席');
+        }
+        if (typeof window.WebSocket === 'undefined') { banned.push('WebSocket 缺席'); }
+        if (banned.length) {
+            RELAY.sodiumOk = false;
+            RELAY.lastErr = banned.join('+');
+            relayBanner('中继初始化失败，已停用');
+            toast('中继初始化失败，已停用', true);
+            return;
+        }
+        var settled = false;
+        var guard = setTimeout(function () {
+            if (!settled) { settled = true; relaySodiumFail('ready 超时(12s)'); }
+        }, 12000);
+        try {
+            window.sodium.ready.then(function () {
+                if (settled) { return; }
+                settled = true; clearTimeout(guard);
+                var s = window.sodium;
+                if (!s.crypto_box_keypair || !s.crypto_box_seal ||
+                    !s.crypto_aead_xchacha20poly1305_ietf_encrypt ||
+                    typeof s.randombytes_buf !== 'function') {
+                    relaySodiumFail('符号面不全（sumo 构建损坏）');
+                    return;
+                }
+                RELAY.sodiumOk = true;
+                var kp = loadOrCreateIdentity();
+                RELAY.identityPk = kp.publicKey;
+                if (!RELAY.deviceId) {
+                    var rnd = s.randombytes_buf(2);
+                    RELAY.deviceId = 'PHONE-' + u8ToB64(rnd).replace(/[^A-Za-z0-9]/g, '').slice(0, 4);
+                    try { localStorage.setItem('xj3_relay_device', RELAY.deviceId); } catch (e) { /* */ }
+                }
+                fingerprintOf(kp.publicKey).then(function (fp) {
+                    RELAY.fp = fp;
+                    relayConnect();
+                }, function () { RELAY.fp = 'n/a'; relayConnect(); });
+            }, function (e) {
+                if (settled) { return; }
+                settled = true; clearTimeout(guard);
+                relaySodiumFail('ready 拒绝: ' + ((e && e.message) || e));
+            });
+        } catch (e) {
+            if (!settled) { settled = true; clearTimeout(guard); relaySodiumFail('异常: ' + e.message); }
+        }
+    }
+    function relaySodiumFail(reason) {
+        /* 硬前置①红线落点：置灰停用+提示，绝不白屏绝不崩。 */
+        RELAY.sodiumOk = false;
+        RELAY.lastErr = reason + (window.__xj3SodiumError ? ('（' + window.__xj3SodiumError + '）') : '');
+        relayBanner('中继初始化失败，已停用');
+        toast('中继初始化失败，已停用', true);
+    }
+
+    /* ---- M2.2 扫码领养（二维码载荷契约 v1：电脑签发/手机领养，2026-11-01） ----
+     * 载荷=JSON 文本：{"v":1,"type":"xj3relay","url":"wss://…","account":
+     * "xiaoju","device_id":"PHONE-xxxx","token":"<64hex>","fp":"<指纹>"}。
+     * 识别 type=xj3relay 即走中继自动配置（领养 device_id+token 四键）；
+     * 既有 xiaoju3://connect 局域网码分支零改动（parsePairingPayload/
+     * pairConnect 一行不动，扫码派发层只加本优先分支）。 */
+    function parseRelayPayload(text) {
+        var s = String(text || '').trim();
+        if (!s || s.charAt(0) !== '{') { return null; }   /* 快排非 JSON 整形 */
+        var doc = null;
+        try { doc = JSON.parse(s); } catch (e) { return null; }
+        if (!doc || doc.type !== 'xj3relay') { return null; }
+        var url = String(doc.url || '').trim().replace(/\/+$/, '');
+        var deviceId = String(doc.device_id || '').trim();
+        var token = String(doc.token || '').trim();
+        /* 有效性硬校验：非 wss/ws 形态、缺编号/令牌=非中继码（不误吞他码） */
+        if (!/^wss?:\/\/.+/.test(url) || !deviceId || !token) { return null; }
+        var account = String(doc.account || '').trim();
+        return { v: doc.v || 1, url: url, account: account || 'xiaoju',
+                 deviceId: deviceId, token: token, fp: String(doc.fp || '') };
+    }
+    function adoptRelayPayload(text) {
+        /* 领养=写四键（url/device/token/account）+自动开（xj3_relay_on=1）
+         * +toast+整体重生（零断层规则：reload 后 relayInit 以领养的
+         * device_id/token 起隧道；wave_ack 时 pairGateCloseOnRelayUp 自动
+         * 关配对门）。返回 false=不是中继码（上层继续走局域网码分支）。 */
+        var p = parseRelayPayload(text);
+        if (!p) { return false; }
+        try {
+            localStorage.setItem('xj3_relay_url', p.url);
+            localStorage.setItem('xj3_relay_device', p.deviceId);
+            localStorage.setItem('xj3_relay_token', p.token);
+            localStorage.setItem('xj3_relay_account', p.account);
+            localStorage.setItem('xj3_relay_on', '1');
+        } catch (e) { /* 隐私模式忽略 */ }
+        toast('中继已配置，正在连接');
+        setTimeout(function () { window.location.reload(); }, 800);   /* 留 0.8s toast 可见 */
+        return true;
+    }
+
+    /* ---- 中继模式卡（双宿主共用：连接设置抽屉 + M2.1 配对门直连入口） ----
+     * renderRelaySection(inGate)：M2.2 反人类 UI 清理（队长令）——普通用户
+     * 视线里只有：扫一扫绑定中继大按钮+状态行+启用开关；本机编号/令牌/
+     * 账号/服务器地址手输全部收进 <details>『高级（开发者选项）』默认折叠
+     * +小字灰显。inGate 真值=配对门形态（地址预填默认中继），两宿主同源。 */
+    var RELAY_DEFAULT_URL = 'wss://198.18.6.73:8443';   /* 配对门预填（队长 2.4.1 拍板地址） */
+    function relayStatusText() {
+        if (!RELAY.on) { return '未启用（局域网/同源直连）'; }
+        if (RELAY.sodiumOk === false) { return '初始化失败，已停用'; }
+        if (relayUsable()) {
+            /* M2.8 急修③：假阳性根治——WS 连上+wave_ack≠PC 隧道真通。op:http
+             * 探活（tunnelFetch /api/health）成功才升"已连接"；否则只说
+             * "已连中继，等待主机验证"（队长真机截图实锤显示已连但实际不通）。 */
+            return RELAY.hostVerified
+                ? '已连接（端到端加密：SealedBox+XChaCha20）'
+                : '已连接中继，等待主机验证…';
+        }
+        if (RELAY.degraded) { return '中继不可达（已回退直连，30s 自动重连）'; }
+        return '正在建立加密隧道…';
+    }
+    /* ---- M2.4 六位配对码取码（次选通道：电脑弹 6 位码 → 手机输入领养） ----
+     * 契约（与 QR 载荷同构）：GET https://<中继>/pair/<6位码> → 200
+     * {'v':1,'type':'xj3relay','url':…,'account':…,'device_id':…,'token':…,
+     * 'fp':…}；未找到/过期 → 404 {'error':'PAIR_NOT_FOUND'}；码 TTL 300s
+     * 一次性消费（取走即删）。直连云中继 HTTPS（不经隧道——隧道本身要靠
+     * 配对建立，鸡生蛋）；自签证书由 networkSecurityConfig 内嵌信任（M2.2
+     * 已就位）。取到载荷即复用 adoptRelayPayload 领养四键（QR 同路零改动）。 */
+    function pairCodeUrl(code, relayAddr) {
+        var c = String(code || '').replace(/\D+/g, '').slice(0, 6);
+        var src = String(relayAddr || '').trim().replace(/\/+$/, '');
+        if (!src) { src = RELAY_DEFAULT_URL; }   /* 未配置缺省=队长拍板地址 */
+        var host = src.replace(/^(wss|ws|https?):\/\//, '');
+        var scheme = /^(ws|http):\/\//.test(src) ? 'http' : 'https';
+        return scheme + '://' + host + '/pair/' + c;
+    }
+    function pairCodeConnect(code, relayAddr) {
+        /* 取码+领养一体：200 同构载荷 → adoptRelayPayload（写四键+自动开+
+         * toast+0.8s 后整体重生）；404/网络失败/载荷畸形一律 {ok:false}
+         * 上抛给调用方出人话提示。返回 Promise<结果对象>（验收/冒烟口）。 */
+        var c = String(code || '').replace(/\D+/g, '').slice(0, 6);
+        if (!/^\d{6}$/.test(c)) {
+            return Promise.resolve({ ok: false, reason: 'format' });
+        }
+        var url = pairCodeUrl(c, relayAddr);
+        return fetch(url, { method: 'GET' }).then(function (r) {
+            if (r.status !== 200) {
+                return { ok: false, reason: r.status === 404 ? 'notfound' : 'server',
+                         status: r.status, url: url };
+            }
+            return r.json().then(function (doc) {
+                if (!adoptRelayPayload(JSON.stringify(doc))) {
+                    return { ok: false, reason: 'badpayload', url: url };
+                }
+                return { ok: true, url: url };
+            });
+        }).catch(function () {
+            return { ok: false, reason: 'network', url: url };
+        });
+    }
+    function renderRelaySection(inGate) {
+        var card = el('div', 'panel-card');
+        var head = el('div', 'panel-line', '中继模式（跨公网加密隧道）');
+        head.style.fontWeight = '600';
+        card.appendChild(head);
+        var status = el('div', 'panel-line', '状态：' + relayStatusText());
+        status.style.fontSize = '12px';
+        card.appendChild(status);
+        var dead = (RELAY.sodiumOk === false);
+        /* M2.2 顶部主按钮：扫一扫绑定中继——复用 M2.1 全屏扫码组件
+         * （识别层零改动），xj3relay 码经 onDecode→adoptRelayPayload 领养
+         * 四键并自动开启；扫描取消（X）原路返回不收面板。 */
+        var scanBtn = el('button', 'panel-btn');
+        scanBtn.type = 'button';
+        scanBtn.style.cssText = 'display:flex;align-items:center;justify-content:center;'
+            + 'gap:8px;font-weight:600;background:#203170;border-color:#203170;color:#fff;';
+        scanBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" '
+            + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            + 'stroke-linejoin="round" aria-hidden="true">'
+            + '<rect width="5" height="5" x="3" y="3" rx="1" ry="1"/>'
+            + '<rect width="5" height="5" x="16" y="3" rx="1" ry="1"/>'
+            + '<rect width="5" height="5" x="3" y="16" rx="1" ry="1"/>'
+            + '<path d="M21 16h-3a2 2 0 0 0-2 2v3"/>'
+            + '<path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/>'
+            + '<path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/>'
+            + '<path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>'
+            + '</svg><span>扫一扫绑定中继</span>';
+        scanBtn.setAttribute('aria-label', '扫一扫绑定中继');
+        if (dead) {
+            scanBtn.disabled = true;
+            scanBtn.style.opacity = '0.5';
+        } else {
+            scanBtn.addEventListener('click', function () { openPairScanner(); });
+        }
+        card.appendChild(scanBtn);
+        /* M2.4 次选通道（队长拍板层级：扫一扫→6 位码→高级折叠）：扫一扫
+         * 大按钮正下方=「输入电脑上的 6 位配对码」输入框+【连接】钮。码=6 位
+         * 数字（inputmode=numeric 弹数字键盘+maxlength 6+非数字即剥），大
+         * 字号居中（跨屋檐抬头可读）；提交→pairCodeConnect 取同构载荷→
+         * 复用 adoptRelayPayload 领养（QR 同路零改动）；404/网络失败=人话
+         * 提示'配对码无效或已过期，请刷新电脑上的码'（one-time 码 TTL 300s）。
+         * 中继地址取高级框当前值（未动过=RELAY.url/门内预填），空则缺省。 */
+        var pairLabel = el('div', 'panel-line', '输入电脑上的 6 位配对码');
+        pairLabel.style.cssText = 'font-size:12px;color:#6b7280;margin-top:10px;';
+        card.appendChild(pairLabel);
+        var pairRow = el('div', 'panel-line');
+        /* M2.7 急修⑨（队长真机截图实锤：输入框被挤成细条）：输入框 flex:1
+         * 扩展 + 连接钮 width:80px + flex-shrink:0 固定宽——.panel-btn 基类
+         * 的 width:100% 是挤压根源，行内显式宽度覆盖后并排不互挤。 */
+        pairRow.style.cssText = 'display:flex;gap:8px;align-items:stretch;margin-top:4px;'
+            + 'width:100%;';
+        pairRow.dataset.m27 = 'xj3-m27-pairrow';   /* 打包特征码+IAB 布局锚点 */
+        var pairInput = el('input', 'hitl-input');
+        pairInput.type = 'text';
+        pairInput.setAttribute('inputmode', 'numeric');
+        pairInput.setAttribute('maxlength', '6');
+        pairInput.setAttribute('pattern', '[0-9]*');
+        pairInput.setAttribute('autocomplete', 'one-time-code');
+        pairInput.setAttribute('aria-label', '输入电脑上的 6 位配对码');
+        pairInput.placeholder = '6 位数字';
+        /* 急修⑨双保险：flex:1+min-width:0（弹性扩展不被挤没） */
+        pairInput.style.cssText = 'flex:1;min-width:0;font-size:22px;font-weight:600;'
+            + 'letter-spacing:6px;text-align:center;';
+        pairInput.addEventListener('input', function () {
+            pairInput.value = String(pairInput.value).replace(/\D+/g, '').slice(0, 6);
+        });
+        pairRow.appendChild(pairInput);
+        var pairBtn = el('button', 'panel-btn', '连接');
+        pairBtn.type = 'button';
+        pairBtn.setAttribute('aria-label', '用 6 位配对码连接中继');
+        /* 急修⑨：width:80px + flex-shrink:0 固定宽——覆盖 .panel-btn 的
+         * width:100%（挤压根源），与输入框 flex:1 并排不互挤。 */
+        pairBtn.style.cssText = 'width:80px;flex-shrink:0;font-weight:600;';
+        var pairHint = el('div', 'panel-hint', '');
+        pairHint.style.cssText = 'display:none;margin-top:4px;';
+        function pairSubmit() {
+            var code = String(pairInput.value || '');
+            pairHint.style.display = 'none';
+            if (!/^\d{6}$/.test(code)) {
+                pairHint.textContent = '请输入 6 位数字配对码';
+                pairHint.style.display = '';
+                return;
+            }
+            pairBtn.disabled = true;
+            pairBtn.textContent = '取码中…';
+            var addr = String(urlInput.value || '').trim() || RELAY.url || RELAY_DEFAULT_URL;
+            pairCodeConnect(code, addr).then(function (r) {
+                if (r.ok) { return; }   /* adopt 已 toast，0.8s 后整体重生 */
+                pairBtn.disabled = false;
+                pairBtn.textContent = '连接';
+                /* M2.8④：错误分类（网络不通≠码过期，人话分开） */
+                if (r.reason === 'network') {
+                    pairHint.textContent = '无法连接中继服务器，请检查网络或稍后重试';
+                } else if (r.reason === 'notfound') {
+                    pairHint.textContent = '配对码无效或已过期——请看电脑上的倒计时，在有效期内输入';
+                } else {
+                    pairHint.textContent = '配对失败（' + (r.reason || '未知') + '），请刷新电脑上的码';
+                }
+                pairHint.style.display = '';
+            });
+        }
+        pairBtn.addEventListener('click', pairSubmit);
+        pairRow.appendChild(pairBtn);
+        card.appendChild(pairRow);
+        card.appendChild(pairHint);
+        var row = el('label', 'panel-line');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;';
+        var chk = el('input');
+        chk.type = 'checkbox';
+        chk.checked = RELAY.on;
+        chk.setAttribute('aria-label', '启用中继');
+        var chkText = el('span', null, '启用中继（扫码绑定后自动开启）');
+        chkText.style.fontSize = '13px';
+        row.appendChild(chk);
+        row.appendChild(chkText);
+        card.appendChild(row);
+        /* M2.2 反人类 UI 清理落点：<details>『高级（开发者选项）』默认折叠
+         * +小字灰显——本机编号/令牌手输框/账号框/服务器地址全收进去，普通
+         * 用户视线里只剩：扫一扫大按钮+状态行+启用开关。 */
+        var adv = el('details');
+        adv.style.cssText = 'margin-top:10px;font-size:12px;color:#6b7280;';
+        var advSum = el('summary', null, '高级（开发者选项）');
+        advSum.style.cssText = 'cursor:pointer;color:#9ca3af;';
+        adv.appendChild(advSum);
+        var urlInput = el('input', 'hitl-input');
+        urlInput.type = 'text';
+        urlInput.value = RELAY.url || (inGate ? RELAY_DEFAULT_URL : '');
+        urlInput.placeholder = 'wss://服务器地址:端口';
+        urlInput.setAttribute('aria-label', '中继服务器地址');
+        adv.appendChild(urlInput);
+        var tokInput = el('input', 'hitl-input');
+        tokInput.type = 'text';
+        tokInput.value = relayToken();
+        tokInput.placeholder = '接入令牌（与电脑端中继令牌一致）';
+        tokInput.setAttribute('aria-label', '中继接入令牌');
+        tokInput.style.marginTop = '6px';
+        adv.appendChild(tokInput);
+        var accInput = el('input', 'hitl-input');
+        accInput.type = 'text';
+        accInput.value = RELAY.accountId;
+        accInput.placeholder = '账号（默认 xiaoju）';
+        accInput.setAttribute('aria-label', '中继账号');
+        accInput.style.marginTop = '6px';
+        adv.appendChild(accInput);
+        var saveBtn = el('button', 'panel-btn', '保存并应用（自动重载）');
+        saveBtn.type = 'button';
+        saveBtn.style.marginTop = '8px';
+        /* 硬前置①落点：sodium 初始化失败 → 中继控件置灰禁用（不白屏、
+         * 页面其余功能照常），提示语与横幅/toast 三处同口径。 */
+        if (dead) {
+            chk.disabled = true;
+            urlInput.disabled = true;
+            tokInput.disabled = true;
+            accInput.disabled = true;
+            saveBtn.disabled = true;
+            saveBtn.style.opacity = '0.5';
+            pairInput.disabled = true;   /* M2.4：6 位码通道同守硬前置①（置灰不白屏） */
+            pairBtn.disabled = true;
+            pairBtn.style.opacity = '0.5';
+            card.appendChild(el('div', 'panel-hint',
+                '中继初始化失败，已停用（' + (RELAY.lastErr || 'sodium 未就绪') + '）——其余功能不受影响'));
+        } else {
+            saveBtn.addEventListener('click', function () {
+                /* 🔴 零断层规则（写死）：模式切换（开/关或改址）=写配置后
+                 * location.reload 一次性重拉历史——运行中热切会让旧探活/旧
+                 * SSE/旧隧道与新状态混跑（断层+双跑），一律整体重生。 */
+                try {
+                    localStorage.setItem('xj3_relay_on', chk.checked ? '1' : '0');
+                    localStorage.setItem('xj3_relay_url', urlInput.value.trim().replace(/\/+$/, ''));
+                    localStorage.setItem('xj3_relay_token', tokInput.value.trim());
+                    localStorage.setItem('xj3_relay_account', accInput.value.trim() || 'xiaoju');
+                } catch (e) { /* 隐私模式忽略 */ }
+                location.reload();
+            });
+            adv.appendChild(saveBtn);
+        }
+        var meta = el('div', 'panel-hint',
+            '本机编号 ' + (RELAY.deviceId || '（启用时生成）') + ' | 账号 ' + RELAY.accountId
+            + (dead ? '' : (' | 密钥指纹 ' + (RELAY.fp || '…'))));
+        meta.style.marginTop = '6px';
+        adv.appendChild(meta);
+        card.appendChild(adv);
+        card.appendChild(el('div', 'panel-hint',
+            '扫电脑端二维码或输入电脑弹出的 6 位配对码=自动绑定（领养编号+令牌并自动开启）；'
+            + '隧道=招手→密钥交付→XChaCha20 端到端加密，中继服务器只见密文；'
+            + '断链 30s 内自动回退直连并周期重连。'));
+        return card;
+    }
+
+    installTransportFetch();   /* 运输层先于 init() 就位（首探活即走隧道口径） */
+    /* 桩环境对齐：window 与 globalThis 可能是两个对象（真机同一），核心
+     * core/mobile.js 裸标识符 fetch 走 global 作用域——双对象宿主下同步
+     * 一份，保证包装层对裸 fetch 调用方（XJ3Net 核心）同样生效。 */
+    if (typeof globalThis !== 'undefined' && globalThis !== window &&
+        typeof window.fetch === 'function') {
+        try { globalThis.fetch = window.fetch; } catch (e) { /* 忽略 */ }
+    }
+    if (RELAY.on) {
+        /* 异步初始化：不阻塞 DOMContentLoaded（页面先活，隧道后台就位） */
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', relayInit);
+        } else {
+            setTimeout(relayInit, 0);
+        }
+    }
+
+    /* ==================== 7. 富文本渲染（拷贝自 console.js@ee66ef0：
+     *                        escapeHtml / renderRich L3540 / renderRichTables L3579） ==================== */
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    function renderRichTables(text) {
+        /* 表格块 → 圆角容器内横滑表格（表格只在气泡内滑动，页面级永不横滚） */
+        var lines = String(text).split('\n');
+        var out = [];
+        var i = 0;
+        function isRow(l) { return /^\s*\|.*\|\s*$/.test(l); }
+        function isSep(l) { return /^\s*\|[\s:\-|]+\|\s*$/.test(l); }
+        while (i < lines.length) {
+            if (isRow(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])) {
+                var head = lines[i].split('|').slice(1, -1);
+                i += 2;
+                var rows = [];
+                while (i < lines.length && isRow(lines[i])) {
+                    rows.push(lines[i].split('|').slice(1, -1));
+                    i += 1;
+                }
+                var html = '<div class="md-table-wrap"><table><thead><tr>';
+                head.forEach(function (c) { html += '<th>' + escapeHtml(c.trim()) + '</th>'; });
+                html += '</tr></thead><tbody>';
+                rows.forEach(function (r) {
+                    html += '<tr>';
+                    r.forEach(function (c) { html += '<td>' + escapeHtml(c.trim()) + '</td>'; });
+                    html += '</tr>';
+                });
+                html += '</tbody></table></div>';
+                out.push(html);
+            } else {
+                out.push(escapeHtml(lines[i]));
+                i += 1;
+            }
+        }
+        return out.join('\n');
+    }
+
+    function renderRich(text) {
+        /* 转义 → 行内 code/粗体/标题/换行（console.js renderRich 精简镜像） */
+        var s = escapeHtml(text);
+        s = s.replace(/`([^`\n]+)`/g, '<code class="md-code">$1</code>');
+        s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/^### (.+)$/gm, '<div class="md-h">$1</div>');
+        return s;
+    }
+
+    function renderFinal(text) {
+        /* done 后正文富化：表格优先，其余走 renderRich（逐行保留换行结构） */
+        if (/^\s*\|.*\|\s*$/m.test(text) && text.indexOf('|') !== -1) {
+            return renderRichTables(text);
+        }
+        return renderRich(text);
+    }
+
+    /* ==================== 8. 消息构建器（镜像 console.js appendUserMessage L3838 /
+     *                        appendBotMessage L4765 的移动端精简形态） ==================== */
+    /* M2.5：ICON_BRAIN 退役——思考头行标识走内容文字"🧠"（内容标识 */
+    /* 豁免，沿用桌面先例）；折叠态头行=纯文字"已深度思考"+▸chevron SVG。 */
+    var ICON_CHEV = '<svg class="think-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>';
+    var ICON_CLIP = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>';
+    var ICON_CHECK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+    var ICON_X = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+
+    /* M2.7⑤：行构建与流挂载拆分（userRowEl/botRowEl）——历史分页需要
+     * "建行不入流"（prepend 插入点自定），追加路径 appendXxx 行为不变。 */
+    function userRowEl(text) {
+        var row = document.createElement('div');
+        row.className = 'msg-row msg-row--me';
+        var b = document.createElement('div');
+        b.className = 'bubble bubble--me';
+        b.textContent = text;                     /* 用户消息 textContent=零 XSS（桌面同源纪律） */
+        row.appendChild(b);
+        return row;
+    }
+
+    function appendUserMessage(text) {
+        var row = userRowEl(text);
+        streamAppend(row);
+        followIfPinned();
+        return row.firstChild;
+    }
+
+    /* <think> 块剥离（拷贝自 console.js splitThinkBlock L3640 的行为契约：
+     * 成对/游离标签容错剥离，正文空则给占位） */
+    function splitThinkBlock(text) {
+        var think = null;
+        var body = String(text == null ? '' : text);
+        var m = body.match(/<think>([\s\S]*?)<\/think>/);
+        if (m) {
+            think = m[1];
+            body = body.replace(m[0], '');
+        } else if (/<think>/.test(body)) {
+            var idx = body.indexOf('<think>');
+            think = body.slice(idx + 7);
+            body = body.slice(0, idx);
+        }
+        body = body.replace(/^\s+|\s+$/g, '');
+        return { think: think, body: body || (think !== null ? '（已思考完毕）' : text) };
+    }
+
+    /* ==================== 8.2 M2.5→M2.7 思维链卡（DeepSeek 风格，队长令） ====================
+     * M2.7 真流式直出（队长真机截图急修）：流式期=浅灰小字 .think-live 逐字
+     * 直出消息流（无骨架/无占位/无折叠容器）；done 后 0.8s 收起为本卡
+     * （"已深度思考 · 用时 X.X 秒"+▸箭头）→ 点击手风琴展开（布局流内推开
+     * 下方正式回复，绝不遮挡）。本卡=收起/回看形态，流式期不再出现。
+     * 结构（全部普通文档流，无 overlay/绝对定位）：
+     *   .think-card > button.think-toggle（头行）+ .think-acc > .think-acc-inner
+     *   > .think-stream（浅灰 13px pre-wrap 推理正文回看块）
+     * 手风琴机制=.think-acc 的 grid-template-rows 0fr→1fr 过渡（展开=推开
+     * 下方内容而非浮层遮盖）；▸chevron 展开时旋转 90°朝下。
+     * 红线：①流式增量 append 文本节点（createTextNode 只增不整块重排）
+     * ②stick-to-bottom 仅当距底 <THINK_FOLLOW_THRESHOLD(40px)——上滑看
+     * 历史时新字静默追加绝不拉底 ③完成后 THINK_COLLAPSE_MS(800ms) 自动折叠。 */
+    var THINK_COLLAPSE_MS = 800;
+
+    function buildThinkCard() {
+        var row = el('div', 'msg-row msg-row--them');
+        var card = el('div', 'think-card');
+        var btn = el('button', 'think-toggle');
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', 'false');
+        var label = el('span', 'think-label', '');
+        btn.appendChild(label);
+        btn.insertAdjacentHTML('beforeend', ICON_CHEV);
+        var acc = el('div', 'think-acc');           /* 手风琴外壳（grid-rows 过渡） */
+        var inner = el('div', 'think-acc-inner');   /* overflow:hidden 裁剪层 */
+        var stream = el('div', 'think-stream');     /* 浅灰推理正文（pre-wrap） */
+        inner.appendChild(stream);
+        acc.appendChild(inner);
+        card.appendChild(btn);
+        card.appendChild(acc);
+        row.appendChild(card);
+        var api = {
+            row: row, card: card, btn: btn, label: label,
+            acc: acc, inner: inner, stream: stream, open: false,
+            setOpen: function (open) {
+                api.open = !!open;
+                acc.classList.toggle('is-open', api.open);
+                btn.classList.toggle('is-open', api.open);
+                btn.setAttribute('aria-expanded', String(api.open));
+            },
+            toggle: function () { api.setOpen(!api.open); }
+        };
+        btn.addEventListener('click', function () {
+            api.toggle();
+            followIfPinned();
+        });
+        return api;
+    }
+
+    function thinkElapsedLabel(startedAt) {
+        var secs = Math.max(0, (Date.now() - startedAt) / 1000);
+        return '已深度思考 · 用时 ' + secs.toFixed(1) + ' 秒';
+    }
+
+    function buildThinkStatic(thinkText, elapsedLabel) {
+        /* 静态折叠卡（历史/bus_reply 用）：与流式卡同一手风琴形态，
+         * 默认收起、点击展开推开下方内容（M2.5 前形态退役）。 */
+        var c = buildThinkCard();
+        c.label.textContent = elapsedLabel || '已深度思考';
+        c.stream.textContent = String(thinkText || '').trim() || '（无推理内容）';
+        return c.row;
+    }
+
+    function botRowEl(text, source) {
+        /* 静态 bot 气泡行（历史/bus_reply 用）：think 剥离→折叠卡+富文本正文 */
+        var parts = splitThinkBlock(text);
+        var row = document.createElement('div');
+        row.className = 'msg-row msg-row--them';
+        if (parts.think !== null) {
+            row.appendChild(buildThinkStatic(parts.think, ''));   /* M2.5：默认"已深度思考" */
+        }
+        var b = document.createElement('div');
+        b.className = 'bubble bubble--them';
+        b.innerHTML = renderFinal(parts.body);
+        if (source) {
+            var tag = document.createElement('span');
+            tag.className = 'msg-src';
+            tag.textContent = source;
+            b.appendChild(document.createElement('br'));
+            b.appendChild(tag);
+        }
+        row.appendChild(b);
+        return row;
+    }
+
+    function appendBotMessage(text, source) {
+        var row = botRowEl(text, source);
+        streamAppend(row);
+        followIfPinned();
+        return row.querySelector('.bubble');
+    }
+
+    function appendErrorBubble(text) {
+        var row = document.createElement('div');
+        row.className = 'msg-row msg-row--them';
+        var b = document.createElement('div');
+        b.className = 'bubble bubble--them bubble--error';
+        b.textContent = text;
+        row.appendChild(b);
+        streamAppend(row);
+        followIfPinned();
+        return b;
+    }
+
+    /* ==================== 9. 流式对话（拷贝自 console.js@ee66ef0：
+     *   sendMessageStream L5042 / pump L5227 / handleEvent L5155 / ensureThinkCard L5080） ==================== */
+    var generating = false;
+    /* 看门狗/总闸已移交 XJ3Net.chatStream（双端唯一实现） */
+
+    function el(tag, cls, textContent) {
+        var e = document.createElement(tag);
+        if (cls) { e.className = cls; }
+        if (textContent !== undefined) { e.textContent = textContent; }
+        return e;
+    }
+
+    /* ==================== 8.2b M2.7 思维链真流式直出（队长真机截图急修） ====================
+     * 🔴 新形态（2026-11-01 队长令，替代 M2.5 骨架屏+折叠容器形态）：
+     * 流式期间=无骨架屏/无占位符/无折叠容器/无"思考中"头行——think 帧内容
+     * 以浅灰小字（#9ca3af 13px，.think-live）逐字直接 append 到消息流内；
+     * 仅 done 后 0.8s（THINK_COLLAPSE_MS）自动收起为「已深度思考 · 用时
+     * X.X 秒」头行 + 可展开手风琴（展开=浅灰块回看，同 M2.5 手风琴形态）。
+     * 红线保持：①增量 append 文本节点（createTextNode 只增不整块重排）
+     * ②stick-to-bottom 仅距底 <40px 才跟随（上滑看历史新字静默追加）。 */
+    function ensureLiveThink() {
+        var row = el('div', 'msg-row msg-row--them');
+        var live = el('div', 'think-live');       /* 浅灰小字直出层（无任何容器壳） */
+        row.appendChild(live);
+        streamAppend(row);
+        followIfPinned();
+        var api = {
+            row: row, live: live, startedAt: Date.now(),
+            labelText: '',
+            addText: function (delta) {
+                var s = String(delta == null ? '' : delta);
+                if (!s) { return; }
+                live.appendChild(document.createTextNode(s));   /* 逐字增量 append，绝不重排 */
+                if (nearBottom(THINK_FOLLOW_THRESHOLD)) { scrollToBottom(false); }
+            },
+            finish: function () {                  /* done 时刻定格用时，0.8s 后收起 */
+                var self = this;
+                self.labelText = thinkElapsedLabel(self.startedAt);
+                setTimeout(function () { self.collapse(); }, THINK_COLLAPSE_MS);
+            },
+            collapse: function () {                /* 直出灰字 → 折叠手风琴（原位替换） */
+                if (!api.row || !api.row.parentNode) { return; }
+                var text = live.textContent;
+                var c = buildThinkCard();
+                c.label.textContent = api.labelText || '已深度思考';
+                c.stream.textContent = text || '（无推理内容）';
+                c.setOpen(false);
+                api.row.parentNode.replaceChild(c.row, api.row);
+                followIfPinned();
+            },
+            fillIfEmpty: function (text) {         /* legacy 单帧路径：流式没接到字时兜底补全 */
+                if (!live.textContent && text) { live.textContent = String(text); }
+            }
+        };
+        return api;
+    }
+
+    /* ==================== 8.5 离线草稿箱（红线加固：断网不发虚空） ====================
+     * 断网时消息进 localStorage 队列（有序持久），探活恢复后按序自动补发；
+     * 横幅文案带队列数=离线模式可视化（红线 A2，2026-10-31 队长最高指令）。 */
+    var DRAFT_KEY = 'xj3_draft_queue';
+    function draftAll() {
+        try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]'); }
+        catch (e) { return []; }
+    }
+    function draftSave(q) {
+        try { localStorage.setItem(DRAFT_KEY, JSON.stringify(q)); } catch (e) { /* 隐私模式忽略 */ }
+    }
+    function draftPush(text) {
+        var q = draftAll();
+        q.push({ text: text, ts: Date.now() });
+        draftSave(q);
+        updateBannerText();
+    }
+    function draftCount() { return draftAll().length; }
+    function updateBannerText() {
+        var span = banner ? banner.querySelector('span') : null;
+        if (!span) { return; }
+        if (RELAY.on && !relayUsable()) {
+            /* M2：中继开而隧道未就绪——横幅归中继状态口径（降级/等待电脑端
+             * 上线/初始化失败），有局域网基址时探活仍可走直连（双层保险）。
+             * M2.7①：协议不匹配置顶优先（绝不静默失联）。 */
+            span.textContent = RELAY.protoMismatch
+                ? '版本不兼容，请升级电脑端/手机端'
+                : (RELAY.sodiumOk === false
+                    ? '中继初始化失败，已停用——可关闭中继走局域网直连'
+                    : (RELAY.degraded
+                        ? '中继不可达：已回退直连模式，恢复后自动重连'
+                        : '中继模式：正在建立加密隧道…'));
+            return;
+        }
+        if (!BASE && inApk()) {
+            /* netfix：APK 空基址≠"重连中"（没有可重连的目标）——明示
+             * 未连接主机+草稿箱兜底+配对门引导，不装死不瞎转。 */
+            span.textContent = '未连接主机：消息自动存草稿箱——扫码或输入地址连接后发送';
+            return;
+        }
+        var n = draftCount();
+        span.textContent = n
+            ? '离线模式：' + n + ' 条消息存于草稿箱，恢复后自动发送'
+            : '连接断开，正在重连…';
+    }
+
+    /* ==================== 8.6 M2.7④ 草稿箱队列逐条发送（回执驱动，队长令） ====================
+     * 单飞原则：同一时刻只允许一条草稿在途（draftPumping 闸门+每条等回执
+     * doneCb(ok) 才出队下一条）——旧形态多触发源（探活/隧道就绪）并发时
+     * 首条失败会静默卡队；现在失败=停下留队，等下一轮恢复事件再从头泵。 */
+    var draftPumping = false;
+    function flushDrafts() {
+        if (draftPumping || generating) { return; }
+        var q = draftAll();
+        if (!q.length) { return; }
+        draftPumping = true;
+        toast('网络恢复，补发草稿箱消息（' + q.length + ' 条）…');
+        (function pumpNext() {
+            var cur = draftAll();
+            if (!cur.length) {                     /* 队列已清（他处消费）→收闸 */
+                draftPumping = false;
+                updateBannerText();
+                toast('草稿箱已清空');
+                return;
+            }
+            if (banner && !banner.hidden) {        /* 中途又断线→留队等下轮恢复 */
+                draftPumping = false;
+                updateBannerText();
+                return;
+            }
+            if (generating) {                      /* 用户消息在途→稍后重试（sendRaw 忙时不回执） */
+                setTimeout(pumpNext, 800);
+                return;
+            }
+            sendRaw(cur[0].text, true, function (ok) {   /* 回执驱动：ok 才出队 */
+                if (!ok) {
+                    draftPumping = false;          /* 失败=留队，绝不丢稿 */
+                    updateBannerText();
+                    return;
+                }
+                var q2 = draftAll();
+                q2.shift();
+                draftSave(q2);
+                updateBannerText();
+                pumpNext();
+            });
+        })();
+    }
+
+    function sendMessage(text) {
+        if (generating) { return; }
+        /* 红线 A2：断网不发虚空——探活失败即入草稿箱（恢复自动补发）；
+         * netfix：APK 空基址=无目标可发，同走草稿箱+唤起配对门（横幅
+         * 文案引导），绝不向本地资产服务器发虚空请求。
+         * M2：中继开且隧道 up=有路可发（BASE 可空，tunnelFetch 承运）。 */
+        if ((banner && !banner.hidden) || (!BASE && inApk() && !RELAY.on)) {
+            draftPush(text);
+            appendUserMessage(text + '  [已存草稿箱]');
+            if (!BASE && inApk() && !RELAY.on) {
+                toast('未连接主机：消息已存草稿箱，连接后自动发送');
+                ensurePairGate(true);   /* 发送动作=明确要连，无视 dismissal */
+            } else {
+                toast('当前离线：消息已存草稿箱，恢复后自动发送');
+            }
+            return;
+        }
+        sendRaw(text, false, null);
+    }
+
+    function sendRaw(text, skipUserBubble, doneCb) {
+        var failed = false;          /* 单次上报口径：失败只在 finally 报一次 */
+        if (generating) { return; }
+        generating = true;
+        refreshSend();
+        if (!skipUserBubble) { appendUserMessage(text); }   /* 草稿补发不重复画用户气泡 */
+        var think = ensureLiveThink();
+        var answerEl = null;
+
+        function ensureAnswer() {
+            if (answerEl) { return answerEl; }
+            var row = el('div', 'msg-row msg-row--them');
+            var b = el('div', 'bubble bubble--them');
+            var content = el('div', 'bubble-content');
+            b.appendChild(content);
+            row.appendChild(b);
+            streamAppend(row);
+            answerEl = content;
+            followIfPinned();
+            return content;
+        }
+
+        var accAnswer = '';
+        var accThink = '';
+        var finished = false;
+
+        function handleEvent(etype, data) {
+            if (etype === 'think' && data && data.delta) {
+                accThink += data.delta;
+                think.addText(data.delta);
+            } else if (etype === 'tool' && data && data.name) {
+                think.addText('调用工具：' + data.name + '\n');
+            } else if (etype === 'answer' && data && data.delta) {
+                accAnswer += data.delta;
+                ensureAnswer().textContent = accAnswer;
+                followIfPinned();
+            } else if (etype === 'done') {
+                finished = true;
+                var parts = splitThinkBlock((data && data.reply) || accAnswer);
+                /* M2.5：乐观卡原位转正（不再移除+重建静态卡——那是 done 瞬间
+                 * 的整块重排跳动源）。零思考（无流式字且最终回复无 <think>）
+                 * 才退役整卡；流式没接到字而回复带 <think> 时兜底补全正文。 */
+                if (!accThink && parts.think === null) {
+                    if (think.row && think.row.parentNode) { think.row.remove(); }
+                } else {
+                    if (parts.think !== null) { think.fillIfEmpty(parts.think); }
+                    think.finish();   /* 0.8s 后自动折叠成"已深度思考 · 用时 X.X 秒" */
+                }
+                if (answerEl) {
+                    answerEl.innerHTML = renderFinal(parts.body);
+                    if (data && data.source) {
+                        answerEl.appendChild(document.createElement('br'));
+                        var tag = el('span', 'msg-src', data.source);
+                        answerEl.appendChild(tag);
+                    }
+                } else if (parts.body) {
+                    appendBotMessage((data && data.reply) || parts.body, data && data.source);
+                }
+                followIfPinned();
+            } else if (etype === 'error') {
+                finished = true;
+                if (think.row && think.row.parentNode) { think.row.remove(); }
+                appendErrorBubble('❌ ' + ((data && data.error) || '请求失败，稍后再试'));
+                followIfPinned();
+                failed = true;                   /* 服务端错误帧=草稿补发失败，留队重试 */
+            }
+        }
+
+        XJ3Net.chatStream({
+            message: text,
+            base: BASE,
+            onFrame: function (etype, data) {
+                try { handleEvent(etype, data); } catch (e) { /* 帧处置异常不上抛（移动口径） */ }
+            },
+        }).catch(function (e) {
+            if (finished) { return; }
+            if (e && e.xj3Watchdog) {
+                /* 看门狗中断：报错不转 legacy（桌面同款口径） */
+                if (think.row && think.row.parentNode) { think.row.remove(); }
+                appendErrorBubble('❌ ⏱️ 长时间无响应已自动中断——请直接重试');
+                followIfPinned();
+                failed = true;
+                return;
+            }
+            /* 流式失败 → legacy 单帧回退（拷贝自 console.js sendMessageLegacy L5281） */
+            fetch(BASE + '/api/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: text })
+            }).then(function (r) { return r.json(); }).then(function (j) {
+                if (j && j.code === 200 && j.data && j.data.reply) {
+                    var d = j.data;
+                    handleEvent('done', { reply: d.reply, source: d.source });
+                } else {
+                    appendErrorBubble('❌ ' + ((j && j.error) || '请求失败，稍后再试'));
+                }
+            }).catch(function () {
+                appendErrorBubble('❌ 网络异常——请检查与主机的连接');
+                followIfPinned();
+                failed = true;
+            });
+        }).finally(function () {
+            /* 看门狗/总闸已移交 XJ3Net 核心（唯一实现）——此处只管生成态收尾 */
+            generating = false;
+            refreshSend();
+            if (doneCb) { doneCb(!failed); }   /* 单次上报（成功=补发成功出队） */
+        });
+    }
+
+    /* ==================== 10. 历史加载（拷贝自 console.js loadHistory L4852） ====================
+     * M2.7⑤ 惰性加载（深水区排雷批：全量历史一次性渲染在长历史下首屏卡顿）：
+     * 首屏只渲染最新 HIST_PAGE_SIZE(50) 条（DocumentFragment 单次挂载），
+     * 更早历史经顶部「加载更早」按钮分页 prepend（每页 50 条）+滚动锚定
+     * （prepend 后按高度增量补偿 scrollTop，视口内容不跳变）。全量数据
+     * 仍在内存（historyAll），翻页零额外网络请求。 */
+    var historyLoaded = false;   /* M2：隧道就绪后补拉历史防重复渲染 */
+    var historyLoading = false;
+    var HIST_PAGE_SIZE = 50;     /* M2.7⑤：首页/每页条数 */
+    var historyAll = null;       /* 全量历史（时间正序） */
+    var historyRendered = 0;     /* 已渲染条数（自尾部向头部推进） */
+    var HIST_MORE_ID = 'mHistMore';
+
+    function histRowEl(m) {
+        if (m.role === 'user') { return userRowEl(m.content); }
+        return botRowEl(m.content, m.source);
+    }
+
+    function histMoreLabel(remaining) {
+        return '加载更早（还有 ' + remaining + ' 条）';
+    }
+
+    function buildHistMoreBtn(remaining) {
+        var row = el('div', 'msg-row msg-row--them hist-more-row');
+        var btn = el('button', 'hist-more-btn');
+        btn.type = 'button';
+        btn.id = HIST_MORE_ID;
+        btn.setAttribute('aria-label', '加载更早的历史消息');
+        btn.textContent = histMoreLabel(remaining);
+        btn.addEventListener('click', loadEarlierHistory);
+        row.appendChild(btn);
+        return row;
+    }
+
+    function loadHistory() {
+        if (historyLoaded || historyLoading) { return; }
+        if (!BASE && inApk() && !RELAY.on) { return; }   /* 空基址守卫：不去撞资产服务器（中继开=走隧道不算虚空） */
+        historyLoading = true;
+        fetch(BASE + '/api/history').then(function (r) { return r.json(); })
+            .then(function (res) {
+                historyLoading = false;
+                if (!res || res.code !== 200 || !res.data || !res.data.messages) { return; }
+                historyLoaded = true;
+                historyAll = res.data.messages;
+                historyRendered = 0;
+                var n = historyAll.length;
+                var start = Math.max(0, n - HIST_PAGE_SIZE);
+                historyRendered = n - start;
+                var frag = document.createDocumentFragment();
+                if (start > 0) { frag.appendChild(buildHistMoreBtn(start)); }   /* 未渲染余量=start */
+                for (var i = start; i < n; i++) { frag.appendChild(histRowEl(historyAll[i])); }
+                var s = streamEl();
+                if (!s) { return; }
+                if (s.firstChild) { s.insertBefore(frag, s.firstChild); }   /* 已有消息（草稿补发先行）→历史垫底 */
+                else { s.appendChild(frag); }
+                followIfPinned();
+            })
+            .catch(function () { historyLoading = false; /* 历史失败不阻塞主流程（探活横幅已示警） */ });
+    }
+
+    function loadEarlierHistory() {
+        /* 顶部「加载更早」：prepend 一页（50 条）+滚动锚定补偿。 */
+        if (!historyAll || !historyRendered) { return; }
+        var n = historyAll.length;
+        var remaining = n - historyRendered;
+        if (remaining <= 0) { return; }
+        var count = Math.min(HIST_PAGE_SIZE, remaining);
+        var start = n - historyRendered - count;
+        var s = streamEl();
+        if (!s) { return; }
+        var btn = document.getElementById(HIST_MORE_ID);
+        var oldHeight = s.scrollHeight, oldTop = s.scrollTop;
+        var frag = document.createDocumentFragment();
+        for (var i = start; i < start + count; i++) { frag.appendChild(histRowEl(historyAll[i])); }
+        if (btn && btn.parentNode && btn.parentNode.parentNode) {
+            /* 新行插在按钮行之前（按钮永远置顶，更早内容从其下生长） */
+            btn.parentNode.parentNode.insertBefore(frag, btn.parentNode);
+        } else {
+            s.insertBefore(frag, s.firstChild);
+        }
+        historyRendered += count;
+        var left = n - historyRendered;
+        if (left > 0 && btn) {
+            btn.textContent = histMoreLabel(left);
+        } else if (btn && btn.parentNode) {
+            btn.parentNode.remove();   /* 翻完=按钮整行退役 */
+        }
+        /* 滚动锚定：补偿 prepend 增量，用户视口停在原内容上（绝不跳顶）。 */
+        s.scrollTop = oldTop + (s.scrollHeight - oldHeight);
+    }
+
+    /* ==================== 11. 事件总线（拷贝自 console.js initUiEvents L4457：
+     *                        bus_reply L4497 + collab_msg L4526 的移动端形态） ==================== */
+    function initUiEvents() {
+        if (typeof EventSource !== 'function') { return; }
+        /* 排雷批：指数退避重连（2s 起、30s 封顶+抖动）——多 tab/后台线程
+         * 同时连 /api/events 时不再以固定 3s 硬重试打后端；恢复即清退避。 */
+        var es = null;
+        var esBackoff = 2000;
+        var esTimer = null;
+        function esConnect() {
+            /* 空基址守卫（netfix）：APK 内 SSE 同样吃资产服务器劫持的亏
+             * （200+HTML→es.onerror→被反复打回离线，探活偶然通过也会被
+             * 打穿）——BASE 空时不建连；配对成功即 reload 重建。
+             * M2：中继模式不建 SSE——隧道为 op:http 请求-响应型，长挂流
+             * 不适配（聊天/历史经隧道已覆盖；bus_reply/HITL 推送本批明示
+             * 不入隧道，回复本体仍在 chatStream 响应里，不丢）。 */
+            if ((!BASE && inApk()) || RELAY.on) { return; }
+            es = new EventSource(BASE + '/api/events');
+            es.onopen = function () {
+                esBackoff = 2000;         /* 恢复清退避 */
+                linkCheck();
+            };
+            es.onerror = function () {
+                setConnState(false);      /* SSE 断=连接异常，横幅示警 */
+                try { es.close(); } catch (e) { /* 忽略 */ }
+                es = null;
+                if (esTimer) { clearTimeout(esTimer); }
+                var delay = esBackoff + Math.floor(Math.random() * 800);
+                esBackoff = Math.min(30000, esBackoff * 2);
+                esTimer = setTimeout(esConnect, delay);
+            };
+            es.addEventListener('bus_reply', busReplyHandler);
+            es.addEventListener('collab_msg', collabMsgHandler);
+        }
+        var busReplyHandler = function (ev) {
+            try {
+                var d = JSON.parse(ev.data);
+                if (d && d.reply) { appendBotMessage(d.reply, d.source); }
+            } catch (e) { /* 坏帧丢弃 */ }
+        };
+        var collabMsgHandler = function (ev) {
+            try {
+                var m = JSON.parse(ev.data);
+                if (m && m.hitl) { renderHitlCard(m); }
+            } catch (e) { /* 坏帧丢弃 */ }
+        };
+        esConnect();
+    }
+
+    /* ==================== 12. HITL 确认卡（镜像 console.js renderCollabMsg L4542 /
+     *                        sendCollab L4663；移动端=老板手机审批面） ==================== */
+    function renderHitlCard(m) {
+        var options = (m.options && m.options.length) ? m.options
+            : ['同意', '驳回', '暂缓', '修改方案'];
+        var summary = String(m.summary || m.preview || '小橘请求确认').slice(0, 120);
+        var row = el('div', 'msg-row msg-row--them');
+        var card = el('div', 'hitl-card');
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-label', '操作确认卡');
+        var head = el('div', 'hitl-head');
+        head.innerHTML = ICON_CLIP;
+        head.appendChild(el('span', 'hitl-title', '⏸ 需要老板确认'));
+        card.appendChild(head);
+        card.appendChild(el('p', 'hitl-summary', summary));
+        var actions = el('div', 'hitl-actions');
+        var done = false;
+
+        function settle() {
+            done = true;
+            Array.prototype.forEach.call(actions.querySelectorAll('button'), function (b) {
+                b.disabled = true;
+            });
+            customInput.disabled = true;
+        }
+        function sendCollab(text) {
+            if (done) { return; }
+            settle();
+            fetch(BASE + '/api/collab/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: text })   /* 契约=body.text（桌面 sendCollab 同款） */
+            }).then(function (r) { return r.json(); })
+                .then(function (j) {
+                    var ok = j && (j.code === 200 || j.code === 0);
+                    card.appendChild(el('div', 'hitl-result',
+                        ok ? '✅ 已写回总线，等待小橘执行' : '❌ 写回失败，请到桌面控制台处理'));
+                })
+                .catch(function () {
+                    card.appendChild(el('div', 'hitl-result', '❌ 网络异常，请重试或到桌面处理'));
+                });
+            followIfPinned();
+        }
+        options.forEach(function (opt) {
+            var b = el('button', 'hitl-btn');
+            b.type = 'button';
+            if (opt === '同意') { b.className += ' hitl-btn--approve'; }
+            if (opt === '驳回') { b.className += ' hitl-btn--reject'; }
+            b.innerHTML = (opt === '同意' ? ICON_CHECK : (opt === '驳回' ? ICON_X : ''))
+                + '<span>' + escapeHtml(opt) + '</span>';
+            b.addEventListener('click', function () {
+                sendCollab('选择了：' + opt + ' — ' + summary.slice(0, 60));
+            });
+            actions.appendChild(b);
+        });
+        card.appendChild(actions);
+        var customInput = el('input', 'hitl-input');
+        customInput.type = 'text';
+        customInput.placeholder = '自定义回复（可选）…';
+        customInput.setAttribute('aria-label', '自定义回复');
+        customInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+                var v = customInput.value.trim();
+                if (v) { sendCollab('自定义指令：' + v); }
+            }
+        });
+        card.appendChild(customInput);
+        row.appendChild(card);
+        streamAppend(row);
+        followIfPinned();
+    }
+
+    /* ==================== 6.5 面板系统（MA2.1：抽屉条目的真实去处） ====================
+     * 待办=真实列表（/api/todos + done/reopen）；快捷指令=chip 直发；
+     * 连接设置=连接信息+刷新+清缓存；关于=版本+免责。 */
+    function handleNav(nav) {
+        if (nav === 'chat') { closePanel(); return; }
+        openPanel(nav);
+    }
+
+    var panel = $('#mPanel');
+    var panelTitle = $('#mPanelTitle');
+    var panelBody = $('#mPanelBody');
+    var panelBack = $('#mPanelBack');
+    if (panelBack) { panelBack.addEventListener('click', closePanel); }
+
+    function openPanel(nav) {
+        if (!panel) { return; }
+        panel.hidden = false;
+        var titles = { todo: '待办', quick: '快捷指令', settings: '连接设置', about: '关于' };
+        panelTitle.textContent = titles[nav] || '';
+        panelBody.textContent = '';
+        if (nav === 'todo') { renderTodoPanel(panelBody); }
+        else if (nav === 'quick') { renderQuickPanel(panelBody); }
+        else if (nav === 'settings') { renderSettingsPanel(panelBody); }
+        else if (nav === 'about') { renderAboutPanel(panelBody); }
+    }
+
+    function closePanel() {
+        if (panel) { panel.hidden = true; panelBody.textContent = ''; }
+    }
+
+    function toast(text, isError) {
+        var t = el('div', 'toast' + (isError ? ' toast--err' : ''), text);
+        document.body.appendChild(t);
+        setTimeout(function () { t.classList.add('is-shown'); }, 30);
+        setTimeout(function () {
+            t.classList.remove('is-shown');
+            setTimeout(function () { t.remove(); }, 300);
+        }, 2600);
+    }
+
+    /* ---- M2.5 待办三组抽屉（今天/进行中/已完成，队长令） ----
+     * 分组=纯函数（零后端改动，用既有字段）：已完成=status≠pending；未完成按
+     * created_at（SQLite CURRENT_TIMESTAMP=UTC）换算本地日——今天创建→「今天」
+     * 组（todos schema 无到期字段，「今日到期」口径不适用，挂账），否则→「进行中」。
+     * 红线：①组头=组名+数量徽标（今天=橙红/进行中=蓝/已完成=灰，微信未读红点风）
+     * ②已完成默认收起 ③勾选完成→300ms 掉落动画挪入已完成组+徽标同步
+     * ④性能=DocumentFragment 整组批量挂载+收起组零 DOM（展开才建）+PERF_TAG。 */
+    var TODO_GROUP_DEFS = [
+        { key: 'today', label: '今天', badge: 'todo-badge--today', openByDefault: true },
+        { key: 'ongoing', label: '进行中', badge: 'todo-badge--ongoing', openByDefault: true },
+        { key: 'done', label: '已完成', badge: 'todo-badge--done', openByDefault: false },
+    ];
+    var PERF_TAG = 'xj3-m25-perf-docfrag-lazy';   /* 性能标记（打包三道闸特征码） */
+    var TODO_ANIM_MS = 300;                       /* 掉落/落位动画时长 */
+    var ICON_CHEV_TODO = '<svg class="todo-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>';
+
+    function localYmd(d) {
+        return d.getFullYear() + '-' + (d.getMonth() + 1 < 10 ? '0' : '') + (d.getMonth() + 1)
+            + '-' + (d.getDate() < 10 ? '0' : '') + d.getDate();
+    }
+
+    function todoGroupKey(t, todayYmd) {
+        if (!t) { return 'ongoing'; }
+        if (t.status !== 'pending') { return 'done'; }
+        /* created_at=UTC"YYYY-MM-DD HH:MM:SS"——补 Z 换算本地日再比对；
+         * 解析失败归「进行中」（绝不静默丢条目）。 */
+        var raw = String(t.created_at || '');
+        var d = null;
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(raw)) {
+            var iso = raw.replace(' ', 'T');
+            if (!/Z$|[+\-]\d{2}:?\d{2}$/.test(raw)) { iso += 'Z'; }
+            d = new Date(iso);
+        }
+        return (d && !isNaN(d.getTime()) && localYmd(d) === todayYmd) ? 'today' : 'ongoing';
+    }
+
+    function groupTodos(todos, nowTs) {
+        var todayYmd = localYmd(new Date(nowTs === undefined ? Date.now() : nowTs));
+        var groups = { today: [], ongoing: [], done: [] };
+        (todos || []).forEach(function (t) {
+            groups[todoGroupKey(t, todayYmd)].push(t);
+        });
+        return groups;
+    }
+
+    var todoPanelState = { open: { today: true, ongoing: true, done: false } };
+
+    function refreshTodoBadge(entry) {
+        if (!entry.badge) { return; }
+        entry.badge.textContent = String(entry.items.length);
+        entry.badge.classList.toggle('todo-badge--zero', !entry.items.length);
+    }
+
+    function buildTodoGroupHead(entry, ctx) {
+        var g = entry.def;
+        var head = el('button', 'todo-group-head');
+        head.type = 'button';
+        var open = !!todoPanelState.open[g.key];
+        if (open) { head.classList.add('is-open'); }
+        head.setAttribute('aria-expanded', String(open));
+        var badge = el('span', 'todo-badge ' + g.badge);
+        entry.badge = badge;
+        head.appendChild(el('span', 'todo-group-title', g.label));
+        head.appendChild(badge);
+        head.insertAdjacentHTML('beforeend', ICON_CHEV_TODO);
+        refreshTodoBadge(entry);
+        head.addEventListener('click', function () { toggleTodoGroup(entry, ctx); });
+        entry.wrap.appendChild(head);
+    }
+
+    function buildTodoGroupItems(entry, ctx) {
+        /* 按需渲染：仅在组展开时调用（收起组零 DOM 红线）；
+         * DocumentFragment 整组一次挂载=单 reflow（100+条不卡顿红线）。
+         * M2.7⑥：行=todo-swipe 包装层（手势壳+行本体），点击/右滑共用
+         * onTodoRowClick 完成链，左滑走 onTodoSwipeDelete 删除链。 */
+        var g = entry.def;
+        var listEl = el('div', 'todo-items');
+        entry.listEl = listEl;
+        var frag = document.createDocumentFragment();
+        entry.items.forEach(function (t) {
+            frag.appendChild(todoItemEl(t, g.key === 'done',
+                function (row) { onTodoRowClick(row, t, entry, ctx); },
+                function (wrap) { onTodoSwipeDelete(wrap, t, entry); }));
+        });
+        listEl.appendChild(frag);
+        entry.wrap.appendChild(listEl);
+    }
+
+    function toggleTodoGroup(entry, ctx) {
+        var g = entry.def;
+        var open = !todoPanelState.open[g.key];
+        todoPanelState.open[g.key] = open;
+        var head = entry.wrap.querySelector('.todo-group-head');
+        if (head) {
+            head.classList.toggle('is-open', open);
+            head.setAttribute('aria-expanded', String(open));
+        }
+        if (open && !entry.listEl) { buildTodoGroupItems(entry, ctx); }   /* 展开才建 DOM */
+        if (entry.listEl) { entry.listEl.hidden = !open; }
+    }
+
+    function todoRowEl(t, done, onClick) {
+        /* 行本体（button）：点击=完成/恢复；M2.7⑥ 手势由外层 todo-swipe
+         * 包装层承担（左滑删除/右滑完成），行元素自身零改动。 */
+        var row = el('button', 'todo-row' + (done ? ' todo-row--done' : ''));
+        row.type = 'button';
+        row.appendChild(el('span', 'todo-dot'));
+        row.appendChild(el('span', 'todo-text', String(t.content || t.text || t.title || '')));
+        if (t.priority) { row.appendChild(el('span', 'todo-pri', String(t.priority))); }
+        if (onClick) { row.addEventListener('click', function () { onClick(row); }); }
+        return row;
+    }
+
+    /* ==================== M2.7⑥ 待办手势（队长令：左滑删除/右滑完成） ====================
+     * 结构：.todo-swipe（overflow 裁剪层+定位壳）> 两个 hint 层（左=红删除/
+     * 右=绿完成，随滑动渐显）+ .todo-row 本体（跟手 translateX，阻尼封顶
+     * 120px）。判定：横向位移 ≥60px 且 |dx|>|dy|（竖滚不劫持）；松手才提交
+     * （ onDelete/完成 复用既有回执链），不足阈值弹回。与抽屉动画协同：
+     * 右滑完成=is-dropping 掉落+is-landing 落位（与点击同路）；左滑删除=
+     * is-deleting 左滑出+淡出后整包装层退役。 */
+    var SWIPE_COMMIT_PX = 60;      /* 提交阈值 */
+    var SWIPE_SLOP_PX = 10;        /* 起手判定死区（防竖滚误触） */
+    var SWIPE_DRAG_MAX_PX = 120;   /* 跟手位移封顶（阻尼感） */
+    var ICON_TRASH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+
+    function bindTodoSwipe(wrap, row, onCommit) {
+        var sx = 0, sy = 0, dx = 0, dragging = false, horiz = null;
+        function reset() {
+            dragging = false; horiz = null; dx = 0;
+            row.style.transform = '';
+            wrap.classList.remove('is-swipe-del', 'is-swipe-done');
+        }
+        wrap.addEventListener('touchstart', function (e) {
+            if (e.touches.length !== 1) { reset(); return; }
+            sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+            dragging = true; horiz = null; dx = 0;
+            row.style.transition = 'none';       /* 跟手期去过渡 */
+        }, { passive: true });
+        wrap.addEventListener('touchmove', function (e) {
+            if (!dragging) { return; }
+            var t = e.touches[0];
+            dx = t.clientX - sx;
+            var dy = t.clientY - sy;
+            if (horiz === null) {
+                if (Math.abs(dx) < SWIPE_SLOP_PX && Math.abs(dy) < SWIPE_SLOP_PX) { return; }
+                horiz = Math.abs(dx) > Math.abs(dy);
+            }
+            if (!horiz) { return; }              /* 竖滚交还系统 */
+            if (e.cancelable) { e.preventDefault(); }   /* 横滑锁定（阻竖滚抢走） */
+            var clamped = Math.max(-SWIPE_DRAG_MAX_PX, Math.min(SWIPE_DRAG_MAX_PX, dx));
+            row.style.transform = 'translateX(' + clamped + 'px)';
+            wrap.classList.toggle('is-swipe-del', dx < -SWIPE_SLOP_PX);
+            wrap.classList.toggle('is-swipe-done', dx > SWIPE_SLOP_PX);
+        }, { passive: false });
+        function end() {
+            if (!dragging) { return; }
+            row.style.transition = '';
+            var committed = null;
+            if (horiz && dx <= -SWIPE_COMMIT_PX) {
+                row.classList.add('is-deleting');       /* 左滑出+淡出 */
+                committed = 'del';
+            } else if (horiz && dx >= SWIPE_COMMIT_PX) {
+                committed = 'done';                     /* 右滑=完成/恢复（与点击同路） */
+            }
+            reset();
+            if (committed && onCommit) { onCommit(committed); }
+        }
+        wrap.addEventListener('touchend', end);
+        wrap.addEventListener('touchcancel', reset);
+    }
+
+    function todoItemEl(t, done, onRowClick, onSwipeDelete) {
+        var row = todoRowEl(t, done, null);
+        var wrap = el('div', 'todo-swipe');
+        wrap.dataset.todoId = String(t.id);
+        var delHint = el('div', 'todo-swipe-hint todo-swipe-hint--del');
+        delHint.innerHTML = ICON_TRASH + '<span>删除</span>';
+        var doneHint = el('div', 'todo-swipe-hint todo-swipe-hint--done');
+        doneHint.innerHTML = ICON_CHECK + '<span>' + (done ? '恢复' : '完成') + '</span>';
+        wrap.appendChild(delHint);
+        wrap.appendChild(doneHint);
+        wrap.appendChild(row);
+        if (onRowClick) {
+            row.addEventListener('click', function () { onRowClick(row); });
+        }
+        bindTodoSwipe(wrap, row, function (dir) {
+            if (dir === 'del') {
+                if (onSwipeDelete) { onSwipeDelete(wrap); }
+            } else if (onRowClick) {
+                onRowClick(row);
+            }
+        });
+        return wrap;
+    }
+
+    /* M2.7⑦ 时间戳防冲突（五雷之三）：todos 写族请求带 ts（客户端时钟，
+     * 毫秒）——服务端 last-write-wins 显式化（旧写 409 人话提示），双端
+     * 同时改同一条不再后写静默覆盖先写。 */
+    function todoPost(id, action, cb) {
+        fetch(BASE + '/api/todos/' + id + '/' + action, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ts: Date.now() })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (j && j.code === 200) { cb(null, j); }
+                else { cb((j && j.error) || '操作失败'); }
+            })
+            .catch(function () { cb('网络异常'); });
+    }
+
+    function todoDelete(id, cb) {
+        /* 删除=DELETE + ?ts=（服务端 M2.7 LWW 门同族）。中继隧道 op 契约
+         * 只载 GET/POST——隧道态删除会被 tunnelFetch 拒绝，如实报人话
+         * （局域网直连可用；契约扩 DELETE 属 PC 端改造，三端同批纪律）。 */
+        fetch(BASE + '/api/todos/' + id + '?ts=' + Date.now(), { method: 'DELETE' })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (j && j.code === 200) { cb(null); }
+                else { cb((j && j.error) || '删除失败'); }
+            })
+            .catch(function (e) {
+                var msg = (e && e.message) || '';
+                cb(msg.indexOf('GET/POST') !== -1
+                    ? '中继隧道暂不支持删除（连局域网即可删）' : '网络异常');
+            });
+    }
+
+    function onTodoRowClick(row, t, entry, ctx) {
+        var wrap = row.closest ? row.closest('.todo-swipe') : null;
+        if (row.dataset.busy || (wrap && wrap.dataset.busy)) { return; }   /* 点击/左滑/右滑互斥 */
+        var toDone = entry.def.key !== 'done';
+        row.dataset.busy = '1';
+        if (toDone) { row.classList.add('is-dropping'); }   /* 300ms 掉落动画（正反馈） */
+        todoPost(t.id, toDone ? 'done' : 'reopen', function (err) {
+            if (err) {
+                row.classList.remove('is-dropping');
+                delete row.dataset.busy;
+                toast(err, true);
+                return;
+            }
+            setTimeout(function () {          /* 掉落动画走完再挪窝（300ms） */
+                row.classList.remove('is-dropping');
+                delete row.dataset.busy;
+                moveTodoRow(row, t, entry, ctx, toDone);
+            }, toDone ? TODO_ANIM_MS : 0);
+        });
+    }
+
+    function onTodoSwipeDelete(wrap, t, entry) {
+        /* 左滑删除（M2.7⑥）：is-deleting 滑出动画+DELETE?ts=（M2.7⑦），
+         * 回执成功才移除（徽标-1+整包装层退役）；失败=弹回+人话 toast。 */
+        var row0 = wrap.querySelector('.todo-row');
+        if (wrap.dataset.busy || (row0 && row0.dataset.busy)) { return; }
+        wrap.dataset.busy = '1';
+        todoDelete(t.id, function (err) {
+            delete wrap.dataset.busy;
+            if (err) {
+                wrap.classList.remove('is-deleting');
+                var row = wrap.querySelector('.todo-row');
+                if (row) { row.classList.remove('is-deleting'); }
+                toast(err, true);
+                return;
+            }
+            var i = entry.items.indexOf(t);
+            if (i >= 0) { entry.items.splice(i, 1); }
+            refreshTodoBadge(entry);          /* 徽标 -1 */
+            if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); }
+            toast('已删除待办');
+        });
+    }
+
+    function moveTodoRow(row, t, fromEntry, ctx, toDone) {
+        t.status = toDone ? 'done' : 'pending';
+        var toKey = toDone ? 'done' : todoGroupKey(t, localYmd(new Date()));
+        var toEntry = ctx.groups[toKey];
+        var i = fromEntry.items.indexOf(t);
+        if (i >= 0) { fromEntry.items.splice(i, 1); }
+        toEntry.items.unshift(t);
+        refreshTodoBadge(fromEntry);          /* 旧组徽标 -1 */
+        refreshTodoBadge(toEntry);            /* 新组徽标 +1 */
+        var wrap = row.closest ? row.closest('.todo-swipe') : null;   /* M2.7⑥：退役整个手势包装层 */
+        var retire = wrap || row;
+        if (retire.parentNode) { retire.parentNode.removeChild(retire); }
+        /* 目标组收起=零 DOM 纪律：只退役行+徽标计数；展开=落入组顶+落位动画。
+         * 落位件=新建行（绑定目标组闭包）——复用旧行会带着旧组的点击闭包
+         * （旧组 key 已失真，再点一次=同根重复完成实锤），必须重建。 */
+        if (todoPanelState.open[toKey] && toEntry.listEl) {
+            var newWrap = todoItemEl(t, toDone,
+                function (r2) { onTodoRowClick(r2, t, toEntry, ctx); },
+                function (w2) { onTodoSwipeDelete(w2, t, toEntry); });
+            toEntry.listEl.insertBefore(newWrap, toEntry.listEl.firstChild);
+            var newRow = newWrap.querySelector('.todo-row');
+            newRow.classList.add('is-landing');
+            setTimeout(function () { newRow.classList.remove('is-landing'); }, TODO_ANIM_MS + 20);
+        }
+    }
+
+    function renderTodoPanel(body) {
+        body.textContent = '加载中…';
+        fetch(BASE + '/api/todos').then(function (r) { return r.json(); })
+            .then(function (res) {
+                body.textContent = '';
+                if (!res || res.code !== 200 || !res.data || !res.data.todos) {
+                    body.appendChild(el('div', 'panel-hint', '待办加载失败'));
+                    return;
+                }
+                var todos = res.data.todos || [];
+                if (!todos.length) {
+                    body.appendChild(el('div', 'panel-hint', '待办清单是空的——对我说"记个待办"就行。'));
+                    return;
+                }
+                var groups = groupTodos(todos, Date.now());
+                body.dataset.perf = PERF_TAG;
+                var ctx = { body: body, groups: {} };
+                var frag = document.createDocumentFragment();   /* 整面板单次挂载 */
+                TODO_GROUP_DEFS.forEach(function (g) {
+                    var wrap = el('div', 'todo-group');
+                    wrap.dataset.group = g.key;
+                    var entry = { def: g, wrap: wrap, items: groups[g.key], badge: null, listEl: null };
+                    ctx.groups[g.key] = entry;
+                    frag.appendChild(wrap);
+                    buildTodoGroupHead(entry, ctx);
+                    if (todoPanelState.open[g.key]) { buildTodoGroupItems(entry, ctx); }
+                });
+                body.appendChild(frag);
+            })
+            .catch(function () { body.textContent = '待办加载失败（网络异常）'; });
+    }
+
+    /* ---- 快捷指令面板：chip 直发（对齐桌面 PLUGIN_QUICK_ACTIONS 可用子集） ---- */
+    function renderQuickPanel(body) {
+        body.appendChild(el('div', 'panel-hint', '点一下=直接对小橘说这句话：'));
+        var grid = el('div', 'quick-grid');
+        [
+            { label: '记个待办', text: '帮我记个待办：' },
+            { label: '系统自检', text: '系统自检' },
+            { label: '掷骰子', text: '掷骰子' },
+            { label: '帮我选股', text: '帮我选股' },
+        ].forEach(function (q) {
+            var chip = el('button', 'quick-chip', q.label);
+            chip.type = 'button';
+            chip.addEventListener('click', function () {
+                closePanel();
+                if (q.text.endsWith('：')) {
+                    input.value = q.text;      /* 需要补内容的指令：填入输入框 */
+                    input.focus();
+                    autoGrow();
+                    refreshSend();
+                } else {
+                    sendMessage(q.text);       /* 完整指令：直接发 */
+                }
+            });
+            grid.appendChild(chip);
+        });
+        body.appendChild(grid);
+    }
+
+    /* ---- 连接设置面板 ---- */
+    function renderSettingsPanel(body) {
+        body.textContent = '';
+        var info = el('div', 'panel-card');
+        info.appendChild(el('div', 'panel-line', '连接地址：' + (BASE || '同源（当前页面托管地址）')));
+        var online = !banner.hidden ? '重连中' : '已连接';
+        info.appendChild(el('div', 'panel-line', '连接状态：' + online));
+        body.appendChild(info);
+        var addrWrap = el('div', 'panel-card');
+        addrWrap.appendChild(el('div', 'panel-line', '服务器地址（APK/跨机场景填写，如 http://198.18.31.x:5003）：'));
+        var addrInput = el('input', 'hitl-input');
+        addrInput.type = 'text';
+        addrInput.value = BASE;
+        addrInput.placeholder = '留空=同源';
+        addrInput.setAttribute('aria-label', '服务器地址');
+        addrWrap.appendChild(addrInput);
+        var saveBtn = el('button', 'panel-btn', '保存地址并重连');
+        saveBtn.type = 'button';
+        saveBtn.addEventListener('click', function () {
+            var v = addrInput.value.trim().replace(/\/+$/, '');
+            try { localStorage.setItem('xj3_mobile_base', v); } catch (e) { /* 忽略 */ }
+            location.reload();
+        });
+        addrWrap.appendChild(saveBtn);
+        body.appendChild(addrWrap);
+        /* ---- M2 中继模式区：开关+中继地址+状态（localStorage 新键
+         * xj3_relay_url / xj3_relay_on，无历史旧键零迁移） ---- */
+        body.appendChild(renderRelaySection());
+        var pair = el('button', 'panel-btn', '扫码配对 / 重连主机');
+        pair.type = 'button';
+        pair.addEventListener('click', function () { showPairGate(); });
+        body.appendChild(pair);
+        var act = el('button', 'panel-btn', '立即检测连接');
+        act.type = 'button';
+        act.addEventListener('click', function () {
+            linkCheck();
+            toast('已发起连接检测');
+        });
+        body.appendChild(act);
+        var clear = el('button', 'panel-btn panel-btn--warn', '清除本页数据并刷新');
+        clear.type = 'button';
+        clear.addEventListener('click', function () {
+            try { localStorage.clear(); sessionStorage.clear(); } catch (e) { /* 忽略 */ }
+            location.reload();
+        });
+        body.appendChild(clear);
+        body.appendChild(el('div', 'panel-hint',
+            '说明：默认经同源/局域网直连主机；跨公网场景启用上方中继模式（加密隧道）。'));
+    }
+
+    /* ---- 关于面板 ---- */
+    /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
+     * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
+     * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
+    var APP_VERSION = 'Mobile v1.1.2';
+    function renderAboutPanel(body) {
+        body.textContent = '加载中…';
+        fetch(BASE + '/api/status').then(function (r) { return r.json(); })
+            .then(function (res) {
+                body.textContent = '';
+                var v = (res && res.data && res.data.version) || '未知';
+                var card = el('div', 'panel-card');
+                card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
+                card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
+                card.appendChild(el('div', 'panel-line', '服务版本：v' + v));
+                card.appendChild(el('div', 'panel-line', '定位：本地个人辅助 AI 管家'));
+                body.appendChild(card);
+                body.appendChild(el('div', 'panel-hint',
+                    '⚠️ 免责提示：自动化操作可能存在误差，重要文件请提前备份。'));
+            })
+            .catch(function () {
+                body.textContent = '';
+                var card = el('div', 'panel-card');   /* 离线也亮 App 版本（本地常量） */
+                card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
+                card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
+                body.appendChild(card);
+                body.appendChild(el('div', 'panel-hint', '版本信息获取失败（离线？）'));
+            });
+    }
+
+    /* ==================== 6.6 语音输入（MA2.1：麦克风必须活） ====================
+     * getUserMedia 权限申请 → MediaRecorder 录音 → POST /api/stt/transcribe
+     * （PyAV 解码+Whisper，与桌面 STT 同门槛）→ 文字填入输入框（可改后发送）。 */
+    var mediaStream = null;
+    var mediaRecorder = null;
+    var chunks = [];
+
+    function setMicRecording(on) {
+        micBtn.classList.toggle('mic-rec', on);
+        micBtn.setAttribute('aria-label', on ? '停止录音' : '语音输入');
+    }
+
+    function bindMic() {
+        micBtn.addEventListener('click', function () {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();          /* 停止→转写→填输入框 */
+                return;
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                toast('当前环境不支持麦克风（需 HTTPS/权限）', true);
+                return;
+            }
+            navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+                mediaStream = stream;
+                try {
+                    mediaRecorder = new MediaRecorder(stream);
+                } catch (e) {
+                    toast('录音器初始化失败：' + e.message, true);
+                    stream.getTracks().forEach(function (t) { t.stop(); });
+                    return;
+                }
+                chunks = [];
+                mediaRecorder.ondataavailable = function (e) {
+                    if (e.data && e.data.size) { chunks.push(e.data); }
+                };
+                mediaRecorder.onstop = function () {
+                    mediaStream.getTracks().forEach(function (t) { t.stop(); });
+                    setMicRecording(false);
+                    var blob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+                    if (blob.size < 1000) { toast('录音太短', true); return; }
+                    toast('转写中…');
+                    var fd = new FormData();
+                    fd.append('audio', blob, 'voice.webm');
+                    fetch(BASE + '/api/stt/transcribe', { method: 'POST', body: fd })
+                        .then(function (r) { return r.json(); })
+                        .then(function (j) {
+                            if (j && j.code === 200) {
+                                var text = (j.data && j.data.text) || '';
+                                if (text) {
+                                    input.value = (input.value ? input.value + ' ' : '') + text;
+                                    input.focus();
+                                    autoGrow();
+                                    refreshSend();
+                                    toast('已转写');
+                                } else {
+                                    toast((j.data && j.data.note) || '没听清', true);
+                                }
+                            } else {
+                                toast((j && j.error) || '转写失败', true);
+                            }
+                        })
+                        .catch(function () { toast('转写请求失败', true); });
+                };
+                mediaRecorder.start();
+                setMicRecording(true);
+                toast('开始录音，再点一次结束');
+            }).catch(function (e) {
+                toast('麦克风权限被拒绝，请在系统设置中允许 APP 使用麦克风后重试', true);
+            });
+        });
+    }
+
+    /* ==================== 6.7 附件上传（MA3：复用 doc_ingest 解析链） ==================== */
+    function bindAttach() {
+        var attachBtn = $('#mAttachBtn');
+        var fileInput = $('#mAttachFile');
+        if (!attachBtn || !fileInput) { return; }
+        attachBtn.addEventListener('click', function () { fileInput.click(); });
+        fileInput.addEventListener('change', function () {
+            var file = fileInput.files && fileInput.files[0];
+            fileInput.value = '';                 /* 允许重复选同一文件 */
+            if (!file) { return; }
+            toast('附件上传中：' + file.name);
+            var fd = new FormData();
+            fd.append('file', file, file.name);
+            fetch(BASE + '/api/attach_upload', { method: 'POST', body: fd })
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (j && j.code === 200) {
+                        toast('📎 附件已就绪：' + (j.data && j.data.name) + '（随下一条消息发送）');
+                    } else {
+                        toast('❌ ' + ((j && j.error) || '附件上传失败'), true);
+                    }
+                })
+                .catch(function () { toast('附件上传失败（网络）', true); });
+        });
+    }
+
+    /* ==================== 6.9 诊断面板呼出（netfix） ====================
+     * 三击顶栏标题「小橘3号」切换 #mCssDiag（MA3 记录的三击呼出当时未
+     * 落实，本批补齐）：显示当前基址+来源/最近探活 URL+结果+失败类别/
+     * 能力级——断连排查从"瞎猜"变"看数"。600ms 内三连击生效。 */
+    function bindDiagToggle() {
+        var title = document.querySelector('.topbar-title');
+        if (!title) { return; }
+        var taps = 0, last = 0;
+        title.addEventListener('click', function () {
+            var now = Date.now();
+            taps = (now - last < 600) ? (taps + 1) : 1;
+            last = now;
+            if (taps < 3) { return; }
+            taps = 0;
+            var d = document.getElementById('mCssDiag');
+            if (!d) { return; }
+            var show = d.style.display === 'none';
+            d.style.display = show ? 'block' : 'none';
+            if (show) { diagRender(); }
+        });
+    }
+
+    /* ==================== 初始化 ==================== */
+    function init() {
+        bindDrawer();
+        bindStream();
+        bindComposer();
+        bindMic();
+        bindAttach();
+        bindViewportFallback();
+        bindDiagToggle();
+        following = true;
+        scrollToBottom(false);
+        startLinkCheck();     /* 探活横幅触发源（MA2 接入） */
+        loadHistory();        /* 刷新加载后端历史 */
+        initUiEvents();       /* 总线：bus_reply+collab_msg HITL */
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+
+    /* 验收/调试钩子（唯一全局出口；netfix 扩容：配对门+诊断；M2 扩容：中继状态；
+     * M2.7 扩容：V5 链路快照/30s ping 立发/历史分页/草稿泵） */
+    window.__xj3Mobile = {
+        setConnState: setConnState,
+        sendMessage: sendMessage,
+        linkCheck: linkCheck,
+        showPairGate: showPairGate,
+        pairConnect: pairConnect,
+        parsePairingPayload: parsePairingPayload,
+        parseRelayPayload: parseRelayPayload,       /* M2.2：xj3relay 载荷契约 v1 解析（验收/冒烟） */
+        adoptRelayPayload: adoptRelayPayload,       /* M2.2：扫码领养四键（验收/冒烟） */
+        pairCodeUrl: pairCodeUrl,                   /* M2.4：6 位码取码 URL 构造（验收/冒烟） */
+        pairCodeConnect: pairCodeConnect,           /* M2.4：取码+领养一体（复用 adopt 链，验收/冒烟） */
+        groupTodos: groupTodos,                     /* M2.5：待办三组分组纯函数（验收/冒烟） */
+        renderTodoPanel: renderTodoPanel,           /* M2.5：待办面板直驱（IAB 冒烟计时） */
+        todoPanelState: todoPanelState,             /* M2.5：三组展开态（只读快照用） */
+        diag: DIAG,
+        relayState: function () {   /* 只读快照（验收/冒烟用，不含密钥本体） */
+            return {
+                on: RELAY.on, url: RELAY.url, state: RELAY.state,
+                sodiumOk: RELAY.sodiumOk, degraded: RELAY.degraded,
+                deviceId: RELAY.deviceId, accountId: RELAY.accountId,
+                fp: RELAY.fp, peerId: RELAY.peerId, lastErr: RELAY.lastErr,
+                pendingIds: Object.keys(RELAY.pending).length,
+                protoMismatch: RELAY.protoMismatch,             /* M2.7①：协议不匹配停重连态 */
+                phonePing: phonePingNow                          /* M2.7③：立发一次 ping（验收） */
+            };
+        },
+        linkSnapshot: function () {  /* M2.7② V5：链路分流快照（验收/冒烟） */
+            return {
+                relayOn: RELAY.on, lanAlive: LINK.lanAlive,
+                relayUp: relayUsable(), base: BASE,
+                protoMismatch: RELAY.protoMismatch
+            };
+        },
+        lanProbeFast: lanProbeFast,                 /* M2.7②：0.5s 局域网探针直驱 */
+        loadEarlierHistory: loadEarlierHistory,     /* M2.7⑤：分页直驱（验收/冒烟） */
+        historyInfo: function () {                  /* M2.7⑤：分页状态快照 */
+            return {
+                total: historyAll ? historyAll.length : 0,
+                rendered: historyRendered,
+                moreBtn: !!document.getElementById(HIST_MORE_ID)
+            };
+        },
+        draftQueue: function () { return draftAll(); },   /* M2.7④：草稿队列只读快照 */
+        flushDrafts: flushDrafts,
+        appVersion: APP_VERSION                     /* M2.7 版本治理：UI 大版本 */
+    };
+})();
