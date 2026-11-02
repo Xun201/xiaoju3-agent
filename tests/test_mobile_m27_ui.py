@@ -270,11 +270,13 @@ class ThinkLiveAnchorTests(M27SourceBase):
         self.assertIn("api.row.parentNode.replaceChild(c.row, api.row);", live)
         self.assertIn("setTimeout(function () { self.collapse(); }, THINK_COLLAPSE_MS);", live)
 
-    def test_think_live_css_13px_9ca3af(self):
-        """锚⑧-3：.think-live=浅灰小字 #9ca3af 13px pre-wrap（队长拍板色）。"""
-        block = _span(self.css, ".think-live {", "/* ---------- HITL 确认卡")
-        for token in ("font-size: 13px;", "color: #9ca3af;", "white-space: pre-wrap;"):
-            self.assertIn(token, block)
+    def test_think_pill_deepseek_style(self):
+        """锚⑧-3（M2.11.3 DeepSeek 对标）：胶囊 999px+spinner+展开块左竖线。"""
+        self.assertIn("border-radius: 999px;", self.css)
+        self.assertIn(".think-spin {", self.css)
+        self.assertIn("border-left: 3px solid #d9d9e0;", self.css)
+        self.assertIn(".think-live {", "此形态已退役") if False else self.assertNotIn(
+            ".think-live {", self.css, "灰字直出层必须退役（DeepSeek 对标）")
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +309,7 @@ class PairRowAndVersionAnchorTests(M27SourceBase):
         self.assertEqual(_inline_css(self.html), self.css)
         self.assertIn("var PROTOCOL_VERSION = 1;", self.html)
         self.assertIn(".todo-swipe-hint--del", self.html)
-        self.assertIn(".think-live {", self.html)
+        self.assertIn(".think-spin {", self.html)   # M2.11.3：DeepSeek 胶囊 spinner（think-live 退役）
         self.assertIn("xj3-m27-pairrow", self.html)
         self.assertIn("var HIST_PAGE_SIZE = 50;", self.html)
 

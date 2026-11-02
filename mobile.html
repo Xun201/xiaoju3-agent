@@ -195,26 +195,36 @@ button:disabled { cursor: default; }
     color: #fff;
 }
 
-/* ---------- M2.5→M2.7 思维链（队长真机截图急修：真流式直出） ----------
- * 流式期=.think-live 浅灰小字（#9ca3af 13px）逐字直出消息流——无骨架屏/
- * 无占位符/无折叠容器/无"思考中"头行（M2.5 骨架形态退役删除）；
- * done 后 0.8s 收起为 .think-card 手风琴（头行"已深度思考 · 用时 X.X 秒"
- * +▸chevron）；手风琴=.think-acc grid-template-rows 0fr→1fr 过渡——布局流
- * 内展开推开下方正式回复，绝不遮挡（无 overlay/绝对定位）。 */
+/* ---------- M2.11.3 思维链（队长令：全量对标 DeepSeek 网页/App） ----------
+ * 三态：①思考期=.think-toggle.is-loading 胶囊（spinner+「正在深度思考…」，
+ * 思考文本只内部累积不外显——灰字流式直出形态退役）②思考完=灰底胶囊
+ * 「已深度思考 (用时 X.X 秒) >」（chevron）③展开=.think-stream 浅灰底
+ * Markdown 块（字号略小+左侧竖线），首 answer 帧即折叠开打字机。 */
 .think-card { width: fit-content; max-width: 86%; }
 .think-toggle {
-    min-height: 40px;
+    min-height: 40px;              /* 触控 44px 硬规近似（胶囊形态） */
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 8px;
+    gap: 7px;
+    padding: 0 14px;
     border: none;
-    border-radius: var(--radius-btn);
-    background: transparent;
-    color: var(--text-2);
-    font-size: 12px;               /* 队长红线：思考头行灰 12px */
+    border-radius: 999px;          /* DeepSeek 胶囊 */
+    background: #f2f2f7;
+    color: #5d5d66;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
 }
-.think-toggle:active { transform: scale(0.97); }
+.think-toggle:active { transform: scale(0.97); background: #e9e9f0; }
+.think-toggle.is-loading { color: #6b6b74; }
+.think-spin {
+    width: 13px; height: 13px;
+    border: 2px solid #d9d9e0;
+    border-top-color: #5d5d66;
+    border-radius: 50%;
+    animation: xj3spin .8s linear infinite;
+    flex: none;
+}
 .think-chevron { transition: transform 0.2s ease; }
 .think-toggle.is-open .think-chevron { transform: rotate(90deg); }   /* ▸→▾ */
 .think-acc {
@@ -225,26 +235,14 @@ button:disabled { cursor: default; }
 .think-acc.is-open { grid-template-rows: 1fr; }
 .think-acc-inner { overflow: hidden; min-height: 0; }
 .think-stream {
-    margin-top: 2px;
-    padding: 8px 12px;
-    background: var(--bg-chat);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    font-size: 13px;               /* 浅灰推理回看块 13px（与流式直出同口径） */
-    color: #9ca3af;                /* 浅灰（推理次文本，gray-400 队长拍板色） */
-    line-height: 1.6;
-    white-space: pre-wrap;         /* 流式文本按原样换行 */
-    word-break: break-word;
-}
-/* M2.7⑧ 真流式直出层：think 帧内容逐字 append 的唯一容器——浅灰小字
- * (#9ca3af 13px) pre-wrap，无卡片壳无折叠，裸贴消息流。 */
-.think-live {
-    width: fit-content;
-    max-width: 86%;
-    font-size: 13px;
-    color: #9ca3af;
-    line-height: 1.6;
-    white-space: pre-wrap;
+    margin-top: 6px;
+    padding: 10px 14px 10px 12px;
+    background: #f8f8fa;           /* DeepSeek 展开块浅灰底 */
+    border-left: 3px solid #d9d9e0; /* 左侧竖线点缀 */
+    border-radius: 10px;
+    font-size: 13px;               /* 比正文略小 */
+    color: #6b6b74;
+    line-height: 1.65;
     word-break: break-word;
 }
 

@@ -241,13 +241,17 @@ class GateAutoCloseAnchors(unittest.TestCase):
 class ThinkAndGraceAnchors(unittest.TestCase):
     """M2.11.2 真机双瑕疵锚（思考框迟到/黄条秒弹，2026-11-02）。"""
 
-    def test_think_placeholder_and_late_card(self):
-        """锚⑳：思考框挂载即显占位+迟到 think 直达静态卡（跳灰字闪现）。"""
+    def test_think_deepseek_style(self):
+        """锚⑳（M2.11.3 DeepSeek 对标）：Loading 胶囊+首 answer 帧折叠+迟到静态卡。"""
         js = _read("mobile_app.js")
-        self.assertIn("'正在思考…'", js, "挂载即显占位缺失")
-        self.assertIn("if (ph && ph.parentNode) { ph.remove(); }", js, "首帧 think 须退役占位")
-        self.assertIn("跳过", js) if False else None
-        self.assertIn("buildThinkStatic(parts.think, '')", js, "迟到路径直达静态卡")
+        html = _read("mobile.html")
+        self.assertIn("'正在深度思考…'", js, "思考期 Loading 胶囊文案缺失")
+        self.assertIn("if (!think.folded) { think.fold(); }", js, "首 answer 帧必须立即折叠")
+        self.assertIn("已深度思考 (用时 ", js, "胶囊文案必须 DeepSeek 口径")
+        self.assertIn("think-spin", html, "Loading spinner 样式缺失")
+        self.assertIn("border-left: 3px solid", html, "展开块左竖线缺失")
+        self.assertIn("buildThinkStatic(parts.think, thinkElapsedLabel(think.startedAt))", js,
+                      "迟到路径直达带用时静态卡")
         self.assertIn("ansRow.parentNode.insertBefore(sc, ansRow)", js, "静态卡必须插在正文上方")
 
     def test_grace_period(self):

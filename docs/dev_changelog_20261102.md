@@ -303,3 +303,22 @@ FGS 契约（停止只许 stopService）｜诊断脚手架必须物理摘除｜s
 - 靶场件：`_dev/ldp_cdp_eval.js`（CDP 驱动）+`_dev/ux_rescue_server_20261102.py`（mock：health/history 双模式/chat SSE 含 late 迟到靶）
 - 待办库：#373-378（机箱审计六项）+#379 已销账（前台服务）
 - 下一步：**M3 能力分级落地**（capabilities 端点+中转开关+needs-cloud 显隐+兜底引导+#330 防吹牛；动 server.py 与 #374 一键部署同批）
+
+---
+
+## DeepSeek 思维链对标批（v1.2.2.1/vc38，2026-11-02 晚二段）
+
+### 讨论背景
+队长令：思维链展现（流式灰字一行行蹦）体验不佳，全量对标 DeepSeek 网页/App 再改——禁自造轮子。
+
+### 交付（像素级三态+时序解耦）
+①思考期=Loading 胶囊「正在深度思考…」（spinner 动画；**思考文本只内部累积不外显**——M2.7 灰字流式直出形态退役）②思考完=灰底胶囊「已深度思考 (用时 X.X 秒) >」（999px 圆角+chevron 旋转）③展开=浅灰底（#f8f8fa）Markdown 块（renderRich 渲染，13px 比正文略小+左侧 3px 竖线 #d9d9e0）④时序解耦：think=独立子节点与正文彻底分离；**首 answer 帧立即折叠思考框开打字机**（旧=done+0.8s 才收）；历史/迟到路径同款胶囊化（buildThinkStatic 一致性）。
+
+### 靶场四态全证（CDP DOM 断言+截图三张）
+Loading（is-loading+spin+文案）→折叠（用时 2.0 秒，slowthink 靶 2s 计时准）→展开（acc is-open+文本在）→正文零污染（answer 无 think 残留+行序 THINK/ANSWER）。截图 _dev/shots/ds_1_loading/ds_2_folded/ds_3_expanded.png。靶场件顺手修：mock 新增 slowthink 模式（2s 思考窗供截图）+修启动重置模式乌龙（重启不再清模式文件）。
+
+### 交付
+v1.2.2.1/vc38（SHA 6ad5fd7b…67bc）测试版（v1.2.2 已封板，UI 迭代走第四位）；锚⑳更新共 24 锚全过。
+
+### 对标批补遗（锚随形态升级）
+重构打破 3 枚旧思维链锚（.think-live 直出层/pre-wrap/#9ca3af——形态已退役）+发现 **mobile.css 四处镜像纪律**（根 css+www+assets 两份——此前只知三源 html/js）：css 四处已同步重打包（终 SHA c5ed0a03f6995034aaa9b7bbf480284ce228044a3ba6fcd0ee190b8e9a8f6485）；m25/m27 锚升级为 DeepSeek 形态（胶囊 999px/spinner/左竖线/think-live 必须绝迹）；全仓 3204/0 复原。

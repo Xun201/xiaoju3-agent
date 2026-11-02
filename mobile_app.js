@@ -2069,20 +2069,19 @@
         return { think: think, body: body || (think !== null ? '（已思考完毕）' : text) };
     }
 
-    /* ==================== 8.2 M2.5→M2.7 思维链卡（DeepSeek 风格，队长令） ====================
-     * M2.7 真流式直出（队长真机截图急修）：流式期=浅灰小字 .think-live 逐字
-     * 直出消息流（无骨架/无占位/无折叠容器）；done 后 0.8s 收起为本卡
-     * （"已深度思考 · 用时 X.X 秒"+▸箭头）→ 点击手风琴展开（布局流内推开
-     * 下方正式回复，绝不遮挡）。本卡=收起/回看形态，流式期不再出现。
-     * 结构（全部普通文档流，无 overlay/绝对定位）：
-     *   .think-card > button.think-toggle（头行）+ .think-acc > .think-acc-inner
-     *   > .think-stream（浅灰 13px pre-wrap 推理正文回看块）
+    /* ==================== 8.2 思维链卡（M2.11.3 全量对标 DeepSeek，队长令） ====================
+     * 三态：①思考期=.think-toggle.is-loading 胶囊（spinner+「正在深度思考…」，
+     * 思考文本只内部累积不外显——M2.7 灰字流式直出形态退役）
+     * ②思考完=灰底胶囊「已深度思考 (用时 X.X 秒) >」（chevron）
+     * ③展开=.think-stream 浅灰底 Markdown 块（13px+左竖线），首 answer 帧
+     * 或 done 即刻折叠。
+     * 结构（普通文档流，无 overlay/绝对定位）：
+     *   .think-card > button.think-toggle（胶囊头行）+ .think-acc > .think-acc-inner
+     *   > .think-stream（浅灰 Markdown 回看块）
      * 手风琴机制=.think-acc 的 grid-template-rows 0fr→1fr 过渡（展开=推开
      * 下方内容而非浮层遮盖）；▸chevron 展开时旋转 90°朝下。
-     * 红线：①流式增量 append 文本节点（createTextNode 只增不整块重排）
-     * ②stick-to-bottom 仅当距底 <THINK_FOLLOW_THRESHOLD(40px)——上滑看
-     * 历史时新字静默追加绝不拉底 ③完成后 THINK_COLLAPSE_MS(800ms) 自动折叠。 */
-    var THINK_COLLAPSE_MS = 800;
+     * 红线：①stick-to-bottom 仅当距底 <THINK_FOLLOW_THRESHOLD(40px，见顶部既有声明）
+     * ②正文气泡绝不混入思考内容（独立子节点）。 */
 
     function buildThinkCard() {
         var row = el('div', 'msg-row msg-row--them');
@@ -2121,15 +2120,15 @@
 
     function thinkElapsedLabel(startedAt) {
         var secs = Math.max(0, (Date.now() - startedAt) / 1000);
-        return '已深度思考 · 用时 ' + secs.toFixed(1) + ' 秒';
+        return '已深度思考 (用时 ' + secs.toFixed(1) + ' 秒)';   /* M2.11.3：DeepSeek 口径 */
     }
 
     function buildThinkStatic(thinkText, elapsedLabel) {
-        /* 静态折叠卡（历史/bus_reply 用）：与流式卡同一手风琴形态，
-         * 默认收起、点击展开推开下方内容（M2.5 前形态退役）。 */
+        /* 静态胶囊卡（历史/bus_reply 用）：与流式卡同形态，展开=浅灰底
+         * Markdown 块（M2.11.3 DeepSeek 对标）。 */
         var c = buildThinkCard();
         c.label.textContent = elapsedLabel || '已深度思考';
-        c.stream.textContent = String(thinkText || '').trim() || '（无推理内容）';
+        c.stream.innerHTML = renderRich(String(thinkText || '').trim() || '（无推理内容）');
         return c.row;
     }
 
@@ -2186,53 +2185,37 @@
         return e;
     }
 
-    /* ==================== 8.2b M2.7 思维链真流式直出（队长真机截图急修） ====================
-     * 🔴 新形态（2026-11-01 队长令，替代 M2.5 骨架屏+折叠容器形态）：
-     * 流式期间=无骨架屏/无占位符/无折叠容器/无"思考中"头行——think 帧内容
-     * 以浅灰小字（#9ca3af 13px，.think-live）逐字直接 append 到消息流内；
-     * 仅 done 后 0.8s（THINK_COLLAPSE_MS）自动收起为「已深度思考 · 用时
-     * X.X 秒」头行 + 可展开手风琴（展开=浅灰块回看，同 M2.5 手风琴形态）。
-     * 红线保持：①增量 append 文本节点（createTextNode 只增不整块重排）
-     * ②stick-to-bottom 仅距底 <40px 才跟随（上滑看历史新字静默追加）。 */
+    /* ==================== 8.2b 思维链流式挂载（M2.11.3 DeepSeek 对标） ====================
+     * 思考期=Loading 胶囊；文本内部累积；首 answer 帧/done=fold 成胶囊。 */
+    /* M2.11.3 队长令：思维链全量对标 DeepSeek——思考期=Loading 胶囊（文本
+     * 只内部累积不外显，灰字流式直出形态退役）；首 answer 帧或 done=立即
+     * fold 成「已深度思考 (用时 X.X 秒) >」胶囊；点击展开浅灰底 Markdown 块。 */
     function ensureLiveThink() {
-        var row = el('div', 'msg-row msg-row--them');
-        var live = el('div', 'think-live');       /* 浅灰小字直出层（无任何容器壳） */
-        /* M2.11.2 队长令（思考框迟到案）：挂载即显「正在思考…」占位——旧空壳
-         * 零高度不可见，think 帧迟到时正文先蹦、思考框才补上方=观感灾难；
-         * 首帧 think 到达即移除占位转灰字流。 */
-        var ph = el('span', null, '正在思考…');
-        ph.style.cssText = 'opacity:.7;letter-spacing:1px;';
-        live.appendChild(ph);
-        row.appendChild(live);
-        streamAppend(row);
+        var c = buildThinkCard();
+        c.btn.classList.add('is-loading');
+        var spin = el('span', 'think-spin');
+        c.btn.insertBefore(spin, c.btn.firstChild);
+        c.label.textContent = '正在深度思考…';
+        streamAppend(c.row);
         followIfPinned();
         var api = {
-            row: row, live: live, startedAt: Date.now(),
-            labelText: '',
+            row: c.row, card: c.card, btn: c.btn, label: c.label,
+            stream: c.stream, cardApi: c,
+            startedAt: Date.now(), folded: false, buf: '',
             addText: function (delta) {
                 var s = String(delta == null ? '' : delta);
                 if (!s) { return; }
-                if (ph && ph.parentNode) { ph.remove(); }   /* 首帧=占位退役 */
-                live.appendChild(document.createTextNode(s));   /* 逐字增量 append，绝不重排 */
-                if (nearBottom(THINK_FOLLOW_THRESHOLD)) { scrollToBottom(false); }
+                api.buf += s;                  /* 只累积不外显（Loading 态由胶囊呈现） */
             },
-            finish: function () {                  /* done 时刻定格用时，0.8s 后收起 */
-                var self = this;
-                self.labelText = thinkElapsedLabel(self.startedAt);
-                setTimeout(function () { self.collapse(); }, THINK_COLLAPSE_MS);
-            },
-            collapse: function () {                /* 直出灰字 → 折叠手风琴（原位替换） */
-                if (!api.row || !api.row.parentNode) { return; }
-                var text = live.textContent;
-                var c = buildThinkCard();
-                c.label.textContent = api.labelText || '已深度思考';
-                c.stream.textContent = text || '（无推理内容）';
+            fold: function () {                /* 首 answer 帧/done=立即折叠成胶囊 */
+                if (api.folded) { return; }
+                api.folded = true;
+                c.btn.classList.remove('is-loading');
+                if (spin.parentNode) { spin.remove(); }
+                c.label.textContent = thinkElapsedLabel(api.startedAt);
+                c.stream.innerHTML = renderRich(api.buf || '（无推理内容）');
                 c.setOpen(false);
-                api.row.parentNode.replaceChild(c.row, api.row);
                 followIfPinned();
-            },
-            fillIfEmpty: function (text) {         /* legacy 单帧路径：流式没接到字时兜底补全 */
-                if (!live.textContent && text) { live.textContent = String(text); }
             }
         };
         return api;
@@ -2379,6 +2362,8 @@
             } else if (etype === 'tool' && data && data.name) {
                 think.addText('调用工具：' + data.name + '\n');
             } else if (etype === 'answer' && data && data.delta) {
+                /* M2.11.3 队长令：首 answer 帧=思考框立即折叠，正文开始打字机 */
+                if (!think.folded) { think.fold(); }
                 accAnswer += data.delta;
                 ensureAnswer().textContent = accAnswer;
                 followIfPinned();
@@ -2391,16 +2376,15 @@
                 if (!accThink && parts.think === null) {
                     if (think.row && think.row.parentNode) { think.row.remove(); }
                 } else if (!accThink && parts.think !== null) {
-                    /* M2.11.2（迟到案）：流式零 think 而终稿带 think（帧经隧道
-                     * 丢失/legacy 回退）——直接静态折叠卡插在正文上方，跳过
-                     * 灰字闪现（旧 fillIfEmpty+finish=正文蹦完才补框观感源）。 */
+                    /* M2.11.2→M2.11.3（迟到案）：流式零 think 而终稿带 think
+                     * （帧经隧道丢失/legacy 回退）——静态胶囊卡插正文上方。 */
                     if (think.row && think.row.parentNode) { think.row.remove(); }
                     var ansRow = null, n = answerEl;
                     while (n && n !== document.body) {
                         if (n.classList && n.classList.contains('msg-row')) { ansRow = n; break; }
                         n = n.parentNode;
                     }
-                    var sc = buildThinkStatic(parts.think, '');
+                    var sc = buildThinkStatic(parts.think, thinkElapsedLabel(think.startedAt));
                     if (ansRow && ansRow.parentNode) {
                         ansRow.parentNode.insertBefore(sc, ansRow);
                     } else {
@@ -2408,8 +2392,9 @@
                     }
                     followIfPinned();
                 } else {
-                    if (parts.think !== null) { think.fillIfEmpty(parts.think); }
-                    think.finish();   /* 0.8s 后自动折叠成"已深度思考 · 用时 X.X 秒" */
+                    /* M2.11.3：流式已累积（或终稿补全）→done 即刻折叠成胶囊 */
+                    if (parts.think !== null && !think.buf) { think.buf = parts.think; }
+                    think.fold();
                 }
                 if (answerEl) {
                     answerEl.innerHTML = renderFinal(parts.body);

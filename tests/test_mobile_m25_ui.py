@@ -116,7 +116,7 @@ class ThinkAccordionLayoutAnchorTests(unittest.TestCase):
         inner = _span(self.css, ".think-acc-inner {", ".think-stream {")
         self.assertIn("overflow: hidden;", inner)
         self.assertIn("min-height: 0;", inner)
-        think_css = _span(self.css, "/* ---------- M2.5→M2.7 思维链",
+        think_css = _span(self.css, "/* ---------- M2.11.3 思维链",
                           "/* ---------- HITL 确认卡")
         self.assertNotIn("position: fixed", think_css)
         self.assertNotIn("position: absolute", think_css)
@@ -125,13 +125,11 @@ class ThinkAccordionLayoutAnchorTests(unittest.TestCase):
         """推理正文=浅灰 13px #9ca3af pre-wrap（M2.7⑧ 队长拍板口径：
         真流式直出小字；回看块与直出层同色同号）。"""
         block = _span(self.css, ".think-stream {", "/* ---------- HITL 确认卡")
-        for token in ("font-size: 13px;", "color: #9ca3af;",
-                      "white-space: pre-wrap;"):
+        # M2.11.3 DeepSeek 对标：浅灰底 md 块 13px #6b6b74 + 左竖线（.think-live 直出层退役）
+        for token in ("font-size: 13px;", "color: #6b6b74;",
+                      "border-left: 3px solid #d9d9e0;", "background: #f8f8fa;"):
             self.assertIn(token, block)
-        live = _span(self.css, ".think-live {", "/* ---------- HITL 确认卡")
-        for token in ("font-size: 13px;", "color: #9ca3af;",
-                      "white-space: pre-wrap;"):
-            self.assertIn(token, live)
+        self.assertIn(".think-spin {", self.css)
 
     def test_inline_css_synced(self):
         """内联段=源件（内联缺=修复没进包）。"""
