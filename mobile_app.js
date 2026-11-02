@@ -780,7 +780,9 @@
             relayView.appendChild(renderRelaySection(true));
             relayView.appendChild(el('div', 'panel-hint',
                 '出门在外连不上家里局域网时用：开启后经公网加密隧道连接电脑端小橘，'
-                + '中继服务器只见密文。切到后台时安卓可能休眠网络连接，回到前台会自动重连。'));
+                + '中继服务器只见密文。连接期间安卓通知栏会挂一条「小橘正在后台运行」'
+                + '常驻通知（前台服务硬性规定）——正是它保证切后台/息屏不断线；'
+                + '嫌碍眼可在系统设置里关该应用的通知（关闭后恢复切后台断连）。'));
             mainView.hidden = true;
             card.appendChild(relayView);
         }
@@ -1059,6 +1061,7 @@
                          payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
                 RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
                 hideBootLoader();   /* M2.10.9：隧道握手完成=加载态退场 */
+                nativeKeepAlive(true);   /* M2.11：隧道 up=前台服务挂常驻通知保活 */
                 RELAY.hostVerified = false;   /* M2.8③：先标未验证，探活过才升 */
                 relayBanner('');
                 toast('中继隧道已建立（端到端加密）');
@@ -1079,6 +1082,7 @@
                 /* M2.7①：版本不兼容=显式人话+停重连（对齐 PC tunnel_client
                  * stop 语义——升级前重连无意义），横幅/状态双落点，绝不静默。 */
                 RELAY.protoMismatch = true;
+                nativeKeepAlive(false);   /* M2.11：确定性失败=保活退役 */
                 RELAY.lastErr = '协议不匹配: ' + (frame.message || '');
                 RELAY.state = 'down';
                 try {
@@ -1354,10 +1358,24 @@
     }
 
     /* ---- 连接生命周期 ---- */
+    /* M2.11 前台服务保活桥（2026-11-02 真机三连案根治）：隧道 up=挂常驻通知
+     * （安卓硬性规定，拒绝权限则通知隐藏服务仍活）；中继降级/关闭=彻底释放。
+     * 浏览器/旧包无此插件=守卫静默跳过。原生件=KeepAliveService（dataSync 型）。 */
+    function nativeKeepAlive(on) {
+        try {
+            var ka = window.Capacitor && window.Capacitor.Plugins
+                && window.Capacitor.Plugins.KeepAlive;
+            if (!ka) { return false; }
+            if (on) { ka.start({}); } else { ka.stop({}); }
+            return true;
+        } catch (e) { console.warn('[keepAlive] 原生桥调用失败（不影响连接）', e); return false; }
+    }
+
     function relayDegrade(text) {
         if (!RELAY.on) { return; }
         RELAY.state = 'down';
         RELAY.degraded = true;
+        nativeKeepAlive(false);   /* 中继确定性失败=保活退役 */
         relayBanner(text || '中继不可达：已回退直连模式，恢复后自动重连');
         updateBannerText();
         linkCheck();
@@ -3201,6 +3219,8 @@
 
     /* ==================== 初始化 ==================== */
     function init() {
+        /* M2.11：中继未开=清掉上次会话可能残留的保活服务（页面重载不清服务） */
+        if (!RELAY.on) { nativeKeepAlive(false); }
         bindDrawer();
         bindStream();
         bindComposer();

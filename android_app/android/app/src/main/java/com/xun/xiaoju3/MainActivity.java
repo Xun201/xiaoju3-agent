@@ -13,12 +13,16 @@ import android.os.Build;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // 2026-11-02 前台服务批：注册保活插件（本地插件须在 super.onCreate 前）
+        registerPlugin(KeepAlivePlugin.class);
         super.onCreate(savedInstanceState);
         // 启动即请求运行时权限：相机（扫码配对）+ 麦克风（移动端语音转写，
         // WebView getUserMedia 需宿主持有授权后 onPermissionRequest 才会被放行）
+        // + 通知（Android 13+ 前台服务常驻通知的展示权，拒绝则通知隐藏服务仍活）
         ActivityCompat.requestPermissions(this,
             new String[]{Manifest.permission.CAMERA,
-                         Manifest.permission.RECORD_AUDIO}, 1001);
+                         Manifest.permission.RECORD_AUDIO,
+                         Manifest.permission.POST_NOTIFICATIONS}, 1001);
         // 红线加固 A3：渲染进程崩溃接管（2026-10-31 队长最高指令）——
         // WebView 渲染进程被杀（OOM/异常）绝不留死屏，recreate() 整体重建
         //（mobile.html 资产本地，重建即活）

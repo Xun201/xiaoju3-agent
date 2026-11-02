@@ -122,5 +122,34 @@ class BootAndDoorAnchors(unittest.TestCase):
         self.assertIn("document.visibilityState === 'visible'", js, "回前台分支缺失")
 
 
+class ForegroundServiceAnchors(unittest.TestCase):
+    """M2.11 前台服务保活锚（2026-11-02 真机三连案根治，自写内聚选型）。"""
+
+    def test_manifest_permissions_and_service(self):
+        """锚⑨：Android 14 合规三件+WAKE_LOCK+service dataSync 声明。"""
+        mf = _read("android_app", "android", "app", "src", "main", "AndroidManifest.xml")
+        for perm in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",
+                     "POST_NOTIFICATIONS", "WAKE_LOCK"):
+            self.assertIn(perm, mf, "缺权限 %s" % perm)
+        self.assertIn('.KeepAliveService', mf, "前台服务未声明")
+        self.assertIn('android:foregroundServiceType="dataSync"', mf,
+                      "Android 14 必须 dataSync 型声明")
+
+    def test_plugin_registered(self):
+        """锚⑩：MainActivity 注册 KeepAlive 插件+通知运行时权限。"""
+        ja = _read("android_app", "android", "app", "src", "main", "java",
+                   "com", "xun", "xiaoju3", "MainActivity.java")
+        self.assertIn("registerPlugin(KeepAlivePlugin.class)", ja, "插件未注册")
+        self.assertIn("POST_NOTIFICATIONS", ja, "通知权限未请求")
+
+    def test_js_bridge_wiring(self):
+        """锚⑪：JS 桥四挂点（up 启动/降级停/协议不匹配停/开机清理）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("function nativeKeepAlive", js, "保活桥缺失")
+        self.assertEqual(js.count("nativeKeepAlive(true)"), 1, "隧道 up 启动挂点异常")
+        self.assertGreaterEqual(js.count("nativeKeepAlive(false)"), 3,
+                                "停服务挂点不足（降级/协议不匹配/开机清理）")
+
+
 if __name__ == "__main__":
     unittest.main()

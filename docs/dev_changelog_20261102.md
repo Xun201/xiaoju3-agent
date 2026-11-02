@@ -165,3 +165,22 @@ v1.2.1.2/vc30 三道闸+解包四特征；交付中心=小橘手机端_v1.2.1.2_
 ### 坑（新入）
 - 🔴 兄弟 IIFE 作用域陷阱：跨作用域调用被 typeof 守卫静默吞（toast 案——上线以来从未生效）。
 - 🔴 动态渲染面板绑定一律事件委托，一次性 MutationObserver 绑定=时序赌局。
+
+---
+
+## 前台服务保活批：后台不断连根治（v1.2.1.3/vc31，2026-11-02 午后）
+
+### 讨论背景与选型（三步对抗论证）
+队长质疑"别人非商店 App 切后台不断，小橘一退就断"→秘书结论=前台服务。候选查证：@fainthit/android-foreground-reserve-client@0.1.0（2026-06-14 单发、无 repository=源码不可审计，法则 1 红线）/capacitor-foreground-service@1.0.3（2023-03 停更 Cap4/5 时代）/capacitor-foreground-location-service（定位域不符）。**判定=自写内聚**（KeepAliveService+KeepAlivePlugin ~200 行 Java 进 app 本体）：零 npm 供应链、零 Cap 升级牵连、机箱铁律执行标准②。反转条件=需原生层持有 WebSocket 时再评估成熟库。
+
+### 机制
+FGS 提进程优先级→系统不冻结（App Freezer 豁免）→WebView 事件驱动 JS（WSS onmessage+服务器 5s ping 的 pong 事件式回包）后台继续执行→隧道长连存活；partial WakeLock 保息屏 CPU。
+
+### 落地
+原生四件：KeepAliveService.java（dataSync 型+低优先级通知渠道+WakeLock 同生命周期+START_STICKY）/KeepAlivePlugin.java（@CapacitorPlugin start/stop）/Manifest 四权限+service 声明（AAPT 实抓 dataSync=0x1）/MainActivity registerPlugin+POST_NOTIFICATIONS 运行时请求。JS 四挂点：wave_ack up→start；degrade/protoMismatch→stop；init 中继未开→清理残留。中继卡提示改口径（常驻通知=硬性规定，嫌碍眼可系统层关）。
+
+### 坑（新入）
+- 🔴 `<service>` 必须在 `<application>` 内——放 manifest 层 AAPT 直接 resource linking failed。
+
+### 验证与挂账
+14 回归锚+三道闸+aapt permissions/xmltree 实抓；**真机后台行为（息屏 10 分钟不断）必须队长实测**——模拟器测不了 OEM 杀后台与 Doze 真实策略。交付=v1.2.1.3_后台保活测试版.apk（SHA e19c21f7a9eff0c7f32a7c334221885c77206df5f4344850a486d48ab872602f）。
