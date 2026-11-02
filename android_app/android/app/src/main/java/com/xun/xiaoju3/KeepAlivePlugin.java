@@ -22,25 +22,28 @@ public class KeepAlivePlugin extends Plugin {
 
     @PluginMethod
     public void start(PluginCall call) {
+        JSObject ret = new JSObject();
         try {
             KeepAliveService.start(getContext().getApplicationContext());
-            JSObject ret = new JSObject();
             ret.put("ok", true);
-            call.resolve(ret);
-        } catch (Exception e) {
-            call.reject("keepalive start failed: " + e.getMessage());
+        } catch (Throwable t) {
+            // P0 教训（2026-11-02）：原生失败=降级为普通模式，绝不带崩 APP
+            // （含 Android 12+ 后台启动限制 ForegroundServiceStartNotAllowedException）
+            ret.put("ok", false);
+            ret.put("error", String.valueOf(t.getMessage()));
         }
+        call.resolve(ret);
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
+        JSObject ret = new JSObject();
         try {
             KeepAliveService.stop(getContext().getApplicationContext());
-            JSObject ret = new JSObject();
             ret.put("ok", true);
-            call.resolve(ret);
-        } catch (Exception e) {
-            call.reject("keepalive stop failed: " + e.getMessage());
+        } catch (Throwable t) {
+            ret.put("ok", false);
         }
+        call.resolve(ret);
     }
 }

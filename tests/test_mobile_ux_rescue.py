@@ -150,6 +150,19 @@ class ForegroundServiceAnchors(unittest.TestCase):
         self.assertGreaterEqual(js.count("nativeKeepAlive(false)"), 3,
                                 "停服务挂点不足（降级/协议不匹配/开机清理）")
 
+    def test_p0_stop_never_uses_startforegroundservice(self):
+        """锚⑮（P0 闪退教训 2026-11-02）：停止路径绝不走 startForegroundService
+        ——FGS 契约要求其启动的服务必须 startForeground，否则系统抛致命
+        RemoteServiceException（v1.2.1.4 启动即闪退真根）。"""
+        java = _read("android_app", "android", "app", "src", "main", "java",
+                     "com", "xun", "xiaoju3", "KeepAliveService.java")
+        self.assertEqual(java.count("ContextCompat.startForegroundService("), 1,
+                         "startForegroundService 只许出现在 start() 一处")
+        self.assertIn("ctx.stopService(new Intent", java,
+                      "停止必须走 stopService 直停（无 FGS 契约）")
+        self.assertGreaterEqual(java.count("catch (Throwable"), 3,
+                                "原生路径必须全包 Throwable（失败降级绝不炸）")
+
 
 
 

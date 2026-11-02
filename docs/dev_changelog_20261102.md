@@ -203,3 +203,19 @@ FGS 提进程优先级→系统不冻结（App Freezer 豁免）→WebView 事�
 
 ### 交付
 v1.2.1.4/vc32（SHA 860259f223a00efcb3d5f51ef944828a5c074568441ea39344ce01973f7a5520）17 锚+三道闸+解包三特征。**真机双剧本验收过=M2 终封板**。
+
+---
+
+## P0 急救批：v1.2.1.4 启动即闪退（v1.2.1.5/vc33，2026-11-02 晚）
+
+### 根因（源码级可证）
+KeepAliveService.stop() 用 ContextCompat.startForegroundService 发 ACTION_STOP → onStartCommand 直接 stopSelf 而**从未调 startForeground**——违反安卓 8+ 前台服务契约，系统抛致命 RemoteServiceException（"did not then call Service.startForeground()"，启动后约 5s）。v1.2.1.4 init 里"保活开关默认关→nativeKeepAlive(false)"**每次启动必踩**。v1.2.1.4=首个带原生层上真机的包（v1.2.1.3 队长未装过）。registerPlugin(before super) 经 Capacitor 6 源码核验=bridgeBuilder.addPlugin 字段级安全，洗清。
+
+### 防御性重构（队长令②）
+stop 只走 stopService（无契约）；onStartCommand 全包 Throwable 失败即优雅退场；Plugin 双方法捕获一切异常 resolve ok:false 降级；ACTION_STOP 死路删除。
+
+### 验证与挂账
+P0 回归锚⑮+18 锚+三道闸；模拟器无加速起不来（WHPX 提权老坑，挂账待管理员装驱动）→本次=静态审查+契约论证+锚锁定，真机待队长装机确认。交付=小橘手机端_v1.2.1.5_P0闪退急救测试版.apk（SHA d468ee3e69c980c574463961c981a7a7981e36a679e0073a6eff4a856e95a064）。
+
+### 坑（新入·最高级）
+- 🔴🔴 **安卓 FGS 契约：startForegroundService 启动的服务必须在超时前调 startForeground，否则系统抛致命异常**——停止服务只许 stopService，绝不许 startForegroundService 发停止意图。此坑一发必炸 APP。
