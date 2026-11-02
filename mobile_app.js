@@ -673,6 +673,7 @@
         overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.55);'
             + 'display:flex;align-items:center;justify-content:center;padding:24px;';
         var card = document.createElement('div');
+        card.className = 'pair-card';   /* M2.10.8：红字提示挂载点——.pair-card 查询曾恒 null=818 崩溃真根 */
         card.style.cssText = 'background:#fff;border-radius:16px;padding:22px 18px;'
             + 'width:min(86vw,340px);box-shadow:0 12px 40px rgba(15,23,42,0.25);'
             + 'color:#1f2937;font-size:14px;';
@@ -815,7 +816,9 @@
                             err.className = 'pair-gate-error';
                             err.style.cssText = 'color:#ef4444;font-size:13px;'
                                 + 'padding:8px;margin-top:8px;text-align:center;';
-                            gate.querySelector('.pair-card').appendChild(err);
+                            /* M2.10.8：判空兜底——挂载点找不到就挂门本身，绝不 null.appendChild 炸 */
+                            var pc = gate.querySelector('.pair-card');
+                            (pc || gate).appendChild(err);
                         }
                         err.textContent = '⚠ 连接成功但聊天记录加载失败——请截图 vConsole Log 面板';
                     }
@@ -2315,6 +2318,17 @@
         return row;
     }
 
+    /* M2.10.8 队长令：刚连上历史空/没拉下来——绝不崩绝不白屏，默认欢迎气泡 */
+    function renderWelcomeIfEmpty() {
+        if (document.getElementById('mWelcome')) { return; }   /* 幂等 */
+        var s = document.getElementById('mStream');
+        if (!s) { s = document.querySelector('.stream') || document.querySelector('main'); }
+        if (!s || s.children.length > 0) { return; }           /* 已有内容不抢座 */
+        var w = botRowEl('终于连上啦～我是电脑端的小橘 🦊\n很高兴见到你！随便聊点什么吧', null);
+        w.id = 'mWelcome';
+        s.appendChild(w);
+    }
+
     function loadHistory() {
         if (historyLoaded || historyLoading) { return; }
         if (!BASE && inApk() && !RELAY.on) { return; }
@@ -2338,14 +2352,28 @@
                 historyLoading = false;
                 console.log('[history] 响应:', JSON.stringify(res).substring(0, 200),
                             '| code=' + (res && res.code), '| data=' + !!res, '| messages=' + (res && res.data && res.data.messages ? res.data.messages.length : 'N/A'));
-                if (!res || res.code !== 200 || !res.data || !res.data.messages) {
-                    console.warn('[history] 判据不符——不渲染（code=' + (res && res.code) + '）');
+                /* M2.10.8 队长令：强类型校验——messages 非数组（null/对象/字符串）
+                 * 一律按空处理绝不进循环（not iterable 崩溃根治）；异常与真空
+                 * 都给欢迎气泡，绝不把空屏/报错留给用户。 */
+                var msgs = (res && res.code === 200 && res.data
+                            && Array.isArray(res.data.messages)) ? res.data.messages : null;
+                if (!msgs) {
+                    console.warn('[history] 响应异常或 messages 非数组（code='
+                        + (res && res.code) + '）——按空历史渲染欢迎气泡');
+                    renderWelcomeIfEmpty();
                     return;
                 }
                 historyLoaded = true;
-                historyAll = res.data.messages;
+                historyAll = msgs;
                 historyRendered = 0;
                 var n = historyAll.length;
+                if (n === 0) {
+                    renderWelcomeIfEmpty();
+                    console.log('[history] 历史为空——欢迎气泡上屏');
+                    return;
+                }
+                var wOld = document.getElementById('mWelcome');
+                if (wOld) { wOld.remove(); }   /* 真历史到来=欢迎气泡退役 */
                 var start = Math.max(0, n - HIST_PAGE_SIZE);
                 historyRendered = n - start;
                 var frag = document.createDocumentFragment();
@@ -2377,9 +2405,11 @@
                     console.warn('[history] 隧道未就绪（等待电脑下发密钥中），握手后自动补拉');
                     return;
                 }
-                /* M2.10.6 队长令：catch 绝不静默——打出完整错误+暴力兜底 */
+                /* M2.10.6 队长令：catch 绝不静默——打出完整错误+暴力兜底
+                 * M2.10.8：错误只进 vConsole（红墙已拆），屏幕上给欢迎气泡兜底 */
                 console.error('[history] 渲染异常：', em,
                               err && err.stack ? '\n' + String(err.stack).substring(0, 400) : '');
+                renderWelcomeIfEmpty();
                 /* 暴力兜底：如果拿到了数据但正常渲染失败，用 innerHTML 硬塞 */
                 if (historyAll && historyAll.length > 0) {
                     var s2 = document.getElementById('mStream');
@@ -3318,38 +3348,8 @@
     mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
 })();
 
-/* ==================== M2.9 强制诊断版（队长令：白屏也能看 vConsole） ====================
- * 废弃暗门判断——无条件直接加载 vConsole，保证即使 APP 白屏/JS 崩溃，
- * 悬浮球也能弹出让队长看 Log/Network/Element 面板。
- * 上面的暗门代码保留但不做门卫（连点=冗余开关，不影响强制加载）。 */
-(function () {
-    'use strict';
-    function forceLoadVConsole() {
-        if (typeof window.VConsole !== 'undefined') {
-            new window.VConsole();
-            console.log('[dev] vConsole 强制激活（白屏诊断版）');
-            return;
-        }
-        var s = document.createElement('script');
-        s.src = 'vconsole.min.js';
-        s.onload = function () {
-            if (typeof window.VConsole !== 'undefined') {
-                new window.VConsole();
-                /* 确保 vConsole 悬浮球置顶（比任何 FatalBar/白屏都高） */
-                var vcBtn = document.getElementById('__vconsole');
-                if (vcBtn) { vcBtn.style.zIndex = '2147483647'; }
-                console.log('[dev] vConsole 强制激活（白屏诊断版）');
-            }
-        };
-        s.onerror = function () {
-            console.warn('[dev] vconsole.min.js 加载失败');
-        };
-        document.head.appendChild(s);
-    }
-    /* 无论 DOM 就绪与否，立刻尝试加载 */
-    forceLoadVConsole();
-    /* DOM 就绪后再试一次（兜底 body 可能还没建好） */
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', forceLoadVConsole);
-    }
-})();
+/* ==================== M2.10.8 红墙拆除收尾 ====================
+ * M2.9 强制诊断版（无条件加载 vConsole 悬浮球）就此退役——白屏诊断期
+ * 脚手架不得留在正式版（队长令：正式版绝不把底层报错糊用户脸上）。
+ * 诊断入口回归产品形态：关于页版本号连点 7 次（上方暗门，localStorage
+ * xj3_dev_mode='1' 持久化，下次启动自动加载）。 */

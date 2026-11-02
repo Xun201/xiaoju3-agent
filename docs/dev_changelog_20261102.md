@@ -99,3 +99,46 @@
 - 🔴 **管道吃退出码**：`pytest | tail` 的退出码是 tail 的——构建/测试判成败必须看输出里的 passed/failed 原文，不能信管道退出码。
 - 🔴 **测试环境耦合**：_load_env 类「os.environ+真身配置文件兜底」设计会让测试被部署机配置打穿——涉 config 文件的测试必须钉住配置路径。
 - P3 记账：run_secure_e2e.py render_png 在 Py3.14 下 r.stdout=None（PNG 证据生成挂，协议链无恙）；client_mock 被 M2.7 V3 token 方案拒（/api/online 已替代观察用途）。
+
+---
+
+## 机箱铁律立宪+M2 封板批（2026-11-02 10:0x-10:2x，origin/main=2dfc1cd 已推）
+
+### 讨论背景
+队长提出「机箱原则」架构比喻（装电脑把硬件全装机箱里，禁外接显卡式拼凑），指认为前期大量事故共同根源，立为产品与架构最高铁律。
+
+### 落地
+1. **AGENTS.md 铁律五：机箱原则**（队长原话+技术释义+反例三对照：bat 守护→进程自启/Token 复制粘贴→扫码换钥/白屏抓 Log→兜底渲染+执行标准三条）
+2. **全盘审计**：已进机箱 6 项对账；外接显卡 6 项入待办库 **#373-378**（P1×2：隧道三件套随安装包分发/云端一键部署；P2×3：幽灵 bat 退役/APP_VERSION 双源自动注入/测试隔离统一；P3×1：e2e PNG 渲染）
+3. **APP_VERSION 矫正**：关于页停在 Mobile v1.1.2（实际 1.2.1.x）=机箱病症状之一，三源统一改 v1.2.1+语法门+SHA 唯一；自动注入进 #376
+4. **M2 封板 v1.2.1/vc28**：build_apk.py 三道闸+解包 grep（APP_VERSION×1+等待密钥文案×4）+aapt（vc28/1.2.1）；全仓 3180 passed/13 skipped/0 failed；交付中心=小橘手机端_v1.2.1_正式版.apk（SHA 128cf913aca49bbedfe46fc116a22d52703d5404f8a954f80f81834e3bdda6e2）
+5. **VERSIONS.md**：Mobile 行升 v1.2.1 正式版+2026-11-02 变更三段
+6. **提交 2dfc1cd**（23 文件 +773/-131，明确清单禁 add -A；www/mobile_app.js 已跟踪件用 -f；collab_hub 为行尾噪声零内容差异正确未入）；专利筛查通过（纯修复/配置/文档）
+
+### M3 方向（按计划书：能力分级落地，1-2 工作日批次）
+已就位底座=data-caps 属性+4 处门控（RS1 批 f461bb2）+设计双章；剩余=云端 GET /api/capabilities（A 方案承载，动 server.py——与 #374 一键部署同批）+手机中转模式开关+data-needs-cloud 动态显隐+零配置兜底引导+#330 防吹牛；验收=断言矩阵（L0/L1/L2×局域网/云）+IAB 实拍。
+
+---
+
+## 红墙拆除批：正式版报错墙糊脸事故（v1.2.1.1/vc29，2026-11-02 10:2x-10:4x）
+
+### 讨论背景
+队长真机验收 v1.2.1 正式版：未输配对码即见屏幕上下两道血红 JS 报错横幅（🚨 JS 错误 Cannot read properties of null（reading 'appendChild'）@mobile_app.js:818:61 + [JS错误] 同内容）——判为 UX 灾难（普通用户以为中病毒）。
+
+### 根因（三层）
+1. **双红墙**=两套白屏诊断期拦截器未摘除：mobile.html 头部 mJsErrTrap（M2.8 急修②）+尾部 mFatalBar（2026-10-31 最高优先级事故兜底）——都把底层错误大字上屏。
+2. **818 崩溃真根**：showPairGate 建卡片只设 style 从未赋 className='pair-card'→pairGateCloseOnRelayUp 的 2s 未渲染路径里 querySelector('.pair-card') 恒 null→null.appendChild 炸（隧道已 up+门开着+历史空=必触发）。
+3. **诊断残留**：M2.9 强制诊断版无条件加载 vConsole 悬浮球（每次启动绿球挂屏）。
+
+### 修复（五刀）
+A.双红墙退役：错误只 console.error+localStorage 留痕（xj3_last_error），DOM 零渲染；B.强制 vConsole 整块退役（7 连点暗门+localStorage 持久化保留=产品形态）；C.card 补 className+挂载判空兜底；D.loadHistory Array.isArray 强校验（not iterable 根治）；E.空/异常历史=欢迎气泡 mWelcome（终于连上啦～我是电脑端的小橘），真历史到来自动退役。
+
+### 本地实测（队长令③：自己测通再发）
+mock 服（messages:null/[]双模式）+真实浏览器手机视口三段：①null→欢迎气泡+零红墙 DOM ②注入同款 appendChild-on-null→零上屏+留痕在 ③空数组→欢迎气泡幂等（welcomeCount=1）。截图 _dev/shots/ux_rescue_proof_20261102.png。7 新回归锚 test_mobile_ux_rescue.py。
+
+### 交付
+v1.2.1.1/vc29（热修第 1 次测试版）三道闸+解包 grep；交付中心=小橘手机端_v1.2.1.1_红墙拆除热修测试版.apk（SHA 5b22ed5445c8a69aeb775a1955d25154657fe2589d9a6b821dd84291efb04935）。封板状态=待复验（v1.2.1 正式版被此案打回，复验通过后重发正式版）。
+
+### 坑（新入）
+- 🔴 诊断脚手架（错误上屏/强制调试面板）必须在正式版发布前物理摘除——"临时诊断"三个字是正式版最贵的债。
+- 🔴 querySelector(类名) 前必须确认类名真的被赋过——样式内联(style.cssText)与类名(className)是两套体系，肉眼看着像有类其实没有。

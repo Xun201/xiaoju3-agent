@@ -5,30 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <title>小橘3号</title>
     <script>
-    /* M2.8 急修②：window.onerror 白屏拦截——任何 JS 报错直接显示在屏幕
-     * 正中间（含行号+消息），绝不允许静默白屏（队长真机实锤）。 */
+    /* M2.10.8 队长令（红墙拆除）：错误拦截器只进 console（vConsole 连点 7 次
+     * 版本号可查），DOM 零渲染——正式版把底层报错糊用户脸上=UX 灾难实锤。
+     * 原红字横幅（mJsErrTrap）为白屏诊断期脚手架，就此退役。 */
     window.onerror = function (msg, src, line, col, err) {
         try {
-            var d = document.getElementById('mJsErrTrap');
-            if (!d) {
-                d = document.createElement('div');
-                d.id = 'mJsErrTrap';
-                d.style.cssText = 'position:fixed;bottom:0;left:0;right:0;'
-                    + 'z-index:999999;background:#7f1d1d;color:#fecaca;'
-                    + 'padding:8px 12px;font:12px monospace;white-space:pre-wrap;'
-                    + 'word-break:break-all;max-height:40vh;overflow-y:auto;';
-                (document.body || document.documentElement).appendChild(d);
-            }
-            d.textContent += '[JS错误] ' + msg + ' @行' + line + ':' + col
-                + (err && err.stack ? '\n' + String(err.stack).substring(0, 500) : '') + '\n';
-        } catch (e2) { /* 绝不因拦截器自身崩溃再炸一轮 */ }
-        return false;   /* 不阻止默认报错（控制台仍可见） */
+            console.error('[xj3]', msg, '@', src, line + ':' + col,
+                          err && err.stack ? String(err.stack).slice(0, 600) : '');
+        } catch (e2) { /* 拦截器自身绝不二炸 */ }
+        return false;
     };
     window.addEventListener('unhandledrejection', function (ev) {
         try {
-            var d = document.getElementById('mJsErrTrap');
-            if (!d) { window.onerror('Promise 未捕获拒绝', '(promise)', 0, 0, ev.reason); }
-            else { d.textContent += '[Promise] ' + String(ev.reason).substring(0, 300) + '\n'; }
+            console.error('[xj3-promise]',
+                          ev.reason && (ev.reason.stack || ev.reason.message) || String(ev.reason));
         } catch (e2) { }
     });
     </script>
@@ -896,39 +886,24 @@ body[data-caps='l0'] [data-needs-server] { display: none !important; }
     <script>
 
 
-    /* 最高优先级事故兜底（2026-10-31）：任何 JS 错误大字上屏+持久留痕 */
+    /* 最高优先级事故兜底 v2（2026-11-02 红墙拆除）：只 localStorage 留痕
+     * （事后可查），DOM 零渲染、不重复 console（头部拦截器已打）——
+     * 诊断入口=vConsole（关于页版本号连点 7 次）。 */
     (function () {
-        function showErr(title, detail) {
+        function logErr(title, detail) {
             try {
-                var bar = document.getElementById('mFatalBar');
-                if (!bar) {
-                    bar = document.createElement('div');
-                    bar.id = 'mFatalBar';
-                    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;'
-                        + 'background:#7f1d1d;color:#fff;font:bold 16px monospace;'
-                        + 'padding:14px 12px;white-space:pre-wrap;word-break:break-all;'
-                        + 'max-height:70vh;overflow-y:auto;border-bottom:3px solid #fff;';
-                    (document.body || document.documentElement).appendChild(bar);
-                }
-                var stamp = new Date().toISOString().slice(11, 19);
-                bar.textContent = ('🚨 ' + title + ' @' + stamp + ' | ' + detail).slice(0, 2000);
-                try {
-                    localStorage.setItem('xj3_last_error', stamp + ' ' + title + ' ' + String(detail).slice(0, 500));
-                } catch (e) { /* 忽略 */ }
-            } catch (e) { /* 兜底自身绝不抛 */ }
+                localStorage.setItem('xj3_last_error',
+                    new Date().toISOString().slice(11, 19) + ' ' + title + ' '
+                    + String(detail).slice(0, 500));
+            } catch (e) { /* 忽略 */ }
         }
-        window.__xj3ShowFatal = showErr;
+        window.__xj3ShowFatal = logErr;   /* 兼容旧引用：只记不画 */
         window.addEventListener('error', function (e) {
-            var stack = (e.error && e.error.stack) ? String(e.error.stack).slice(0, 600) : '(无堆栈)';
-            showErr('JS 错误', (e.message || '') + ' | 位置: ' + (e.lineno || '') + ':' + (e.colno || '') + ' | 堆栈: ' + stack);
-        });
-        window.addEventListener('unhandledrejection', function (e) {
-            showErr('Promise 未处理拒绝', (e.reason && (e.reason.message || e.reason)) || String(e.reason));
+            logErr('JS 错误', (e.message || '') + ' @' + (e.lineno || '') + ':' + (e.colno || ''));
         });
         /* M2.8 终极修：移除 DOMContentLoaded 脚本就绪检查——链式加载器
          * 逐文件异步加载，DOMContentLoaded 时 core/mobile_app 尚未执行
-         * 是正常状态（不是错误）。旧检查在链式加载器完成前就触发
-         * showErr→创建 70vh 深红覆盖层→把整个 UI 盖住=真机白屏元凶。 */
+         * 是正常状态（不是错误）。 */
     })();
     
     
