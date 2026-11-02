@@ -445,7 +445,7 @@
             relayConnect();
         }
         linkCheck();
-        setTimeout(function () { hideBootLoader(); }, 5000);   /* 兜底：不困人 */
+        setTimeout(function () { hideBootLoader(); }, 3000);   /* M2.11 队长令：3s 内连不上撤罩进主界面，后台悄悄重连 */
     }
 
     /* ==================== 6.8 配对门（netfix：22b0d12 console.js 形态回迁） ====================
@@ -861,10 +861,10 @@
         if (b) { b.remove(); }
     }
     function bootGateSuppressed() {
-        /* 已配中继且未确定性失败（degraded=鉴权/解密败，protoMismatch=版本
-         * 不匹配）=正在连接期，不弹门——加载态+等待横幅接管；PC 暂时不在线
-         * 属等待不属失败。用户主动动作（发送等）走 force 直达门。 */
-        return RELAY.on && !RELAY.degraded && !RELAY.protoMismatch;
+        /* M2.11 队长令（打地鼠案）：已配中继=连接期绝不弹门——重连闪断/
+         * 临时降级都只许 Loading+横幅，连续 3 次彻底失败才放门；版本不匹配
+         * （protoMismatch）为确定性失败立即放门。用户主动动作走 force。 */
+        return RELAY.on && !RELAY.protoMismatch && RELAY.reconnectFails < 3;
     }
     function ensurePairGate(force) {
         if (!force && pairGateDismissed) { return; }   /* 尊重离线使用的选择 */
@@ -940,7 +940,9 @@
         deviceId: '', accountId: '', fp: '', lastErr: '',
         pending: {}, reasm: {}, opSeq: 0, midSeq: 0,
         retryTimer: null, decryptFails: 0,
-        protoMismatch: false                /* M2.7①：协议不匹配=停重连（升级前重连无意义） */
+        protoMismatch: false,               /* M2.7①：协议不匹配=停重连（升级前重连无意义） */
+        reconnectFails: 0,                  /* M2.11：连续重连失败计数（3 次才许弹门） */
+        degradeMsg: ''                      /* M2.11：降级文案单一声源（防双横幅） */
     };
     /* M2.7①（三端同批纪律，AGENTS.md 版本治理立宪）：register 帧必带
      * protocol_version；不匹配服务器回 PROTOCOL_MISMATCH 错误帧——本端显式
@@ -1126,6 +1128,7 @@
                 wsSend({ type: 'signal', to: RELAY.peerId, signal_type: 'key_delivery',
                          payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
                 RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
+                RELAY.reconnectFails = 0; RELAY.degradeMsg = '';   /* M2.11：成功复位 */
                 hideBootLoader();   /* M2.10.9：隧道握手完成=加载态退场 */
                 if (keepAliveWanted()) { nativeKeepAlive(true); }   /* M2.11：FGS 开关驱动（默认关） */
                 RELAY.hostVerified = false;   /* M2.8③：先标未验证，探活过才升 */
@@ -1446,8 +1449,15 @@
         if (!RELAY.on) { return; }
         RELAY.state = 'down';
         RELAY.degraded = true;
+        RELAY.reconnectFails += 1;   /* M2.11：连续失败计数（3 次才放门） */
         nativeKeepAlive(false);   /* 中继确定性失败=保活退役 */
-        relayBanner(text || '中继不可达：已回退直连模式，恢复后自动重连');
+        /* M2.11 队长令（双横幅案）：降级文案只进 updateBannerText 单一声源——
+         * 不再 relayBanner 叠加第二条；且无局域网基址时不得喊"回退直连"
+         * （没东西可回退），改温和的"正在重连"。 */
+        RELAY.degradeMsg = text || (BASE
+            ? '中继暂不可达：已回退局域网直连，后台自动重连（第 ' + RELAY.reconnectFails + ' 次）'
+            : '正在重连电脑（第 ' + RELAY.reconnectFails + ' 次，后台自动恢复）');
+        if (RELAY.reconnectFails === 1) { toast(RELAY.degradeMsg); }   /* 每回合只 toast 一次，后续轮次横幅静默计数 */
         updateBannerText();
         linkCheck();
         scheduleRelayRetry();
@@ -1509,10 +1519,10 @@
         RELAY.ws = ws;
         var failTimer = setTimeout(function () {
             if (RELAY.state === 'connecting') {
-                RELAY.lastErr = '连接超时(10s)';
+                RELAY.lastErr = '连接超时(3s)';
                 try { ws.close(); } catch (e) { /* */ }
             }
-        }, 10000);
+        }, 3000);   /* M2.11 队长令：重连超时 3s——连不上快速进主界面后台悄悄重试 */
         ws.onopen = function () {
             clearTimeout(failTimer);
             RELAY.waveRetry = 0;
@@ -2218,15 +2228,14 @@
         var span = banner ? banner.querySelector('span') : null;
         if (!span) { return; }
         if (RELAY.on && !relayUsable()) {
-            /* M2：中继开而隧道未就绪——横幅归中继状态口径（降级/等待电脑端
-             * 上线/初始化失败），有局域网基址时探活仍可走直连（双层保险）。
-             * M2.7①：协议不匹配置顶优先（绝不静默失联）。 */
+            /* M2：中继开而隧道未就绪——横幅单一声源（M2.11：降级文案只走这里，
+             * 不再叠第二条蓝色横幅）。M2.7①：协议不匹配置顶优先。 */
             span.textContent = RELAY.protoMismatch
                 ? '版本不兼容，请升级电脑端/手机端'
                 : (RELAY.sodiumOk === false
                     ? '中继初始化失败，已停用——可关闭中继走局域网直连'
                     : (RELAY.degraded
-                        ? '中继不可达：已回退直连模式，恢复后自动重连'
+                        ? (RELAY.degradeMsg || '中继暂不可达，后台自动重连…')
                         : '中继模式：正在等待电脑下发密钥…'));
             return;
         }
@@ -3338,8 +3347,8 @@
                 ensurePairGate();
             }
         }, 2000);
-        /* M2.10.9：加载态 6s 安全兜底——任何路径卡死也不许把用户困在 loader */
-        setTimeout(function () { hideBootLoader(); }, 6000);
+        /* M2.10.9→M2.11：加载态 4s 安全兜底（队长令收紧）——任何路径卡死也不许困 loader */
+        setTimeout(function () { hideBootLoader(); }, 4000);
         /* M2.10.9→M2.11 混合保活：hidden=休眠停表；visible=快连恢复流程。
          * 只有真从后台回来（bgPaused）才走恢复——初始加载的 visible 事件
          * 不算（实测实锤：否则每次开 APP 都误弹「已恢复连接」）。 */

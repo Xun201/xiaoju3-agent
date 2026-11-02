@@ -193,5 +193,36 @@ class HybridKeepAliveAnchors(unittest.TestCase):
         self.assertIn("historyLoaded = false", js)
 
 
+class StateMachineGentleAnchors(unittest.TestCase):
+    """M2.11 温和状态机锚（打地鼠/双横幅/10 秒案，2026-11-02）。"""
+
+    def test_three_strikes_gate(self):
+        """锚⑯：已配中继连续 3 次彻底失败才放门（重连闪断绝不弹门）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("RELAY.reconnectFails < 3", js, "三振出局规则缺失")
+        self.assertIn("reconnectFails: 0", js, "失败计数字段缺失")
+        self.assertIn("RELAY.reconnectFails = 0; RELAY.degradeMsg = ''",
+                      js, "握手成功必须复位计数与降级文案")
+
+    def test_degrade_single_voice(self):
+        """锚⑰：降级文案单一声源（updateBannerText），无局域网基址不得喊回退直连。"""
+        js = _read("mobile_app.js")
+        self.assertIn("RELAY.degradeMsg = text || (BASE", js,
+                      "降级文案必须区分有无局域网基址（没东西可回退不喊回退）")
+        self.assertIn("'正在重连电脑（第 ' + RELAY.reconnectFails", js,
+                      "无基址温和文案缺失")
+        self.assertIn("if (RELAY.reconnectFails === 1) { toast", js,
+                      "每回合只 toast 一次（30s 轮次不得骚扰）")
+        self.assertIn("(RELAY.degradeMsg || '中继暂不可达，后台自动重连…')", js,
+                      "updateBannerText 降级分支必须用单一声源文案")
+
+    def test_timeouts_tightened(self):
+        """锚⑱：重连超时 3s+恢复罩 3s+冷启动罩 4s（10 秒案）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("}, 3000);   /* M2.11 队长令：重连超时 3s", js)
+        self.assertIn("}, 3000);   /* M2.11 队长令：3s 内连不上撤罩", js)
+        self.assertIn("setTimeout(function () { hideBootLoader(); }, 4000);", js)
+
+
 if __name__ == "__main__":
     unittest.main()
