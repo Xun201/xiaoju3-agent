@@ -232,3 +232,16 @@ P0 回归锚⑮+18 锚+三道闸；模拟器无加速起不来（WHPX 提权老�
 
 ### 交付
 v1.2.1.6/vc34（SHA df9ba285780ed9fa…）锚⑯⑰⑱+21 锚+三道闸；验证=静态锚+全仓（状态机闭包内逻辑难以浏览器外驱动，真机剧本终验）。
+
+---
+
+## LDPlayer 靶场批：自动测试靶场建成+直连关门 Bug（v1.2.1.7/vc35，2026-11-02 午后五段）
+
+### 靶场（测试基础设施）
+队长提供雷电模拟器→adb connect 127.0.0.1:5555（Android 9/1920x1080）。uiautomator 抓不到 WebView 文本→改走 **CDP 驱动**（Capacitor debug 包开 WebView devtools 口，`_dev/ldp_cdp_eval.js` 直进 DOM 读写状态/种 localStorage）；mock 服升级 0.0.0.0+CORS（雷电桥接网络走宿主 LAN IP 非 10.0.2.2；页面源 http://localhost 跨源需 ACAO 头——无 CORS 时 caps 卡 l0+降级欢迎气泡，行为验证了连不上=温和兜底）。
+
+### 靶场战果
+①v1.2.1.6 Android 9 零闪退零红墙（P0 修复实证）；②**挖出直连版打地鼠**：探活成功后配对门永卡（关门路径只挂中继事件，直连模式零关门路径）→修=applyProbeResult ok 即自动关门（锚⑲）；③后台剧本全过：HOME 180s→回零闪门+caps 保持+界面完整；④logcat 零 FATAL（App 侧）。
+
+### 交付
+v1.2.1.7/vc35（SHA 8d9f3cad41f0914c94f5…）=靶场验证干净版；22 锚+三道闸。今后移动端包一律先过靶场再交队长。

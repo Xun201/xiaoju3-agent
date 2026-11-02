@@ -224,5 +224,17 @@ class StateMachineGentleAnchors(unittest.TestCase):
         self.assertIn("setTimeout(function () { hideBootLoader(); }, 4000);", js)
 
 
+class GateAutoCloseAnchors(unittest.TestCase):
+    """M2.11.1 直连自动关门锚（LDPlayer 靶场实锤：门在探活成功前弹出后永卡）。"""
+
+    def test_probe_success_closes_gate(self):
+        """锚⑲：探活成功=配对门自动关（直连模式此前零关门路径）。"""
+        js = _read("mobile_app.js")
+        self.assertIn("'[pairGate] 连接成功=自动关门'", js,
+                      "探活成功关门路径缺失")
+        self.assertIn("pairGateDismissed = true;\n                g0.remove();", js,
+                      "关门必须置 dismissed 防复弹")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -340,6 +340,15 @@
         updateBannerText();
         if (ok) {
             hideBootLoader();   /* M2.10.9：探活成功=加载态退场 */
+            /* M2.11.1（LDPlayer 靶场实锤）：探活成功=配对门自动关门——直连
+             * 模式此前无任何关门路径（门在探活返回前弹出后永卡）；关门后
+             * 欢迎气泡/历史兜底必有内容，绝不关进白屏。 */
+            var g0 = document.getElementById('mPairGate');
+            if (g0) {
+                pairGateDismissed = true;
+                g0.remove();
+                console.log('[pairGate] 连接成功=自动关门');
+            }
             flushDrafts();
             /* M2.11 混合保活：后台恢复的首次成功探活=toast+历史重建 */
             if (recoveringFromBg) {
