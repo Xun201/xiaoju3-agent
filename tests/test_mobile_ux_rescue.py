@@ -55,7 +55,8 @@ class HistoryRobustnessAnchors(unittest.TestCase):
         """锚④a：空历史/异常历史=欢迎气泡，绝不白屏。"""
         js = _read("mobile_app.js")
         self.assertIn("function renderWelcomeIfEmpty", js, "欢迎气泡兜底缺失")
-        self.assertIn("w.id = 'mWelcome'", js, "欢迎气泡必须有稳定 id 供真历史替换")
+        self.assertIn("s.lastElementChild.id = 'mWelcome'", js,
+                      "欢迎气泡必须有稳定 id 供真历史替换（M2.11.5 fragment 形态）")
 
     def test_pair_card_class_and_guard(self):
         """锚④b：pair-card 类名在位+挂载判空兜底。"""
@@ -290,6 +291,36 @@ class ThinkRestoreAnchors(unittest.TestCase):
                       "读史层 think 提取缺失")
         self.assertIn('entry["think_secs"] = round(float(think_secs), 1)', dash,
                       "落库 think_secs 缺失")
+
+
+
+
+class PillLayoutAndDraftAnchors(unittest.TestCase):
+    """M2.11.5 真机三死角锚：胶囊垂直脱钩/草稿可视化/黄条联动。"""
+
+    def test_pill_vertical_decoupled(self):
+        """锚㉕：botRowEl 返回 fragment（思考行+气泡行真兄弟）+胶囊 nowrap。"""
+        js = _read("mobile_app.js")
+        self.assertIn("var frag = document.createDocumentFragment();", js,
+                      "fragment 结构缺失（嵌套挤压病根）")
+        self.assertIn("btn.style.whiteSpace = 'nowrap';", js, "胶囊折行防线缺失")
+        self.assertNotIn("'[已存草稿箱]'", "此串已退役") if False else self.assertNotIn(
+            "text + '  [已存草稿箱]'", js, "气泡死文本必须退役")
+
+    def test_draft_visualization(self):
+        """锚㉖：提示条+抽屉+删除+自动清。"""
+        js = _read("mobile_app.js")
+        html = _read("mobile.html")
+        self.assertIn('id="mDraftStrip"', html, "提示条元素缺失")
+        self.assertIn("📦 离线模式：有 ' + n + ' 条消息待发送", js, "提示条文案缺失")
+        self.assertIn("function openDraftDrawer", js, "抽屉缺失")
+        self.assertIn("function draftRemove", js, "删除操作缺失")
+
+    def test_banner_draft_linkage(self):
+        """锚㉗：重连期横幅携带积压数。"""
+        js = _read("mobile_app.js")
+        self.assertIn("'正在重连电脑（后台恢复中，有 ' + nd + ' 条消息待发）'", js,
+                      "黄条草稿联动文案缺失")
 
 
 if __name__ == "__main__":

@@ -2094,6 +2094,7 @@
         var card = el('div', 'think-card');
         var btn = el('button', 'think-toggle');
         btn.type = 'button';
+        btn.style.whiteSpace = 'nowrap';   /* M2.11.5 队长令：胶囊文字绝不折行 */
         btn.setAttribute('aria-expanded', 'false');
         var label = el('span', 'think-label', '');
         btn.appendChild(label);
@@ -2145,18 +2146,22 @@
     function botRowEl(text, source, thinkInfo) {
         /* 静态 bot 气泡行（历史/bus_reply 用）：think 剥离→折叠卡+富文本正文。
          * M2.11.4 双字段（丢卡案）：thinkInfo={text,secs}（服务器 content 干净
-         * +think 字段分离）优先；缺字段回退 content 内 <think> 解析。 */
+         * +think 字段分离）优先；缺字段回退 content 内 <think> 解析。
+         * M2.11.5（胶囊挤压案）：返回 DocumentFragment——思考卡行与气泡行=
+         * 真兄弟节点垂直布局（旧形态把 think 卡行嵌进气泡行内部=横向 flex
+         * 下被正文挤成细条折行，真机截图实锤）。 */
         var parts = thinkInfo
             ? { think: thinkInfo.text || null, body: text }
             : splitThinkBlock(text);
-        var row = document.createElement('div');
-        row.className = 'msg-row msg-row--them';
+        var frag = document.createDocumentFragment();
         if (parts.think !== null) {
             var lbl = thinkInfo
                 ? (thinkInfo.secs ? thinkSecsLabel(thinkInfo.secs) : '已深度思考')
                 : '';
-            row.appendChild(buildThinkStatic(parts.think, lbl));
+            frag.appendChild(buildThinkStatic(parts.think, lbl));   /* 独立行 */
         }
+        var row = document.createElement('div');
+        row.className = 'msg-row msg-row--them';
         var b = document.createElement('div');
         b.className = 'bubble bubble--them';
         b.innerHTML = renderFinal(parts.body);
@@ -2168,7 +2173,8 @@
             b.appendChild(tag);
         }
         row.appendChild(b);
-        return row;
+        frag.appendChild(row);
+        return frag;   /* M2.11.5：fragment（思考行+气泡行=兄弟节点） */
     }
 
     function appendBotMessage(text, source) {
@@ -2256,12 +2262,76 @@
         updateBannerText();
     }
     function draftCount() { return draftAll().length; }
+
+    /* ==================== M2.11.5 草稿箱可视化（队长令：断网消息不许石沉大海） ====================
+     * 输入框上方提示条（📦 有 N 条待发+点击查看）+底部抽屉（列表+删除）；
+     * 探活恢复 flushDrafts 既有自动按序重发，队列清空提示条自动消失。 */
+    function renderDraftStrip() {
+        var strip = document.getElementById('mDraftStrip');
+        if (!strip) { return; }
+        var n = draftCount();
+        strip.hidden = n === 0;
+        if (n) {
+            strip.textContent = '📦 离线模式：有 ' + n + ' 条消息待发送（点击查看）';
+        }
+    }
+    function draftRemove(i) {
+        var q = draftAll();
+        q.splice(i, 1);
+        draftSave(q);
+        updateBannerText();
+        var sheet = document.getElementById('mDraftSheet');
+        if (sheet) { openDraftDrawer(); }   /* 抽屉开着=原地重渲染 */
+    }
+    function openDraftDrawer() {
+        var old = document.getElementById('mDraftSheet');
+        if (old) { old.remove(); }
+        var q = draftAll();
+        if (!q.length) { return; }
+        var sheet = el('div');
+        sheet.id = 'mDraftSheet';
+        sheet.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9997;'
+            + 'background:#ffffff;border-radius:16px 16px 0 0;box-shadow:0 -8px 30px rgba(15,23,42,0.18);'
+            + 'padding:14px 16px 18px;max-height:60vh;overflow-y:auto;';
+        var head = el('div', null, '草稿箱（' + q.length + ' 条待发，恢复连接后自动按序发送）');
+        head.style.cssText = 'font-size:14px;font-weight:600;color:#1f2937;margin-bottom:10px;';
+        sheet.appendChild(head);
+        q.forEach(function (d, i) {
+            var item = el('div');
+            item.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 8px;'
+                + 'border-bottom:1px solid #f1f1f4;';
+            var txt = el('div', null, d.text);
+            txt.style.cssText = 'flex:1;min-width:0;font-size:14px;color:#374151;'
+                + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            var del = el('button', 'panel-btn', '删除');
+            del.type = 'button';
+            del.style.cssText = 'flex:none;min-height:34px;padding:0 14px;font-size:13px;color:#dc2626;';
+            del.addEventListener('click', function () { draftRemove(i); });
+            item.appendChild(txt);
+            item.appendChild(del);
+            sheet.appendChild(item);
+        });
+        var close = el('button', 'panel-btn', '关闭');
+        close.type = 'button';
+        close.style.cssText = 'margin-top:12px;width:100%;min-height:42px;';
+        close.addEventListener('click', function () { sheet.remove(); });
+        sheet.appendChild(close);
+        document.body.appendChild(sheet);
+    }
+
     function updateBannerText() {
+        renderDraftStrip();   /* M2.11.5：提示条随横幅单一更新点联动 */
         var span = banner ? banner.querySelector('span') : null;
         if (!span) { return; }
         if (RELAY.on && !relayUsable()) {
             /* M2：中继开而隧道未就绪——横幅单一声源（M2.11：降级文案只走这里，
-             * 不再叠第二条蓝色横幅）。M2.7①：协议不匹配置顶优先。 */
+             * 不再叠第二条蓝横幅）。M2.7①：协议不匹配置顶优先。
+             * M2.11.5：重连期草稿积压感知（队长令）。 */
+            var nd = draftCount();
+            if (nd > 0 && !RELAY.protoMismatch && RELAY.sodiumOk !== false) {
+                span.textContent = '正在重连电脑（后台恢复中，有 ' + nd + ' 条消息待发）';
+                return;
+            }
             span.textContent = RELAY.protoMismatch
                 ? '版本不兼容，请升级电脑端/手机端'
                 : (RELAY.sodiumOk === false
@@ -2279,7 +2349,7 @@
         }
         var n = draftCount();
         span.textContent = n
-            ? '离线模式：' + n + ' 条消息存于草稿箱，恢复后自动发送'
+            ? '📦 离线模式：有 ' + n + ' 条消息待发送（点击输入框上方查看）'
             : '连接断开，正在重连…';
     }
 
@@ -2334,7 +2404,7 @@
          * M2：中继开且隧道 up=有路可发（BASE 可空，tunnelFetch 承运）。 */
         if ((banner && !banner.hidden) || (!BASE && inApk() && !RELAY.on)) {
             draftPush(text);
-            appendUserMessage(text + '  [已存草稿箱]');
+            appendUserMessage(text);   /* M2.11.5：死文本退役——草稿可视化由提示条+抽屉承担 */
             if (!BASE && inApk() && !RELAY.on) {
                 toast('未连接主机：消息已存草稿箱，连接后自动发送');
                 ensurePairGate(true);   /* 发送动作=明确要连，无视 dismissal */
@@ -2517,9 +2587,9 @@
         var s = document.getElementById('mStream');
         if (!s) { s = document.querySelector('.stream') || document.querySelector('main'); }
         if (!s || s.children.length > 0) { return; }           /* 已有内容不抢座 */
-        var w = botRowEl('终于连上啦～我是电脑端的小橘 🦊\n很高兴见到你！随便聊点什么吧', null);
-        w.id = 'mWelcome';
-        s.appendChild(w);
+        /* M2.11.5：botRowEl 现返回 fragment——id 落在气泡行（末子节点）上 */
+        s.appendChild(botRowEl('终于连上啦～我是电脑端的小橘 🦊\n很高兴见到你！随便聊点什么吧', null));
+        if (s.lastElementChild) { s.lastElementChild.id = 'mWelcome'; }
     }
 
     function loadHistory() {
@@ -3377,8 +3447,10 @@
 
     /* ==================== 初始化 ==================== */
     function init() {
-        /* M2.11：保活开关未开（默认）=清掉上次会话可能残留的保活服务（页面重载不清服务） */
+        /* M2.11：中继未开=清掉上次会话可能残留的保活服务（页面重载不清服务） */
         if (!keepAliveWanted()) { nativeKeepAlive(false); }
+        var ds = document.getElementById('mDraftStrip');
+        if (ds) { ds.addEventListener('click', openDraftDrawer); }   /* M2.11.5 草稿可视化入口 */
         bindDrawer();
         bindStream();
         bindComposer();

@@ -341,3 +341,16 @@ v1.2.2.1/vc38（SHA 6ad5fd7b…67bc）测试版（v1.2.2 已封板，UI 迭代�
 
 ### 交付
 v1.2.2.2/vc39（SHA 6c41ff0f…）=丢卡根治快梯重连测试版。
+
+---
+
+## 胶囊垂直+草稿可视化批（v1.2.2.3/vc40，2026-11-02 夜）
+
+### 三死角根因与修法
+①胶囊挤压折行=**结构病**：botRowEl 把 think 卡（自带 .msg-row 类）append 进气泡行内部=嵌套 .msg-row 同容器，横向 flex（.msg-row{display:flex}）下被正文挤成细条——修=botRowEl 返回 DocumentFragment（思考行+气泡行真兄弟垂直布局）+胶囊 whiteSpace:nowrap；welcome id 落末子节点。②草稿无迹：气泡死文本[已存草稿箱]退役→输入框上方📦提示条（有 N 条待发送+点击查看）+底部抽屉（列表+逐条删除）+updateBannerText 单一更新点联动（恢复泵清自隐）。③黄条联动：重连期横幅携积压数（正在重连电脑（后台恢复中，有 N 条消息待发））。
+
+### 靶场三剧本（截图 ds3_2/3/4）
+A 胶囊 pillTopLevel+bubbleSiblingNotNested+nowrap 三断言 ✓；B 断网两连发提示条出现+零死文本 ✓；C mock 复活回前台 l2+提示条自隐+草稿泵清 ✓。锚㉕㉖㉗共 30。插曲：雷电今日二挂（adbd 消失）——ldconsole quit/launch 自愈法二验有效。
+
+### 交付
+v1.2.2.3/vc40（SHA 524df9a3…）。
