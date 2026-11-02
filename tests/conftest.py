@@ -24,6 +24,7 @@ os.environ.setdefault("XIAOJU3_PLUGIN_AUTOLOAD", "0")
 os.environ["XIAOJU3_QQ_CLOUD_TAKEOVER"] = "0"
 os.environ.setdefault("XIAOJU3_SUMMARY_FACTS_ENABLED", "0")
 os.environ.setdefault("XIAOJU3_QQ_SAFE_MODE", "0")   # 保命模式测试态关——日限计数器跨测试累积会静默吞掉全部 QQ 消息
+os.environ["XIAOJU3_TEST_MODE"] = "1"   # 🔴 M2.11.11 P0 事故锁：QQ 单测真发生产 NapCat（00:34 事故）——waker/express 物理断发
 
 
 @pytest.fixture(autouse=True)

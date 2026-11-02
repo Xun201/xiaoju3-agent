@@ -38,15 +38,16 @@ _PROACTIVE_COOLDOWN = 1800  # 30 分钟（M2.11.9 队长令：主动推送最小
 
 def _send_circuit_breaker(cq_message, proactive=False):
     """全局发送熔断闸：True=放行 / False=拦截。所有 send_cq 调用前置。
-    proactive=True（waker/社交串门等主动推送）时启用 30 分钟冷却。"""
+    proactive=True（waker/社交串门等主动推送）时启用 30 分钟冷却；
+    被动回复（主人消息触发）只走指纹+窗口计数（无冷却锁——连续对话
+    不能被 60s 冷却拦住第二条，E8 场景实测修正）。"""
     global _LAST_SEND_TS
     with _SEND_LOCK:
         now = _time.time()
-        # ① 冷却锁（被动回复 60s / 主动推送 30min）
-        cooldown = _PROACTIVE_COOLDOWN if proactive else 60
-        if now - _LAST_SEND_TS < cooldown:
-            print(f"🚫 [express][熔断] 冷却锁（{'主动' if proactive else '被动'}"
-                  f" 距上次 {round(now - _LAST_SEND_TS, 1)}s < {cooldown}s）→ drop")
+        # ① 冷却锁（仅主动推送 30min；被动回复无冷却）
+        if proactive and now - _LAST_SEND_TS < _PROACTIVE_COOLDOWN:
+            print(f"🚫 [express][熔断] 主动冷却锁"
+                  f"（距上次 {round(now - _LAST_SEND_TS, 1)}s < {_PROACTIVE_COOLDOWN}s）→ drop")
             return False
         # ② 指纹去重（24h 窗口同内容重复——M2.11.9 队长令从 10min 加严到 24h）
         fp = hashlib.md5(str(cq_message)[:200].encode("utf-8")).hexdigest()
@@ -90,7 +91,13 @@ def send_cq(cq_message, proactive=False):
     M2.11.9 极刑令：前置全局熔断闸（冷却/指纹/硬上限三防）——任何 CQ
     出站必过此门，超量直接 drop 绝不发出。proactive=True 启用 30min 冷却。
     🔴 M2.11.10 终极灭绝令：XIAOJU3_ALLOW_PROACTIVE=0 → 一切主动推送
-    （语音/表情/CQ 码）全部物理拦截——只有主人消息触发的被动回复能通过。"""
+    （语音/表情/CQ 码）全部物理拦截——只有主人消息触发的被动回复能通过。
+    🔴 M2.11.11 P0 事故锁（2026-11-03 00:34）：XIAOJU3_TEST_MODE=1 →
+    物理断发（单元测试必须走哨兵——事故实锤测试穿透生产 NapCat）。"""
+    # 🔴 P0 事故锁：测试模式物理断发
+    if (os.environ.get("XIAOJU3_TEST_MODE", "0") or "0").strip() == "1":
+        print("🧪 [express] TEST_MODE=1 物理断发（不触生产 NapCat）")
+        return False
     # 🔴 终极灭绝令：全局禁止主动推送
     if (os.environ.get("XIAOJU3_ALLOW_PROACTIVE", "1") or "1").strip() == "0":
         import traceback

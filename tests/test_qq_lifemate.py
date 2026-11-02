@@ -13,6 +13,7 @@ mock 注意：知识库一律临时目录（patch external_dir/data_dir）；唤
 import importlib.util
 import json
 import os
+from unittest import mock
 import shutil
 import sys
 import tempfile
@@ -300,11 +301,15 @@ class PersonConversionTests(unittest.TestCase):
 
 
 class MultiBrainTests(unittest.TestCase):
-    def setUp(self):
-        waker._TEXT_FINGERPRINTS.clear()   # M2.11.8 指纹去重测试隔离
     """多脑协作 MVP（design_multi_brain.md）：仲裁脑/降级模板/防脑回。"""
 
     def setUp(self):
+        # M2.11.11 P0 事故锁：测真实发送路径时临时关 TEST_MODE（直接赋值，
+        # 不用 patch.dict——conftest autouse fixture 恢复顺序会把 TEST_MODE
+        # 弹回 '1' 导致物理断发拦住测试，实测实锤）
+        os.environ["XIAOJU3_TEST_MODE"] = "0"
+        self.addCleanup(os.environ.__setitem__, "XIAOJU3_TEST_MODE", "1")
+        waker._TEXT_FINGERPRINTS.clear()
         self.tmp = tempfile.mkdtemp(prefix="lm_mb_")
         waker.set_data_dir(self.tmp)
         self.now = datetime(2026, 10, 27, 14, 0, 0)
@@ -369,6 +374,8 @@ class MultiBrainTests(unittest.TestCase):
             # 200+retcode 0+message_id：真发
             post.return_value = _resp(200, {"retcode": 0,
                                             "data": {"message_id": 777}})
+            # M2.11.11：失败后重试同文本=指纹 24h 去重语义不拦（指纹只在
+            # 确认成功后落账——失败无痕，重试合法）
             self.assertTrue(waker.send_qq("hi"))
             # 重试恰好 1 次+token header 缺省（env token 空）
             self.assertEqual(post.call_count, 3)
@@ -552,7 +559,12 @@ class ToolBehaviorTests(unittest.TestCase):
 
 class WakeOnceAccountingTests(unittest.TestCase):
     def setUp(self):
-        waker._TEXT_FINGERPRINTS.clear()   # M2.11.8 指纹去重测试隔离
+        """测真实发送路径：临时关 TEST_MODE 哨兵（P0 事故锁）。"""
+        # 直接赋值（不用 patch.dict——conftest autouse fixture 恢复顺序会
+        # 把 TEST_MODE 弹回 '1' 导致物理断发拦住测试，实测实锤）
+        os.environ["XIAOJU3_TEST_MODE"] = "0"
+        self.addCleanup(os.environ.__setitem__, "XIAOJU3_TEST_MODE", "1")
+        waker._TEXT_FINGERPRINTS.clear()
     """wake_once 落账：chat_log+meta 计数+跨日重置。"""
 
     def setUp(self):
@@ -759,6 +771,13 @@ class SocialOwnerNotConfiguredTests(unittest.TestCase):
 
 
 class BareTagLeakFixTests(unittest.TestCase):
+    def setUp(self):
+        """测真实发送路径：临时关 TEST_MODE 哨兵（P0 事故锁）。"""
+        # 直接赋值（不用 patch.dict——conftest autouse fixture 恢复顺序会
+        # 把 TEST_MODE 弹回 '1' 导致物理断发拦住测试，实测实锤）
+        os.environ["XIAOJU3_TEST_MODE"] = "0"
+        self.addCleanup(os.environ.__setitem__, "XIAOJU3_TEST_MODE", "1")
+        waker._TEXT_FINGERPRINTS.clear()
     """2026-10-31 P0 泄漏根治（20:17 裸『表情:忙』直发主人实锤）回归网：
     无括号裸形态『表情:X/表情：X』提取/剥除/QQ 出口三门全锚 + 全角方括号
     ［表情:X］补锚。根因：全链防御正则历史全部成对括号锚定——裸形态在

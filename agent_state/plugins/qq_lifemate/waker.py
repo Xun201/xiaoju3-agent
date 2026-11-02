@@ -608,7 +608,14 @@ def send_qq(text):
     上游全 miss 的漏括号裸『表情:忙』标注绝不外泄（20:17 实锤）。
     M2.11.8 极刑令：文字层指纹去重（10min 窗口同文本重复=drop）。
     🔴 M2.11.10 终极灭绝令：XIAOJU3_ALLOW_PROACTIVE=0 → 一切主动文字
-    全部物理拦截——只有主人消息触发的被动回复能通过（堆栈打印揪真凶）。"""
+    全部物理拦截——只有主人消息触发的被动回复能通过（堆栈打印揪真凶）。
+    🔴 M2.11.11 P0 事故锁（2026-11-03 00:34）：XIAOJU3_TEST_MODE=1 →
+    物理断发（单元测试必须走哨兵，绝不许真发生产 NapCat——事故实锤
+    E2 测试穿透生产发到队长真机 QQ）。"""
+    # 🔴 P0 事故锁：测试模式物理断发（比 mock 可靠——mock 可能漏）
+    if (os.environ.get("XIAOJU3_TEST_MODE", "0") or "0").strip() == "1":
+        print("🧪 [qq_lifemate] TEST_MODE=1 物理断发（不触生产 NapCat）")
+        return False
     # 🔴 终极灭绝令：全局禁止主动推送（含堆栈追踪定位发送来源）
     if (os.environ.get("XIAOJU3_ALLOW_PROACTIVE", "1") or "1").strip() == "0":
         import traceback as _tb
