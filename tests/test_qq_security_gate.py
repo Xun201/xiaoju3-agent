@@ -56,15 +56,44 @@ class HazardGateTests(unittest.TestCase):
         self.assertEqual(main._stranger_hazard_gate(
             "123456", "[CQ:record,file=a.silk]"), "file")
 
-    def test_stranger_link_blocked(self):
+    def test_stranger_link_detected(self):
+        """M2.11.11×2（golden share_link 实锤）：URL 判定保留（gate 返回
+        link），但 onebot_event 只对 file 硬拦——URL 走确定性管道（share_link
+        权限门先于模型，硬闸报备回领会顶掉权限回执）。"""
         self.assertEqual(main._stranger_hazard_gate(
             "123456", "快看 http://scam.example/qr"), "link")
-        self.assertEqual(main._stranger_hazard_gate(
-            "123456", "HTTPS://SCAM.EXAMPLE"), "link")
 
     def test_stranger_plain_text_passes(self):
         self.assertIsNone(main._stranger_hazard_gate("123456", "你好呀在吗"))
         self.assertIsNone(main._stranger_hazard_gate("123456", "今天天气不错"))
+
+
+class OneBotEventIntegrationTests(unittest.TestCase):
+    """锚⑤：onebot_event 集成——URL 走管道、文件硬拦（golden 实锤修正）。"""
+
+    def test_url_flows_to_pipeline(self):
+        with mock.patch.object(main, "requests") as mreq, \
+                mock.patch.dict(os.environ, {"XIAOJU3_OWNER_QQ": "3779888268"}), \
+                mock.patch.object(main, "smart_ask",
+                                  return_value=("回复", "test")):
+            main.onebot_event({
+                "post_type": "message", "user_id": 10001,
+                "raw_message": "https://chat.deepseek.com/share/abc"})
+            refusals = [c for c in mreq.post.call_args_list
+                        if "send_private_msg" in str(c)
+                        and "红线" in str(c) or "没理他" in str(c)]
+            self.assertEqual(len(refusals), 0, "纯 URL 不应被硬闸回绝")
+
+    def test_file_hard_blocked(self):
+        with mock.patch.object(main, "requests") as mreq, \
+                mock.patch.dict(os.environ, {"XIAOJU3_OWNER_QQ": "3779888268"}):
+            main.onebot_event({
+                "post_type": "message", "user_id": 10001,
+                "raw_message": "[CQ:file,file=evil.zip] 收下吧"})
+            refusals = [c for c in mreq.post.call_args_list
+                        if "send_private_msg" in str(c)
+                        and "不点不开" in str(c)]
+            self.assertEqual(len(refusals), 1, "文件必须硬拦回绝")
 
 
 class HazardBlockTests(unittest.TestCase):

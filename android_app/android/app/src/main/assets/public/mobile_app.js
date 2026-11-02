@@ -1912,6 +1912,41 @@
             } catch (e) { /* 忽略 */ }
             location.reload();   /* 与中继开关同款：落键重载走干净启停链路 */
         });
+        /* M3 中转模式开关（队长令 2026-11-03）：
+         * 「使用官方云中转（需配置）」/「仅局域网·自建」——选后者时公网相关
+         * 按钮（扫一扫/6 位码）置灰+提示"出门在外将无法连接主机"。
+         * 键=xj3_transit_mode：'official'（默认，云中转）/'lan_only'。 */
+        var tmRow = el('label', 'panel-line');
+        tmRow.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:6px;';
+        var tmChk = el('input');
+        tmChk.type = 'checkbox';
+        try { tmChk.checked = localStorage.getItem('xj3_transit_mode') !== 'lan_only'; }
+        catch (e) { tmChk.checked = true; }
+        tmChk.setAttribute('aria-label', '使用官方云中转');
+        var tmText = el('span', null, '使用官方云中转（出门在外用）');
+        tmText.style.fontSize = '13px';
+        tmRow.appendChild(tmChk);
+        tmRow.appendChild(tmText);
+        card.appendChild(tmRow);
+        var tmHint = el('div', 'panel-hint',
+            '取消勾选=仅局域网·自建模式：扫一扫和 6 位配对码将置灰，'
+            + '出门在外将无法连接主机（内网自建中继不受影响）。');
+        tmHint.style.cssText = 'font-size:11px;color:#9ca3af;margin:2px 0 0;';
+        card.appendChild(tmHint);
+        tmChk.addEventListener('change', function () {
+            try {
+                localStorage.setItem('xj3_transit_mode',
+                    tmChk.checked ? 'official' : 'lan_only');
+            } catch (e) { /* 忽略 */ }
+            location.reload();
+        });
+        /* M3：lan_only 模式下置灰公网入口（data-needs-cloud CSS 门控由
+         * fetchCapabilities 驱动；此处直接按本地开关兜底置灰） */
+        if (!tmChk.checked) {
+            scanBtn.disabled = true;
+            scanBtn.style.opacity = '0.5';
+            scanBtn.title = '已选择仅局域网模式——勾选上方「使用官方云中转」恢复';
+        }
         /* M2.2 反人类 UI 清理落点：<details>『高级（开发者选项）』默认折叠
          * +小字灰显——本机编号/令牌手输框/账号框/服务器地址全收进去，普通
          * 用户视线里只剩：扫一扫大按钮+状态行+启用开关。 */

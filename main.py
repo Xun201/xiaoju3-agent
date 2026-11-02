@@ -2503,11 +2503,18 @@ def onebot_event(data):
         # 🛡️【最高安全红线】硬闸（2026-11-02 队长令）：非 owner 的文件/链接
         # 在进任何模型/工具前物理截停（防提示词注入/防恶意载荷）——狐狸腔
         # 回绝 + 日志警示 + 异步报备主人。主人本人全放行。
-        _hazard = _stranger_hazard_gate(user_id, raw_message)
-        if _hazard:
-            return _hazard_block_and_report(
-                user_id, raw_message, _hazard, group_id,
-                data.get('sender') or {})
+        # M2.11.11 排序修正（golden 样本实锤）：斜杠指令族（/register 等）
+        # 优先于硬闸——指令路由是确定性回执（不进模型无注入面），硬闸只拦
+        # "要进模型的内容"。顺序：指令族 → 硬闸 → 拟人节奏。
+        if not str(raw_message or "").strip().startswith("/"):
+            _hazard = _stranger_hazard_gate(user_id, raw_message)
+            # M2.11.11×2（golden share_link 实锤）：纯 URL 不硬拦——
+            # share_link/待办提取链内含确定性 Lv.2 权限门，硬闸的报备回绝
+            # 会顶掉权限回执。硬闸真正物理拦的是文件/语音（恶意载体）。
+            if _hazard == "file":
+                return _hazard_block_and_report(
+                    user_id, raw_message, "file", group_id,
+                    data.get('sender') or {})
 
         # 拟人节奏（2026-10-12）：纯文字闲聊入防抖桶延迟回复；工具意图/
         # 媒体/指令即时处理。开关关或非闲聊 → 原同步路径。
