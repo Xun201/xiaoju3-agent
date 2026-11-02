@@ -300,6 +300,8 @@ class PersonConversionTests(unittest.TestCase):
 
 
 class MultiBrainTests(unittest.TestCase):
+    def setUp(self):
+        waker._TEXT_FINGERPRINTS.clear()   # M2.11.8 指纹去重测试隔离
     """多脑协作 MVP（design_multi_brain.md）：仲裁脑/降级模板/防脑回。"""
 
     def setUp(self):
@@ -549,6 +551,8 @@ class ToolBehaviorTests(unittest.TestCase):
 
 
 class WakeOnceAccountingTests(unittest.TestCase):
+    def setUp(self):
+        waker._TEXT_FINGERPRINTS.clear()   # M2.11.8 指纹去重测试隔离
     """wake_once 落账：chat_log+meta 计数+跨日重置。"""
 
     def setUp(self):
@@ -593,7 +597,7 @@ class WakeOnceAccountingTests(unittest.TestCase):
     def test_wake_once_send_fail_no_count(self):
         """发送失败不计次不写账（下轮重试）。"""
         with patch.object(waker, "generate_wake_text",
-                          return_value=("嗨", None)), \
+                          return_value=("主人好呀今天天气不错呢", None)), \
              patch.object(waker, "send_qq", return_value=False):
             self.assertFalse(waker.wake_once(datetime(2026, 10, 27, 14, 0, 0)))
         db = waker._db()

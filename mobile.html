@@ -34,6 +34,7 @@
 :root {
     /* MA2.1 令牌对齐桌面（队长指令：视觉色值严格复用桌面端 CSS 变量）：
      * 值=index.html :root 同名令牌（--color-primary #203170 系） */
+    --header-h: 52px;              /* M2.11.11：标题栏高度（横幅 top 用） */
     --bg-drawer: #fafafa;          /* 抽屉底色（桌面侧栏同值） */
     --bg-chat: #f9fbfe;            /* 聊天区底色（桌面 --color-bg-chat 同值） */
     --primary: #203170;            /* 主色（桌面 --color-primary 同值：标题/用户气泡/发送钮） */
@@ -128,11 +129,12 @@ button:disabled { cursor: default; }
 
 /* ---------- 失联橙横幅（默认 hidden；MA3 探活触发，恢复自动消失） ---------- */
 .conn-banner {
-    position: fixed;
-    top: 0;
+    /* M2.11.11 终极审判令：文档流内布局（自动推内容下移，绝不覆盖聊天
+     * 气泡——旧版 fixed 覆盖=裁判实锤欢迎气泡被横幅切顶）。 */
+    position: relative;
     left: 0;
     right: 0;
-    z-index: 70;                   /* 高于抽屉 60/遮罩 50：失联必须可见 */
+    z-index: 70;
     display: flex;
     align-items: center;
     gap: 8px;

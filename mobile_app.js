@@ -2424,10 +2424,12 @@
     function sendRaw(text, skipUserBubble, doneCb) {
         var failed = false;          /* 单次上报口径：失败只在 finally 报一次 */
         if (generating) { return; }
+        /* 🔴 M2.11.11 终极审判令：同消息 60s 防重（旧版 5s——重连场景
+         * 断线→重试→隧道重连耗时 >5s 窗口过期→同消息被发两次=双回复根因） */
         var _fp = String(text || '').substring(0, 100);
         var _now = Date.now();
-        if (_fp === _recentSendFp && _now - _recentSendTs < 5000) {
-            console.warn('[send] 同消息 5s 防重拦截:', String(text).substring(0, 20));
+        if (_fp === _recentSendFp && _now - _recentSendTs < 60000) {
+            console.warn('[send] 同消息 60s 防重拦截:', String(text).substring(0, 20));
             return;
         }
         _recentSendFp = _fp;
@@ -2532,7 +2534,9 @@
                 console.warn('[send] 流式中断但已有帧（think=' + accThink.length
                     + ' answer=' + accAnswer.length + '）——不走 legacy 防一问多答');
                 if (think.row && think.row.parentNode) { think.row.remove(); }
-                appendErrorBubble('⚠ 回复被网络中断了，请重试一次～');
+                /* 🔴 终极审判令：绝不说"请重试"——服务器已收到请求正在生成，
+                 * 重连后历史/推送会带出回复。提示用户等待而非重发。 */
+                appendErrorBubble('⏳ 网络波动了一下，小橘正在等回复送过来～（请勿重发）');
                 followIfPinned();
                 failed = true;
                 return;
