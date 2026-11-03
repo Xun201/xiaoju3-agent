@@ -53,3 +53,23 @@
 ### 未做/挂账
 - test_launch_bats（wsl 黑名单）+其余 141 环境差异项：需 ZCode 环境全量复验。
 - 改动未提交（等收卷批一起）；第 7 格小条 UI（方案 A）与 MS2 矩阵待队长窗口。
+
+---
+
+# MS2+第7格批（02:10-02:25，队长批阅"考试卷"全速推进）
+
+### 拍板
+空题1/2 批复：MS1 单独 commit+3 笔 push（已完成 2f0ff70）；空题3/4"完全不需要等"。总指挥口径：自签证书类小问题自解，大模型下载/真机模拟器批次再请示。
+
+### 第 7 格小条 UI（方案 A·微信式通告栏，commit 980159b 已推）
+- 形态：caps 拉取失败且非 lan_only → 复用 relayBanner 基建画顶部温和通告「网络未验证，云功能暂不可用——恢复后自动开启」；拉取成功/lan_only/中继态自动让位消失。
+- 让位守卫（防双横幅噪音与叙事冲突）：①RELAY.on=隧道状态机独占云叙事（connecting/degraded 讲重连、up=隧道本身即云验证）②主横幅在场（L0 离线/断连）=连接叙事优先。
+- capsState 三态机（ok/unknown）挂进 updateBannerText 单一声源；applyProbeResult 恢复路径既有调用自动清条。
+- 新锚 tests/test_mobile_caps_strip.py 7 锚（5 语句+2 运行时行为：画条/lan_only 不画/ok 清条/让位）全绿；移动端组 161→168。
+
+### MS2 6+1 格矩阵 Mock（_dev/m3_matrix_mock.js，逻辑层全绿）
+G1 L0×official 小条在场+caps 静默降级 ｜ G2/G4 lan_only 小条不画 ｜ G3 L1×official 直连主叙事+小条云叙事并存 ｜ G5 L2×局域网 V5 分流+caps on+小条让位 ｜ G6 L2×公网 tunnelFetch 承运 ｜ G7 第7格未验证画条/恢复自动消。③通道选择/④断网回切由既有运行时锚承保（test_mobile_relay+test_mobile_draft_deadlock）。
+
+### 未做/挂账（真机批等队长窗口）
+- 真机矩阵（雷电分身 emulator-5556 实拍 6+1 格+自签证书预检 openssl SHA256 比对）。
+- IAB 实拍验收；全仓 ZCode 环境复验（test_launch_bats wsl 黑名单+141 环境差异项）。
