@@ -464,6 +464,14 @@
         bgPaused = false;
         if (!linkTimer) { linkTimer = setInterval(linkCheck, 15000); }
         startPhonePing();
+        /* M2.11.12 死锁根治批（2026-11-04 双轮审查实锤）：后台休眠清掉了
+         * retryTimer，而回前台的 relayConnect 直连被 !RELAY.degraded 门槛
+         * 拦住——降级态回前台后重连循环永久熄火（横幅常驻只能 reload）。
+         * 修复：degraded 态在此补挂 scheduleRelayRetry，重连循环复活。 */
+        if (RELAY.on && RELAY.degraded && !RELAY.protoMismatch) {
+            scheduleRelayRetry();
+            console.log('[bg] 回前台：降级态补挂中继重连');
+        }
         console.log('[bg] 回前台：定时器已恢复');
     }
     function showBootLoader(text) {
@@ -1184,6 +1192,10 @@
                 }
                 RELAY.peerId = frame.from;
                 RELAY.sessionKey = sodium.randombytes_buf(32);
+                /* M2.11.12 泄漏根治批：新会话密钥=旧会话的分片/请求全部作废
+                 * （旧密文在新 key 下必然解密失败，slot 永不可能完成=慢泄漏）。
+                 * 握手成功即清场 reasm/pending，僵尸态零滞留。 */
+                RELAY.reasm = {};
                 var sealed = sodium.crypto_box_seal(RELAY.sessionKey, RELAY.peerPk);
                 wsSend({ type: 'signal', to: RELAY.peerId, signal_type: 'key_delivery',
                          payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
@@ -1301,9 +1313,15 @@
                 try { chunkBytes = msg.chunk_b64 ? b64ToU8(msg.chunk_b64) : new Uint8Array(0); }
                 catch (e) { chunkBytes = new Uint8Array(0); }
                 clearTimeout(slotReq.timer);
-                /* 空闲看门狗：每 chunk 到达即重置 190s（对齐 PC 流式桥顶档） */
+                /* 空闲看门狗：每 chunk 到达即重置 190s（对齐 PC 流式桥顶档）
+                 * M2.11.12 泄漏根治批：超时必须置 streamDone+truncated——
+                 * 旧版只 close 不置位：①text() 的 80ms 轮询永不清除、Promise
+                 * 永不 resolve（定时器+闭包泄漏）；②reader 正常 done 让上层
+                 * 记"发送成功"（半截回复被当补发成功出队=消息丢失）。 */
                 slotReq.timer = setTimeout(function () {
-                    if (slotReq.streamCtl) { try { slotReq.streamCtl.close(); } catch (e2) {} }
+                    if (slotReq.streamCtl) { try { slotReq.streamCtl.error(new Error('流超时中断')); } catch (e2) {} }
+                    slotReq.streamDone = true;
+                    slotReq.truncated = true;
                     delete RELAY.pending[msg.id];
                 }, 190000);
                 if (!slotReq.streamStarted) {
@@ -2490,17 +2508,20 @@
 
     function sendRaw(text, skipUserBubble, doneCb) {
         var failed = false;          /* 单次上报口径：失败只在 finally 报一次 */
-        if (generating) { return; }
+        if (generating) { if (doneCb) { doneCb(false); } return; }   /* M2.11.12：守卫命中也回执（防泵闸卡死） */
         /* 🔴 M2.11.11 终极审判令：同消息 60s 防重（旧版 5s——重连场景
-         * 断线→重试→隧道重连耗时 >5s 窗口过期→同消息被发两次=双回复根因） */
+         * 断线→重试→隧道重连耗时 >5s 窗口过期→同消息被发两次=双回复根因）
+         * M2.11.12 死锁根治批（2026-11-04 双轮审查实锤）：①防重命中必须
+         * 回执 doneCb(false)——草稿泵靠回执出队/收闸，静默 return=泵闸
+         * 永久卡死（断网恢复补发同文本即触发）；②指纹只在发送成功后记录
+         * （旧版发送前记录=失败补发被自家防重拦截，60s 内草稿箱假死）。 */
         var _fp = String(text || '').substring(0, 100);
         var _now = Date.now();
         if (_fp === _recentSendFp && _now - _recentSendTs < 60000) {
             console.warn('[send] 同消息 60s 防重拦截:', String(text).substring(0, 20));
+            if (doneCb) { doneCb(false); }   /* 回执失败：草稿留队，泵闸释放 */
             return;
         }
-        _recentSendFp = _fp;
-        _recentSendTs = _now;
         generating = true;
         refreshSend();
         if (!skipUserBubble) { appendUserMessage(text); }   /* 草稿补发不重复画用户气泡 */
@@ -2616,8 +2637,12 @@
                 failed = true;
                 return;
             }
-            /* 流式失败且零帧 → legacy 单帧回退（安全：服务端没收到请求） */
-            fetch(BASE + '/api/chat', {
+            /* 流式失败且零帧 → legacy 单帧回退（安全：服务端没收到请求）
+             * M2.11.12 死锁根治批：①必须 return 挂进 Promise 链——旧版
+             * 悬浮 Promise 让 finally 抢跑（legacy 还在飞，doneCb(true) 已
+             * 出口=闪断期草稿被当成功出队而消息实质丢失，P0 实锤）；②服务端
+             * 非 200 也必须记失败（旧版只画错误气泡不置 failed=同样误出队）。 */
+            return fetch(BASE + '/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: text })
@@ -2627,6 +2652,8 @@
                     handleEvent('done', { reply: d.reply, source: d.source });
                 } else {
                     appendErrorBubble('❌ ' + ((j && j.error) || '请求失败，稍后再试'));
+                    followIfPinned();
+                    failed = true;
                 }
             }).catch(function () {
                 appendErrorBubble('❌ 网络异常——请检查与主机的连接');
@@ -2634,8 +2661,11 @@
                 failed = true;
             });
         }).finally(function () {
-            /* 看门狗/总闸已移交 XJ3Net 核心（唯一实现）——此处只管生成态收尾 */
+            /* 看门狗/总闸已移交 XJ3Net 核心（唯一实现）——此处只管生成态收尾
+             * M2.11.12：指纹只在发送成功时记录（入口记录=失败补发被自家
+             * 60s 防重拦截）；失败不记，恢复后补发畅通。 */
             generating = false;
+            if (!failed) { _recentSendFp = _fp; _recentSendTs = Date.now(); }
             refreshSend();
             if (doneCb) { doneCb(!failed); }   /* 单次上报（成功=补发成功出队） */
         });
