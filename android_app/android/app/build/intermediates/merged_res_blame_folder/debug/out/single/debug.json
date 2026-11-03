@@ -4,20 +4,32 @@
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-pngs-22:\\drawable-anydpi-v24\\ic_launcher_foreground.xml"
     },
     {
-        "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-xhdpi_ic_launcher_round.png.flat",
-        "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-xhdpi\\ic_launcher_round.png"
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-mdpi_ic_launcher_round.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-mdpi/ic_launcher_round.png"
     },
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-xxhdpi_ic_launcher_foreground.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-xxhdpi\\ic_launcher_foreground.png"
     },
     {
+        "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-xhdpi_ic_launcher_round.png.flat",
+        "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-xhdpi\\ic_launcher_round.png"
+    },
+    {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\drawable-port-xxxhdpi_splash.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\drawable-port-xxxhdpi\\splash.png"
     },
     {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-xhdpi_ic_launcher_round.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-xhdpi/ic_launcher_round.png"
+    },
+    {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-mdpi_ic_launcher_round.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-mdpi\\ic_launcher_round.png"
+    },
+    {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-mdpi_ic_launcher.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-mdpi/ic_launcher.png"
     },
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-xxxhdpi_ic_launcher_round.png.flat",
@@ -44,6 +56,10 @@
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\drawable\\ic_launcher_background.xml"
     },
     {
+        "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\raw_relay_cert.pem.flat",
+        "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\raw\\relay_cert.pem"
+    },
+    {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-xhdpi_ic_launcher.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-xhdpi\\ic_launcher.png"
     },
@@ -60,16 +76,16 @@
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-anydpi-v26\\ic_launcher.xml"
     },
     {
-        "merged": "com.xun.xiaoju3.app-merged_res-26:/raw_relay_cert.pem.flat",
-        "source": "com.xun.xiaoju3.app-main-28:/raw/relay_cert.pem"
-    },
-    {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-hdpi_ic_launcher.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-hdpi\\ic_launcher.png"
     },
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-xxhdpi_ic_launcher.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-xxhdpi\\ic_launcher.png"
+    },
+    {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-xhdpi_ic_launcher.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-xhdpi/ic_launcher.png"
     },
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-hdpi_ic_launcher_foreground.png.flat",
@@ -92,8 +108,20 @@
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-xxxhdpi\\ic_launcher.png"
     },
     {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-xxxhdpi_ic_launcher.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-xxxhdpi/ic_launcher.png"
+    },
+    {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\drawable-port-mdpi_splash.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\drawable-port-mdpi\\splash.png"
+    },
+    {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-hdpi_ic_launcher.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-hdpi/ic_launcher.png"
+    },
+    {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-xxhdpi_ic_launcher.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-xxhdpi/ic_launcher.png"
     },
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\mipmap-anydpi-v26_ic_launcher_round.xml.flat",
@@ -116,8 +144,16 @@
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\mipmap-xhdpi\\ic_launcher_foreground.png"
     },
     {
-        "merged": "com.xun.xiaoju3.app-merged_res-26:/xml_network_security_config.xml.flat",
-        "source": "com.xun.xiaoju3.app-main-28:/xml/network_security_config.xml"
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-xxhdpi_ic_launcher_round.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-xxhdpi/ic_launcher_round.png"
+    },
+    {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-hdpi_ic_launcher_round.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-hdpi/ic_launcher_round.png"
+    },
+    {
+        "merged": "com.xun.xiaoju3.app-merged_res-26:/mipmap-xxxhdpi_ic_launcher_round.png.flat",
+        "source": "com.xun.xiaoju3.app-main-28:/mipmap-xxxhdpi/ic_launcher_round.png"
     },
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\drawable-land-mdpi_splash.png.flat",
@@ -126,6 +162,10 @@
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\drawable-land-hdpi_splash.png.flat",
         "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\drawable-land-hdpi\\splash.png"
+    },
+    {
+        "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\xml_network_security_config.xml.flat",
+        "source": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-main-28:\\xml\\network_security_config.xml"
     },
     {
         "merged": "C:\\Users\\Xun\\.gradle\\daemon\\8.2.1\\com.xun.xiaoju3.app-merged_res-26:\\drawable-land-xhdpi_splash.png.flat",
