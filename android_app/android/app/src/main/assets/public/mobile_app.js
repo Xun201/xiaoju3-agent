@@ -419,11 +419,34 @@
      * → CSS [data-needs-cloud] 统一门控（与 needs-server 正交）。
      * 失败静默（capabilities 是增强信息，不是功能依赖）。 */
     var capsFetched = false;
+    /* M3.5 第 7 格（队长批方案 A·微信式通告栏，2026-11-04）：caps 拉取失败
+     * 且非 lan_only =「网络未验证」态——顶部温和通告持续在场不挡操作，
+     * 拉取成功/lan_only 自动消失；云功能按钮保持可点，点击时轻 toast 引导。
+     * 横幅占位规则：中继状态机优先（RELAY.on 且未 up=隧道事大云验证事小，
+     * 不抢位）；清条只清自己画的（capsStripShown 守卫防误清中继消息）。 */
+    var capsState = 'unknown';        /* 'ok'=云能力已验证 / 'unknown'=网络未验证 */
+    var capsStripShown = false;
+    function capsStripUpdate() {
+        var lanOnly = false;
+        try { lanOnly = localStorage.getItem('xj3_transit_mode') === 'lan_only'; } catch (e) { /* */ }
+        /* 让位守卫：①中继模式=隧道状态机独占云叙事（connecting/degraded 它在
+         * 讲重连，up=隧道本身就是云验证，小条永远不掺和）；②主横幅在场
+         * （L0 离线/断连）=连接叙事优先，双横幅=噪音。两态都不画小条。 */
+        var yieldToOthers = RELAY.on || (banner && !banner.hidden);
+        if (yieldToOthers) { capsStripShown = false; return; }
+        if (capsState === 'unknown' && !lanOnly) {
+            relayBanner('网络未验证，云功能暂不可用——恢复后自动开启');
+            capsStripShown = true;
+        } else if (capsStripShown) {
+            capsStripShown = false;
+            relayBanner('');
+        }
+    }
     function fetchCapabilities() {
         if (capsFetched) { return; }
         capsFetched = true;
         var relayUrl = (localStorage.getItem('xj3_relay_url') || '').trim();
-        if (!relayUrl) { return; }
+        if (!relayUrl) { capsStripUpdate(); return; }   /* 无中继配置=同样未验证态 */
         var httpBase = relayUrl.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://')
             .replace(/\/ws\/?$/, '').replace(/\/$/, '');
         var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
@@ -435,12 +458,16 @@
                 var caps = (j && j.caps) || {};
                 document.body.setAttribute('data-caps-cloud',
                     caps.cloud_relay ? 'on' : 'off');
+                capsState = 'ok';      /* 拉到答案=已验证（无论开关） */
+                capsStripUpdate();
                 console.log('[caps] 能力清单:', JSON.stringify(caps),
                             'tier=' + (j && j.tier));
             })
             .catch(function () {
                 if (timer) { clearTimeout(timer); }
                 /* 拉取失败=不标记（保守不隐藏云功能） */
+                capsState = 'unknown';
+                capsStripUpdate();
                 console.info('[caps] capabilities 拉取失败（增强信息，不影响功能）');
             });
     }
@@ -2406,6 +2433,7 @@
 
     function updateBannerText() {
         renderDraftStrip();   /* M2.11.5：提示条随横幅单一更新点联动 */
+        if (typeof capsStripUpdate === 'function') { capsStripUpdate(); }   /* M3.5：第 7 格小条随声源联动（内含让位守卫） */
         var span = banner ? banner.querySelector('span') : null;
         if (!span) { return; }
         if (RELAY.on && !relayUsable()) {
