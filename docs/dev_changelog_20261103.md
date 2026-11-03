@@ -39,3 +39,27 @@ capabilities 并发压测（100 并发×10 轮=1000 请求）：零错误+P99 <1
 
 ### 全仓终态
 **3291 passed / 0 failed**（基线 3204 → 3291，+87）。
+
+---
+
+# 新开局终验批（2026-11-03 晚，本会话）
+
+### 讨论背景
+新对话框按启动清单验收：读全量状态档 → 确认 BOOT 覆盖 → 复跑测试基线 → 核查 QQ 恢复。发现两个红测试 + 一个 P0 级红线事故。
+
+### 落地
+1. **BOOT 补齐**：狐狸图标 mipmap（a9a0cd0）+v1.2.2.6 正式版（6b29e77，SHA 1ffc0dfc/vc43 交付中心实核）批次行补入状态快照；推送状态核实（origin/main=73b9091 已推平，6b29e77/a9a0cd0 均在远程）。
+2. **两红根治**（Fix-after-log 已落事件库，修前 fixing/修后 success 双条目）：
+   - test_bash_syntax：反斜杠路径被 MSYS bash 吃转义+`which("bash")` 命中 System32 WSL bash（看不见盘符路径）——历史"全绿"实为环境无 bash 时静默 skip。修=stdin 喂脚本（`bash -n < file`），任何 bash 通用。
+   - test_ocr_local 三测试 isfile 门假绿（success 红是同一根因；上批提交归因"mock 上下文管理器"=误诊）——修=真实临时文件走完整链（isfile→open→b64→mock→解析）。
+   - 终验 **3280 passed / 0 failed / 13 skipped**（4:32）。注：与昨晚记录 3291 差 11——环境相关差异如实记录，以本机实测为准。
+3. **🔴 P0 红线事故发现**：origin/main=**PUBLIC** 且远程树含 _dev **3716 文件**（e0a3525 于 11-02 重入库——4303 文件 +107 万行的巨型批量 add 连带，此后各批持续提交）。10-27「_dev 永不入库」红线击穿。泄漏面=`.soul_token_tmp`（44B 真令牌，b3 脚本用）+设备拓扑（Tailscale/LAN IP、QQ 号）+napcat 日志+agent_events+协作档；**sk- 形态云 API Key 扫描零命中**（DeepSeek Key 在生产 .env 未入库）。处置选项（前向清洗/历史清洗/转私/令牌轮换）已列 SYNC §C 等队长拍板，未动。
+4. **QQ 半启动核查**：NapCat 17:09 重启后进程在+WebUI 6099 在，**OneBot HTTP 3000 未监听**（被动回复仍断）；NapCat 配置完好未动（onebot11_1706205831.json 3000 enable=true，10-02 旧文件）——疑 QQ 未完成登录（OneBot 服务器登录后才起），等队长看 QQ 窗口。
+
+### 坑（新入）
+- 🔴 `shutil.which("bash")` 在装了 WSL 的 Windows 上命中 System32 WSL bash.exe——对 `F:/...` 盘符路径不可见；跨环境 bash 调用一律 stdin 喂脚本或先做路径翻译。
+- 🔴 「传不存在文件」的 mock 测试会在首道守卫早退=后面全部 mock 形同虚设（假红/假绿）——mock 测试必须让真实前置链走通。
+- 🔴 filter-repo 清洗过的目录，一旦被再次批量 add 会整树回流；文件被跟踪后 .git/info/exclude 即失效。防复发体检=每批提交后 `git ls-files _dev/ | wc -l`（应为 0）。
+
+### 挂账
+- 提交/推送挂起：两红修复+BOOT/SYNC/changelog 更新在工作区，等队长对红线事故拍板后一并处理（纪律：筛查发现红线问题，停下问用户再推）。

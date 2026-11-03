@@ -8,6 +8,7 @@ __enter__.return_value = mock_resp 支持 with 语句。
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -59,7 +60,19 @@ class OcrAvailabilityTests(unittest.TestCase):
 
 
 class OcrExtractTests(unittest.TestCase):
-    """文字提取（正常/空结果/超时/文件不存在）。"""
+    """文字提取（正常/空结果/超时/文件不存在）。
+
+    旧版传不存在的 "test.png"：extract_text 首道 isfile 门早退返回 None，
+    urlopen mock 全程未触达——success 红、empty/timeout 假绿（2026-11-03 复跑实锤）。
+    根治=真实临时文件走完整链（isfile→open→b64→urlopen mock→解析），用后即清。
+    """
+
+    def _temp_image(self):
+        fd, path = tempfile.mkstemp(suffix=".png")
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"fake-image-bytes")
+        self.addCleanup(os.remove, path)
+        return path
 
     @mock.patch("urllib.request.urlopen")
     def test_extract_success(self, mock_urlopen):
@@ -67,23 +80,20 @@ class OcrExtractTests(unittest.TestCase):
             content_bytes=json.dumps(
                 {"message": {"content": "提取的文字"}}).encode("utf-8"))
         mock_urlopen.return_value = mock_resp
-        with mock.patch("builtins.open", mock.mock_open(read_data=b"img")):
-            result = ocr_local.extract_text("test.png")
+        result = ocr_local.extract_text(self._temp_image())
         self.assertEqual(result, "提取的文字")
 
     @mock.patch("urllib.request.urlopen")
     def test_extract_empty_returns_none(self, mock_urlopen):
         mock_resp = _make_urlopen_mock(content_bytes=b'{"message":{"content":"  "}}')
         mock_urlopen.return_value = mock_resp
-        with mock.patch("builtins.open", mock.mock_open(read_data=b"img")):
-            result = ocr_local.extract_text("test.png")
+        result = ocr_local.extract_text(self._temp_image())
         self.assertIsNone(result)
 
     @mock.patch("urllib.request.urlopen")
     def test_extract_timeout_returns_none(self, mock_urlopen):
         mock_urlopen.side_effect = TimeoutError
-        with mock.patch("builtins.open", mock.mock_open(read_data=b"img")):
-            result = ocr_local.extract_text("test.png")
+        result = ocr_local.extract_text(self._temp_image())
         self.assertIsNone(result, "超时应降级返回 None 而非抛异常")
 
     def test_file_not_found_returns_none(self):

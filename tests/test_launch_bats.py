@@ -72,7 +72,11 @@ class ShellScriptTest(unittest.TestCase):
             self.skipTest("bash 不可用，跳过语法检查")
         for path in (START_SH, RESTART_SH):
             with self.subTest(script=os.path.basename(path)):
-                r = subprocess.run(["bash", "-n", path], capture_output=True, text=True)
+                # 路径参数对 bash 环境敏感：MSYS bash 吃反斜杠转义，WSL bash 看不见
+                # Windows 盘符路径——统一从 stdin 喂脚本（bash -n < file）对任何 bash 都成立
+                with open(path, "rb") as fh:
+                    r = subprocess.run(["bash", "-n"], stdin=fh,
+                                       capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_start_sh_only_single_service(self):
