@@ -64,3 +64,8 @@ version_info.txt
 
 # _dev 整体永不入库（2026-11-03 红线灾后重建，队长令）
 _dev/
+# Android 构建产物解追踪（2026-11-04 队长令：根级 build/ 规则对子目录不生效，须显式路径）
+android_app/android/app/build/
+android_app/android/.gradle/
+# 运行时生成的交接产物
+BOOT_交接.md
