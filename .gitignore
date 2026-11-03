@@ -61,3 +61,6 @@ _dev/ENVIRONMENT.md
 build/
 dist/
 version_info.txt
+
+# _dev 整体永不入库（2026-11-03 红线灾后重建，队长令）
+_dev/
