@@ -71,11 +71,13 @@ TOOL_MANIFEST = [
     {"name": "web_search", "desc": "联网搜索，检索互联网上的公开信息",
      "params": "query (搜索关键词), max_results (可选，结果条数，默认 5)"},
     {"name": "system_manage", "desc": "一键安装/卸载系统组件（仅 Lv.4 主人级可用）",
-     "params": "action (install/uninstall), component (组件名，仅允许字母数字._-)"},
+     "params": "action (install/uninstall), component (组件名，仅允许字母数字._-)",
+     "risk_class": "high"},
     {"name": "read_core_memory", "desc": "读取核心记忆库（仅 Lv.4 主人级可用）",
      "params": "limit (可选，条数，默认 5)"},
     {"name": "restart_service", "desc": "重启小橘3号自身进程（LV4 主人级专属，"
-     "重启后需等待守护进程拉起，期间会短暂离线）", "params": "无", "level": 4},
+     "重启后需等待守护进程拉起，期间会短暂离线）", "params": "无",
+     "level": 4, "risk_class": "high"},
     # ── 待办提取（Lv.2；2026-10-04 待办提取）──
     {"name": "extract_todos", "desc": "提取 DeepSeek 分享链接里的待办事项并存入"
      "待办清单（后台处理，受理后立即返回）",
@@ -91,6 +93,7 @@ TOOL_MANIFEST = [
      "（会真实执行录制时的鼠标键盘操作；敏感窗口自动拦截中止）",
      "params": "name (技能名，先 desktop_list_skills 查询)",
      "level": 4, "dangerous": True, "is_action": True,
+     "risk_class": "high",
      "module": "desktop_tools", "handler": "desktop_tools:tool_run_skill"},
     {"name": "desktop_list_windows", "desc": "列出当前打开的桌面窗口标题"
      "（回放前确认目标窗口是否在场）", "params": "无",
@@ -127,6 +130,14 @@ def danger_set(manifest=None):
     """高危工具集合（tools.DANGER_TOOLS 的唯一来源）。"""
     return {t["name"] for t in _entries(manifest)
             if t.get("dangerous", False)}
+
+
+def risk_high_set(manifest=None):
+    """risk_class=high 集合（tools._HIGH_RISK_TOOLS 的唯一来源；
+    第一期 P1-2 风险分级拍板门）。缺省 low 走旁路——只有显式标 high
+    的工具在无二次确认凭据时触发 HITL 请示（collab_hub 卡片）。"""
+    return {t["name"] for t in _entries(manifest)
+            if t.get("risk_class") == "high"}
 
 
 def action_set(manifest=None):

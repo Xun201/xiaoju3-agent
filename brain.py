@@ -93,7 +93,9 @@ import logging
 import os
 import re
 import socket
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import requests
@@ -1220,6 +1222,96 @@ def _extract_tool_json(raw_reply):
     return None
 
 
+# ==== 🧵 P3 并发编排（第一期工程最后批，2026-11-04 老板令）====
+# 设计（调研报告口径）：threading 线程池 + 保守白名单。
+# - 解析层兼容 JSON 数组（[{...},{...}]）；单对象路径零变化（旧模型零感知）；
+# - 同批全部命中 _PARALLEL_OK_TOOLS（纯查询 IO 工具）才并发（上限 3）；
+# - 含任何副作用/高危/白名单外工具 → 全批串行（确定性优先）；
+# - 副作用工具永不并发：ACTION_TOOLS 与 _HIGH_RISK_TOOLS 天然不在白名单。
+
+_PARALLEL_MAX_WORKERS = 3   # 并发上限（护栏①：2-3，调研报告拍板值）
+
+# 并发白名单：纯查询 IO 工具（只读、无前置注入、无会话状态副作用）。
+# 保守起步——新工具进白名单须满足：只读 + 结果确定性 + 无内部可变账本。
+_PARALLEL_OK_TOOLS = {
+    "web_search", "get_weather", "list_files", "read_file",
+    "get_todo_list", "get_ha_devices", "search_local_memory",
+    "get_system_status",
+}
+
+
+def _extract_tool_calls(raw_reply):
+    """提取工具调用清单（P3）：返回 list[dict]（兼容单对象/数组/零调用）。
+
+    - 单对象 {"tool":...} → [obj]（既有路径，行为不变）；
+    - 数组 [{...},...] → list（P3 新增；任一元素缺 tool 键即整批弃用）；
+    - 取不到 → []。
+    全程 try/except 兜底，绝不抛异常。
+    """
+    try:
+        # 先扫数组（P3）：单对象贪婪扫描会命中数组首个元素，数组优先判
+        decoder = json.JSONDecoder()
+        for bracket in re.finditer(r'\[', raw_reply):
+            start = bracket.start()
+            try:
+                arr, end = decoder.raw_decode(raw_reply[start:])
+            except ValueError:
+                continue
+            if isinstance(arr, list) and arr and all(
+                    isinstance(c, dict) and "tool" in c for c in arr):
+                return arr
+        single = _extract_tool_json(raw_reply)
+        if single:
+            obj = json.loads(single)
+            if isinstance(obj, dict) and "tool" in obj:
+                return [obj]
+    except Exception:
+        pass
+    return []
+
+
+def _batch_all_parallel(calls):
+    """本批是否可并发：≥2 个调用且全部在并发白名单。"""
+    return (len(calls) >= 2
+            and all(c.get("tool") in _PARALLEL_OK_TOOLS for c in calls))
+
+
+def _execute_tool_batch(calls, permission_manager, credentials):
+    """执行一批工具调用（P3 内核）：可并发批走线程池，否则顺序执行。
+
+    返回 [(tool_name, args, result_str)]，顺序与输入一致。
+    熔断/拒绝口径与单工具路径一致（❌ 开头由调用方统一处置）。
+    """
+    if _batch_all_parallel(calls):
+        print(f"🧵 [并发] {_PARALLEL_MAX_WORKERS} 线程池执行 "
+              f"{len(calls)} 个独立查询: {[c.get('tool') for c in calls]}")
+
+        def _one(call):
+            name = call.get("tool")
+            args = call.get("args", {}) or {}
+            try:
+                return name, args, execute_tool(
+                    name, args, permission_manager,
+                    credentials=credentials)
+            except Exception as e:
+                return name, args, f"❌ 工具执行异常: {e}"
+
+        with ThreadPoolExecutor(max_workers=_PARALLEL_MAX_WORKERS) as pool:
+            return list(pool.map(_one, calls))
+    # 串行路径（含单工具批——既有行为逐字节保持）
+    results = []
+    for call in calls:
+        name = call.get("tool")
+        args = call.get("args", {}) or {}
+        try:
+            r = execute_tool(name, args, permission_manager,
+                             credentials=credentials)
+        except Exception as e:
+            r = f"❌ 工具执行异常: {e}"
+        results.append((name, args, r))
+    return results
+
+
 # [行动] 剥离（裸 CoT 封口用，与前端 console.js BARE_ACTION_RE 同口径）：
 # 标记一律剥离；其后若跟以 { 起头的单行 JSON 工具载荷（prompts 协议硬性
 # 口径"[行动] 行必须且只能是一行合法 JSON"），载荷一并剥离（[^\n] 不跨行）
@@ -1417,6 +1509,7 @@ class ToolLoopFuse:
 
     def __init__(self, limit=None):
         self.limit = TOOL_FUSE_LIMIT if limit is None else int(limit)
+        self._lock = threading.Lock()   # 🧵 P3 并发编排：账本读写给线程安全
         self._streaks = {}     # session_key -> 连续被拒计数
         self._last = {}        # session_key -> 最近一次被拒指纹
         self._tripped = set()  # 已熔断的会话
@@ -1431,31 +1524,35 @@ class ToolLoopFuse:
     def record_rejection(self, session_key, tool_name, args):
         """记录一次被拒工具调用，返回当前连续计数；达到阈值即触发熔断。"""
         fp = self.fingerprint(tool_name, args)
-        if self._last.get(session_key) == fp:
-            self._streaks[session_key] = self._streaks.get(session_key, 0) + 1
-        else:
-            self._streaks[session_key] = 1
-            self._last[session_key] = fp
-        if self._streaks[session_key] >= self.limit:
-            self._tripped.add(session_key)
-        return self._streaks[session_key]
+        with self._lock:
+            if self._last.get(session_key) == fp:
+                self._streaks[session_key] = self._streaks.get(session_key, 0) + 1
+            else:
+                self._streaks[session_key] = 1
+                self._last[session_key] = fp
+            if self._streaks[session_key] >= self.limit:
+                self._tripped.add(session_key)
+            return self._streaks[session_key]
 
     def record_success(self, session_key):
         """一次成功执行（结果非 ❌）打断"连续"计数。"""
-        self._streaks[session_key] = 0
-        self._last[session_key] = None
+        with self._lock:
+            self._streaks[session_key] = 0
+            self._last[session_key] = None
 
     def is_tripped(self, session_key):
-        return session_key in self._tripped
+        with self._lock:
+            return session_key in self._tripped
 
     def reset(self, session_key=None):
         """重置熔断状态：session_key=None 清空全部会话（管理员口径）。"""
-        if session_key is None:
-            self._streaks.clear()
-            self._last.clear()
-            self._tripped.clear()
-        else:
-            self._streaks.pop(session_key, None)
+        with self._lock:
+            if session_key is None:
+                self._streaks.clear()
+                self._last.clear()
+                self._tripped.clear()
+            else:
+                self._streaks.pop(session_key, None)
             self._last.pop(session_key, None)
             self._tripped.discard(session_key)
 
@@ -2563,6 +2660,46 @@ def _smart_ask_impl(message, history=None, session_key="default",
             return _seal_bare_cot(hallucinated), label
     if json_str:
         try:
+            _calls = _extract_tool_calls(raw_reply)
+            if len(_calls) >= 2:
+                # 🧵 P3 批路径：≥2 个工具调用 → 并发/串行批执行 → 合并汇总
+                thinking = _capture_thinking(raw_reply) or \
+                    _tool_thinking_placeholder("multi_tool")
+                results = _execute_tool_batch(
+                    _calls, permission_manager,
+                    credentials={"memory_context": _memory_fence_active(messages),
+                                 "user_message": message})
+                for _n, _a, _r in results:
+                    print(f"📄 结果[{_n}]: {_r[:200]}")
+                    if _r.startswith("❌"):
+                        if not _is_bypass_error_result(_r):
+                            tool_fuse.record_rejection(session_key, _n, _a)
+                    else:
+                        tool_fuse.record_success(session_key)
+                if tool_fuse.is_tripped(session_key):
+                    return _wrap_think(thinking, TOOL_FUSE_NOTICE), "⛔ 熔断"
+                digest = "\n\n".join(
+                    f"【{_n}】{_r}" for _n, _a, _r in results)
+                messages.append({"role": "assistant", "content": json_str})
+                messages.append({"role": "system",
+                                 "content": f"工具执行结果（{len(results)} 项）：\n\n{digest}\n\n请根据这些结果，用自然语言回答用户，绝对不要再输出 JSON！"})
+                tool_source = "☁️ 云端 (工具)"
+                final_reply = ""
+                if tier == "high" and local_online:
+                    try:
+                        final_reply = ask_local(messages, model=_local_model_for(tier))
+                    except Exception as e:
+                        print(f"⚠️ 本地汇总失败（{e}），自动转云端汇总...")
+                if isinstance(final_reply, str) and final_reply.strip():
+                    tool_source = "🏠 本地 (工具)"
+                else:
+                    try:
+                        final_reply = ask_cloud(messages)
+                    except Exception as e:
+                        return _wrap_think(thinking, f"❌ 工具执行后汇总失败: {e}"), "❌ 失败"
+                final = _seal_tool_summary(thinking, final_reply)
+                _maybe_mark_waiting_location(final)
+                return final, tool_source
             tool_call = json.loads(json_str)
             tool_name = tool_call.get("tool")
             tool_args = tool_call.get("args", {})
@@ -2995,6 +3132,55 @@ def _smart_ask_stream_impl(message, history=None, session_key="default",
             tool_args = tool_call.get("args", {})
             if turn_trace is not None:
                 turn_trace.record_tool(tool_name)
+            _calls = _extract_tool_calls(raw_reply)
+            if len(_calls) >= 2:
+                # 🧵 P3 批路径（流式版）：≥2 个工具 → 批执行 → 合并流式汇总
+                thinking = _capture_thinking(raw_reply) or \
+                    _tool_thinking_placeholder("multi_tool")
+                for _c in _calls:
+                    _emit({"type": "tool", "name": _c.get("tool")})
+                results = _execute_tool_batch(
+                    _calls, permission_manager,
+                    credentials={"memory_context": _memory_fence_active(messages),
+                                 "user_message": message})
+                for _n, _a, _r in results:
+                    print(f"📄 结果[{_n}]: {_r[:200]}")
+                    if _r.startswith("❌"):
+                        if not _is_bypass_error_result(_r):
+                            tool_fuse.record_rejection(session_key, _n, _a)
+                    else:
+                        tool_fuse.record_success(session_key)
+                if tool_fuse.is_tripped(session_key):
+                    reply = _wrap_think(thinking, TOOL_FUSE_NOTICE)
+                    _emit({"type": "answer", "delta": TOOL_FUSE_NOTICE})
+                    return reply, "⛔ 熔断"
+                digest = "\n\n".join(
+                    f"【{_n}】{_r}" for _n, _a, _r in results)
+                messages.append({"role": "assistant", "content": json_str})
+                messages.append({"role": "system",
+                                 "content": f"工具执行结果（{len(results)} 项）：\n\n{digest}\n\n请根据这些结果，用自然语言回答用户，绝对不要再输出 JSON！"})
+                tool_source = "☁️ 云端 (工具)"
+                final_reply = ""
+                if tier == "high" and local_online:
+                    try:
+                        final_reply = _ask_local_stream(
+                            messages, _emit, model=_local_model_for(tier),
+                            event_type="answer")
+                    except Exception as e:
+                        print(f"⚠️ [流式] 本地汇总失败（{e}），转云端...")
+                if isinstance(final_reply, str) and final_reply.strip():
+                    tool_source = "🏠 本地 (工具)"
+                else:
+                    final_reply = _ask_cloud_stream(
+                        messages, _emit, event_type="answer")
+                    if not isinstance(final_reply, str) or \
+                            not final_reply.strip():
+                        reply = _wrap_think(
+                            thinking, f"❌ 工具执行后汇总失败: {final_reply}")
+                        return reply, "❌ 失败"
+                final = _seal_tool_summary(thinking, final_reply)
+                _maybe_mark_waiting_location(final)
+                return final, tool_source
             if tool_name in tools.TOOL_WHITELIST:
                 thinking = _capture_thinking(raw_reply) or \
                     _tool_thinking_placeholder(tool_name)

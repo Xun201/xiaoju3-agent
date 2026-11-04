@@ -259,6 +259,43 @@ def _local_lan_ips():
     return ips
 
 
+# 🚨 紧急熔断（第一期 P2，2026-11-04 老板令）：一键切断云端连接 +
+# 主动行为 + 带副作用执行器，只留本地对话。状态持久化
+# agent_state/emergency_fuse.json（跨重启生效，显式 reset 才恢复）。
+@app.route('/api/fuse', methods=['GET'])
+def api_fuse_status():
+    import emergency_fuse
+    return jsonify({"code": 200, "data": emergency_fuse.status()})
+
+
+@app.route('/api/fuse', methods=['POST'])
+def api_fuse_toggle():
+    import emergency_fuse
+    body = request.get_json(silent=True) or {}
+    action = str(body.get("action", "")).strip()
+    if action == "trip":
+        payload = emergency_fuse.trip(body.get("reason") or "老板一键熔断")
+        # 断云连接：停隧道守护线程（单例 stop 后可重启，reset 时重拉）
+        try:
+            import tunnel_client
+            tunnel_client.stop_background(timeout=5.0)
+        except Exception as _tc_e:
+            print(f"🚨 [fuse] 隧道停止异常（熔断仍生效）: {_tc_e}")
+        print(f"🚨 [fuse] 紧急熔断已按下：reason={payload.get('reason')}")
+        return jsonify({"code": 200, "data": payload})
+    elif action == "reset":
+        payload = emergency_fuse.reset()
+        # 复位后重拉隧道（XIAOJU3_TUNNEL_ENABLED=1 时；幂等安全）
+        try:
+            import tunnel_client
+            tunnel_client.start_background()
+        except Exception as _tc_e:
+            print(f"🚨 [fuse] 隧道重启异常（不影响复位）: {_tc_e}")
+        print("🚨 [fuse] 紧急熔断已解除")
+        return jsonify({"code": 200, "data": payload})
+    return jsonify({"code": 400, "error": "action 须为 trip/reset"})
+
+
 @app.route('/api/pairing/info')
 def api_pairing_info():
     """手机 APK 扫码配对信息（2026-10-29 队长拍板"干掉手输 URL"）：

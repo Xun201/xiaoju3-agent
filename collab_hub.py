@@ -280,6 +280,11 @@ class CollabHub:
         self._emit("boss", text)
         return {"code": 200, "data": {"ok": True}}
 
+    def emit_hitl_request(self, text):
+        """Agent→老板请示卡（第一期 P1-2 risk_class 拍板门）：仅入流
+        推卡（@老板 → hitl=True 前端渲染），不写 TASK_BUS 文件。"""
+        return self._emit("zcode", text)
+
     def snapshot(self, limit=100):
         with self._lock:
             return list(self.history[-limit:])

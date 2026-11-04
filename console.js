@@ -3908,6 +3908,52 @@ var qrcode = function() {
                     .catch(() => showToast('❌ 自检失败：服务不可达'));
             });
         }
+
+        // 🚨 紧急熔断按钮（第一期 P2，2026-11-04 老板令）：trip=断云端/
+        // 停主动/切副作用工具（只留本地对话）；reset=显式复位。状态持久
+        // （跨重启生效），双 confirm 防手滑。
+        const quickFuse = document.getElementById('quick-fuse');
+        if (quickFuse) {
+            const fuseText = document.getElementById('fuse-btn-text');
+            function renderFuse(tripped) {
+                if (fuseText) fuseText.textContent = tripped ? '解除熔断' : '紧急熔断';
+                quickFuse.classList.toggle('fuse-on', !!tripped);
+                quickFuse.title = tripped
+                    ? '当前已熔断（断云端/停主动/切副作用工具）——点击解除'
+                    : '紧急熔断：断云端/停主动/切断副作用工具，只留本地对话';
+            }
+            function refreshFuse() {
+                fetch('/api/fuse').then(r => r.json())
+                    .then(d => renderFuse(d && d.data && d.data.tripped))
+                    .catch(() => {});
+            }
+            refreshFuse();
+            quickFuse.addEventListener('click', function () {
+                fetch('/api/fuse').then(r => r.json())
+                    .then(d => {
+                        const tripped = d && d.data && d.data.tripped;
+                        const act = tripped ? 'reset' : 'trip';
+                        const doToggle = () => fetch('/api/fuse', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({action: act})
+                        }).then(r => r.json()).then(d2 => {
+                            const t = d2 && d2.data && d2.data.tripped;
+                            renderFuse(t);
+                            showToast(t ? '🚨 紧急熔断已生效' : '✅ 熔断已解除');
+                        }).catch(() => showToast('❌ 熔断操作失败：服务不可达'));
+                        if (tripped) {
+                            showConfirm('解除紧急熔断',
+                                '恢复主动行为与工具执行、重连云端。', doToggle);
+                        } else {
+                            showConfirm('🚨 确认紧急熔断',
+                                '将断开云端连接、停止主动行为、切断所有带副作用的工具（只留本地对话）。',
+                                doToggle, {confirmText: '🚨 熔断'});
+                        }
+                    })
+                    .catch(() => showToast('❌ 熔断操作失败：服务不可达'));
+            });
+        }
     })();
 
     // ==================== 输入扩展栏（UI 一期 2026-10-25，豆包式） ====================

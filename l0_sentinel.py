@@ -72,13 +72,18 @@ def main():
                         else "未配置/未启动（纯心跳模式，非错误）"))
 
     fail_streak = 0
+    backoff = _INTERVAL           # S1-3（2026-11-04 老板令）：失败退避实际间隔
+    _MAX_BACKOFF = int(os.environ.get("XJ3_L0_MAX_BACKOFF", "600"))
     while True:
         net_ok = probe_net()
         if not net_ok:
             print(f"⚠️ 外网探活失败（{_PROBE_HOST}:{_PROBE_PORT} 不通）")
         try:
             resp = send_heartbeat(net_ok)
+            if fail_streak:
+                print(f"✅ 心跳恢复（此前连败 {fail_streak} 次，已按基础间隔恢复）")
             fail_streak = 0
+            backoff = _INTERVAL
             print(f"💓 心跳 OK net={'up' if net_ok else 'down'} "
                   f"主控应答={resp if resp else '(空)'}")
         except urllib.error.HTTPError as e:
@@ -88,7 +93,15 @@ def main():
         except (urllib.error.URLError, OSError, ValueError) as e:
             fail_streak += 1
             print(f"❌ 心跳失败（第{fail_streak}连败）：{e!r}")
-        time.sleep(_INTERVAL)
+        # S1-3 退避（2026-11-04 老板令）：连败时间隔翻倍递增，封顶
+        # XJ3_L0_MAX_BACKOFF（默认 600s）——PC 关机/主控离线时哨兵
+        # 绝不疯发包；一旦成功立即回基础间隔 _INTERVAL。
+        if fail_streak:
+            backoff = min(backoff * 2, _MAX_BACKOFF)
+            print(f"⏳ 下次心跳 {backoff}s 后（连败退避中，封顶 {_MAX_BACKOFF}s）")
+            time.sleep(backoff)
+        else:
+            time.sleep(_INTERVAL)
 
 
 if __name__ == "__main__":

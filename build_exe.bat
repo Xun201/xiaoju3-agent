@@ -57,7 +57,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [4/5] exe 产物报告...
+echo [4/5] exe 产物报告 + fingerprint.sha256 存根（2026-11-04 boss order）...
+python gen_fingerprint.py dist\xiaoju3 -o dist\fingerprint.sha256
+if errorlevel 1 (
+    echo [WARN] fingerprint gen failed - build continues but no stub
+)
 for %%I in (dist\xiaoju3\xiaoju3.exe) do (
     echo 产物路径: %%~fI
     echo 产物大小: %%~zI 字节

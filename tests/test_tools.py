@@ -660,18 +660,21 @@ class SystemManageTests(ToolsTestBase):
 
     def test_missing_params(self):
         pm = self._pm("Lv.4")
+        creds = {"confirmed": True}   # risk_class=high 拍板门凭据（P1-2 契约适配）
         self.assertEqual(
-            tools.execute_tool("system_manage", {}, pm),
+            tools.execute_tool("system_manage", {}, pm, creds),
             "❌ 缺少参数：需要提供 action (install/uninstall) 和 component (组件名)")
         self.assertEqual(
             tools.execute_tool(
-                "system_manage", {"action": "install"}, pm),
+                "system_manage", {"action": "install"}, pm, creds),
             "❌ 缺少参数：需要提供 action (install/uninstall) 和 component (组件名)")
 
     def test_invalid_action(self):
         pm = self._pm("Lv.4")
+        creds = {"confirmed": True}   # P1-2 拍板门凭据（2026-11-04 老板令）
         r = tools.execute_tool(
-            "system_manage", {"action": "upgrade", "component": "flask"}, pm)
+            "system_manage", {"action": "upgrade", "component": "flask"},
+            pm, creds)
         self.assertTrue(r.startswith("❌ 不支持的 action"), r)
 
     def test_component_injection_rejected(self):
@@ -700,14 +703,15 @@ class SystemManageTests(ToolsTestBase):
         self.assertIn("Lv.4", r)
 
     def test_lv4_without_credentials_succeeds(self):
-        # 2026-10-02 权限重构：操作级双因子与二次确认删除——Lv.4 无凭据
-        # 直接放行（凭据仅历史签名兼容，不再消费）
+        # 2026-11-04 老板令 P1-2：risk_class=high 拍板门上线——无
+        # confirmed 凭据挂起（⏸️），旧口径"无凭据直接放行"（2026-10-02）
+        # 对高危工具废止；totp 凭据≠confirmed，仍挂。
         pm = self._pm("Lv.4")
         r = tools.execute_tool(
             "system_manage",
             {"action": "install", "component": "flask"}, pm,
             {"totp": "000000"})
-        self.assertEqual(r, "✅ 组件 flask 安装完成！")
+        self.assertTrue(r.startswith("⏸️"), r)
 
     def test_install_whitelist_gate(self):
         # R3 安装白名单（2026-10-08 挂机批，安全侦察报告项 3）：白名单内
@@ -715,40 +719,45 @@ class SystemManageTests(ToolsTestBase):
         # （先于白名单）；uninstall 不受白名单限制（注入面由
         # _is_valid_component 拦）。
         pm = self._pm("Lv.4")
+        creds = {"confirmed": True}   # P1-2 拍板门凭据（2026-11-04 老板令）
         with mock.patch.object(tools, "subprocess") as msub:
             msub.run.return_value = mock.MagicMock(
                 returncode=0, stdout="", stderr="")
             r = tools.execute_tool(
                 "system_manage",
-                {"action": "install", "component": "requests"}, pm)
+                {"action": "install", "component": "requests"}, pm, creds)
             self.assertTrue(r.startswith("✅"), r)
             r = tools.execute_tool(
                 "system_manage",
-                {"action": "install", "component": "requests==2.31.0"}, pm)
+                {"action": "install", "component": "requests==2.31.0"},
+                pm, creds)
             self.assertTrue(r.startswith("❌ 安全拒绝"), r)
             self.assertIn("非法", r)   # extras/版本形态：防注入校验先行
             r = tools.execute_tool(
                 "system_manage",
-                {"action": "install", "component": "totally-evil-pkg"}, pm)
+                {"action": "install", "component": "totally-evil-pkg"},
+                pm, creds)
             self.assertTrue(r.startswith("❌ 安全拒绝"), r)
             self.assertIn("白名单", r)
             self.assertIn("手动 pip install", r)
             self.assertEqual(msub.run.call_count, 1)   # 仅白名单内一次真调
             r = tools.execute_tool(
                 "system_manage",
-                {"action": "uninstall", "component": "whatever-pkg"}, pm)
+                {"action": "uninstall", "component": "whatever-pkg"},
+                pm, creds)
             self.assertNotIn("白名单", r)   # uninstall 不受白名单限制
             self.assertEqual(msub.run.call_count, 2)
 
     def test_lv4_unconfirmed_credentials_succeeds(self):
-        # 回归锁：confirmed=False 也不再阻断（凭据不消费）
+        # 回归锁（2026-11-04 老板令 P1-2 改写）：confirmed=False 同样挂起
+        # ——旧口径"confirmed 不消费"对高危工具废止
         pm = self._pm("Lv.4")
         creds = self._lv4_credentials(confirmed=False)
         with mock.patch.dict(os.environ, TOTP_ENV):
             r = tools.execute_tool(
                 "system_manage",
                 {"action": "install", "component": "flask"}, pm, creds)
-        self.assertEqual(r, "✅ 组件 flask 安装完成！")
+        self.assertTrue(r.startswith("⏸️"), r)
 
     def test_install_success_maps_pip_command(self):
         # 三重门禁全通过 → pip install（subprocess 封装，mock 校验命令构造）
@@ -1320,7 +1329,8 @@ class RestartServiceTests(ToolsTestBase):
 
     def test_lv4_restarts_with_delayed_exit(self):
         # Lv.4：返回受理文案 + 2 秒定时 os._exit(0)（daemon=False）
-        r = tools.execute_tool("restart_service", {}, self._pm("Lv.4"))
+        r = tools.execute_tool("restart_service", {}, self._pm("Lv.4"),
+                               {"confirmed": True})   # P1-2 拍板门凭据
         self.assertIn("✅ 重启指令已受理", r)
         self.assertIn("2 秒后重启", r)
         self._timer_mock.assert_called_once_with(2.0, tools.os._exit,
@@ -1338,7 +1348,8 @@ class RestartServiceTests(ToolsTestBase):
 
     def test_args_are_ignored_no_os_surface(self):
         # 即使传入多余参数也无 OS 级调用面（工具只 os._exit 自身进程）
-        r = tools.execute_tool("restart_service", {"target": "windows"}, self._pm("Lv.4"))
+        r = tools.execute_tool("restart_service", {"target": "windows"},
+                               self._pm("Lv.4"), {"confirmed": True})
         self.assertIn("✅ 重启指令已受理", r)
         self._timer_mock.assert_called_once()
 

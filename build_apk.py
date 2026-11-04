@@ -212,6 +212,9 @@ def do_build(args):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(out, dst)
     print("[build] APK → " + dst + " (" + str(os.path.getsize(dst)) + "B)")
+    # 指纹存根（2026-11-04 老板令：每次发版顺手生成 SHA256 指纹文件）
+    import gen_fingerprint
+    gen_fingerprint.generate(dst)
     return dst
 
 

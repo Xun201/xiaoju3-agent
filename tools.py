@@ -57,6 +57,7 @@ import time
 import auth_lv4
 import win_process
 import tool_registry
+import emergency_fuse
 from xiaoju3 import WORKSPACE, AGENT_STATE_DIR, VISION_MODEL, VISION_KEY
 from plugins import todo_extractor
 from plugins.link_logger import LinkFetchError, validate_share_url
@@ -85,6 +86,24 @@ _LV4_TOOLS = tool_registry.level_set(4)
 
 # 沙箱越界拒绝文案
 _DENY_OUTSIDE = "❌ 安全拒绝：不允许访问工作区以外的文件！"
+
+
+def _deny_high_risk(tool_name, args):
+    """风险分级拍板门（第一期 P1-2）：risk_class=high 且无 confirmed
+    凭据时发协作台请示卡（@老板 → 前端 HITL 卡片渲染）并返回待拍板
+    文案。测试态（XIAOJU3_TEST_MODE=1）只返回文案不推卡（零副作用）。
+    返回 ⏸️ 前缀（非 ❌）——不算拒绝，不进防死循环熔断计数。"""
+    if not os.environ.get("XIAOJU3_TEST_MODE"):
+        try:
+            import collab_hub
+            collab_hub.get_hub().emit_hitl_request(
+                f"@老板 ⚠️ 高危操作请示：{tool_name}"
+                f"（{_summarize_action(tool_name, args)}）。"
+                f"已挂起未执行；批准后请重发指令。")
+        except Exception as e:   # 推卡失败不阻断拍板门（文案兜底）
+            print(f"⚠️ [risk_class] 请示卡推送失败: {e}")
+    return (f"⏸️ 高危操作需老板拍板：{tool_name}。已在协作台发请示卡，"
+            f"老板批准后请重发指令（或携带二次确认凭据 confirmed）。")
 
 # 权限门禁拒绝文案（统一口径：❌ 开头 + 原因 + 升级引导）
 _DENY_LV2 = ("❌ 安全拒绝：当前权限不足，该操作需要 Lv.2（普通用户）权限。"
@@ -153,6 +172,9 @@ RECENT_ACTIONS_LIMIT = 5
 # 设备操作类工具（写入型，执行成功才记录）；读取类如 adb_screenshot 不算
 ACTION_TOOLS = tool_registry.action_set()   # 登记表 is_action 字段派生（2026-10-04）
 
+# risk_class=high 集合（第一期 P1-2 风险分级拍板门；缺省 low 走旁路）
+_HIGH_RISK_TOOLS = tool_registry.risk_high_set()
+
 
 def refresh_derived():
     """插件总线（#312）派生刷新：重绑六个模块级派生常量（合并视图生效）。
@@ -163,13 +185,14 @@ def refresh_derived():
     from-import 快照（brain 旧形态）不会自动更新——消费口必须属性访问
     tools.X 或直调 tool_registry 派生函数。"""
     global TOOL_WHITELIST, DANGER_TOOLS, _LV2_TOOLS, _LV3_TOOLS, _LV4_TOOLS
-    global ACTION_TOOLS
+    global ACTION_TOOLS, _HIGH_RISK_TOOLS
     TOOL_WHITELIST = tool_registry.whitelist_names()
     DANGER_TOOLS = tool_registry.danger_set()
     _LV2_TOOLS = tool_registry.level_set(2)
     _LV3_TOOLS = tool_registry.level_set(3)
     _LV4_TOOLS = tool_registry.level_set(4)
     ACTION_TOOLS = tool_registry.action_set()
+    _HIGH_RISK_TOOLS = tool_registry.risk_high_set()
 
 
 def _summarize_action(tool_name, args):
@@ -341,6 +364,15 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
     设备生成的动态码（注入者不可伪造），不认上下文文本（可伪造）。
     """
     credentials = credentials or {}
+
+    # ---- 🚨 紧急熔断总闸（第一期 P2，2026-11-04 老板令）----
+    # 熔断中：带副作用的执行器（ACTION_TOOLS）全部拒绝，只留本地
+    # 对话与查询类工具。最高优先级（先于一切等级/风险门——紧急场景
+    # 宁可全静默）。复位走控制台"解除熔断"（emergency_fuse.reset）。
+    if tool_name in ACTION_TOOLS and emergency_fuse.tripped():
+        return ("🚨 紧急熔断中：工具执行已被老板一键切断（只留本地对话）。"
+                "请老板在网页控制台点「解除熔断」后重试。")
+
     memory_context = bool(credentials.get("memory_context"))
     user_message = credentials.get("user_message")
     try:
@@ -368,6 +400,19 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
         if tool_name in _LV4_TOOLS and \
                 not _level_at_least(permission_manager, 4, "adb_full"):
             return _DENY_LV4_ADB
+
+        # ---- 风险分级拍板门（第一期 P1-2，2026-11-04 老板令）----
+        # risk_class=high 的工具在无二次确认凭据（confirmed）时挂起：
+        # 发协作台请示卡（HITL）+ 返回待拍板文案。缺省 low 工具零感知
+        # （旁路设计，调研报告口径）；auto-resume 操作票留 P3 备查。
+        # 等级门优先（fail-closed 顺序）：连等级门都不过的用户先收
+        # ❌ 权限拒绝，不该收到拍板卡——system_manage 的等级门在分支
+        # 内（has_permission），故此处对 Lv.4 等效口径再探一次。
+        if tool_name in _HIGH_RISK_TOOLS and \
+                not credentials.get("confirmed") and \
+                (_level_at_least(permission_manager, 4, "adb_full") or
+                 permission_manager.has_permission("system_manage")):
+            return _deny_high_risk(tool_name, args)
 
         if tool_name == "list_files":
             if _is_private_state_path(WORKSPACE) and \
