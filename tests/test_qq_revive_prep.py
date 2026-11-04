@@ -111,10 +111,16 @@ class EnvTestRuntimeTests(unittest.TestCase):
             "print(json.dumps({'url': os.environ.get('ONEBOT_API_URL',''),"
             " 'tm': os.environ.get('XIAOJU3_TEST_MODE','')}))"
         )
+        # 干净 env 注入：剥生产 ONEBOT 值（父进程继承会压过隔离桩——
+        # "已存在环境变量优先"语义）+ XIAOJU3_ENV=test
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k not in ('ONEBOT_API_URL', 'NAPCAT_API_URL',
+                                  'XIAOJU3_TEST_MODE')}
+        clean_env['XIAOJU3_ENV'] = 'test'
         r = subprocess.run([sys.executable, '-c',
                             'import json;' + code],
                            capture_output=True, text=True, timeout=30,
-                           cwd=PROJECT_ROOT)
+                           cwd=PROJECT_ROOT, env=clean_env)
         self.assertEqual(r.returncode, 0, r.stderr[-400:])
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(out['url'], 'http://127.0.0.1:3999',
