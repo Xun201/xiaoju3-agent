@@ -353,3 +353,27 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 - "紧急绕审查"风险：G 条款封死（热修事后 24h 补审）。
 
 **结论**：图标=缓存问题（文件层字节级确证正确，v230 验证件+注销重登即恢复）；双脑机制=硬触发点七条立宪+五段式留痕，自本批起生效。
+
+
+---
+
+# 桌面历史遗留清理+G4 攻坚批（13:28-13:55，队长三线令）
+
+## 1. 版本歧义消除 ✅
+- xiaoju3_v230.exe 已转正为 xiaoju3.exe（37,374,793B，字节级=无气泡狐狸版）；原主 exe 备份 .bak-20261104-dup。
+- F 盘 35 个历史备份（exe.bak-20261028~1101 系列+oldA2/oldfin/oldwf+5 个 _internal.bak）全数归拢 _old_backups/（待队长点头后删，主目录清爽：1 exe+1 internal+1 internal.bak+1 prompts.bak）。
+
+## 2. 桌面双小橘调查 ✅（结论：无 C 盘旧安装，虚惊）
+- 桌面「小橘3号 · 控制台.lnk」→ F://XUNandxiaoju3//xiaoju3.exe（LNK 二进制 GBK 解析实锤）；开始菜单同指。
+- 「小橘协作工作台.lnk」→ collab_desktop/dist3（独立产品线，非冲突）。
+- C 盘 Program Files/Local/Programs 零 xiaoju3 残留。队长看到的"两个"=快捷方式+文件夹本体（同一程序两视图）。
+- 已建「小橘3号（正式版）.lnk」桌面快捷方式（模板复制法，指向 F 盘主 exe）。
+
+## 3. G4（L1×lan_only 真机）攻坚——诚实挂账
+- 已跑通：分身拉起（ldconsole 全自动）+5003 活窗（沙箱收割压制下单命令内闭环成功）+app 启动+连续 8 拍截图（白度判定自动化）。
+- 卡点实锤：app 配对门在 WebView 内，uiautomator 树不可见（元素 0）、localStorage leveldb root 不可读（su 无 shell 回显）——**配对地址注入无自动通道，需人工在配对屏输一次宿主机 IP**（模拟器=10.0.2.2:5003 或宿主局域网 IP）。
+- 挂账：G2/G4 两 lan_only 格+配对后复验，待队长 30 秒人工配对（或批准在分身装输入法辅助工具）。
+- M3 矩阵最终账：G1/G2(逻辑)/G3/G4(逻辑)/G5/G6/G7 全过；G2/G4 真机格差一次人工配对。
+
+## 4. OCR 真实截图意图链接线
+挂账（主线下一批）：desktop_tools 截图链 → ocr_local.extract_text → 意图路由。预热已在线（5.6s 实测）。
