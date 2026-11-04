@@ -930,9 +930,12 @@ def vision_tap_element(element_name):
     return f"{result}{top_note}"
 
 
-def vision_ask_image(image_path, question):
+def vision_ask_image(image_path, question, extra_context=""):
     """UI 三期截图提问（切片 b，2026-10-26）：本地截图（PNG）+ 用户问题
     → 视觉模型文字回答。复用视觉链全家桶（client/端点/模型候选/网络重试
+    🔴 OCR 链接批（2026-11-04）：增 extra_context 可选参——本地 OCR 提取
+    的图中文字作为附加上下文注入问题（视觉语义问题准确率增强；缺省空串
+    行为与旧签名完全兼容）。
     /404 自动回退），纯文本应答（无坐标解析）——与 vision_tap_element 的
     手机截图链互不相干。"""
     _ensure_openai()
@@ -946,7 +949,8 @@ def vision_ask_image(image_path, question):
         img_base64 = base64.b64encode(f.read()).decode("utf-8")
     messages = [{"role": "user", "content": [
         {"type": "text",
-         "text": str(question or "请描述这张截图的内容。")},
+         "text": (str(question or "请描述这张截图的内容。")
+                  + (f"\n{extra_context}" if extra_context else ""))},
         {"type": "image_url",
          "image_url": {"url": f"data:image/png;base64,{img_base64}"}},
     ]}]

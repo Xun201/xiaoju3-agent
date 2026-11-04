@@ -2321,7 +2321,41 @@ def api_screenshot_clear():
 
 
 def _vision_reply_for(shot_path, question):
-    """视觉链应答（同步；GLM-4V-Flash 看图回答）。异常兜底人话不 500。"""
+    """视觉链应答（同步；GLM-4V-Flash 看图回答）。异常兜底人话不 500。
+    🔴 OCR 链接批（2026-11-04 主线收官）：本地 OCR 优先——xiaomi-ocr-0
+    提取图中文字（免费/热态秒级/离线），命中"图里什么字/读一下/写了啥"
+    类文本意图时直接组答（文字全文+来源标注），云端 GLM-4V 只兜视觉语义
+    问题（"图里有什么/什么颜色/谁在"）与 OCR 失败。云端 401 期（上午
+    实锤）本地链保命。"""
+    # ① 本地 OCR 优先链
+    try:
+        import ocr_local
+        if ocr_local.ocr_available():
+            text = ocr_local.extract_text(shot_path)
+            if text:
+                asked = (question or "").strip()
+                # 文本意图判定：空问题/问字/读/写/念/提取/翻译面
+                import re as _re
+                text_intent = (not asked) or bool(_re.search(
+                    r"什么字|写了|写的|读一?下|念|提取|文字|内容|多少|价格"
+                    r"|号码|账号|地址|验证码|截图里.*说|说的是", asked))
+                if text_intent:
+                    shown = text if len(text) <= 1200 else text[:1200] + "…（过长截断）"
+                    return (f"图里的文字我认出来啦：\n\n{shown}\n\n"
+                            f"（由本地 OCR 识别，免费秒出～想问图里其他细节"
+                            f"可以再问我哦）")
+                # 非文本意图：OCR 结果作为附加上下文喂云端（提高视觉链准确率）
+                # ——落云端链时带上 OCR 文本
+                try:
+                    from vision_tools import vision_ask_image
+                    return vision_ask_image(
+                        shot_path, question,
+                        extra_context=f"（图中文字已被本地 OCR 提取：{text[:400]}）")
+                except TypeError:
+                    pass   # 旧签名无 extra_context 形参——直落纯云端
+    except Exception as e:
+        print(f"[ocr-link] 本地 OCR 链异常（落云端兜底）: {e}", flush=True)
+    # ② 云端 GLM-4V 兜底（原链）
     try:
         from vision_tools import vision_ask_image
         return vision_ask_image(shot_path, question)
