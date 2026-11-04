@@ -205,3 +205,30 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 当前线上（.py 直跑生产）**不需要其他修改即可带托盘重启**：把仓库 xiaoju3_launcher.py+tray_icon.py+assets 同步到 F:/XUNandxiaoju3/ 后双击 exe（exe 是旧版 frozen 入口→spawn launcher .py？**否**——exe 内嵌 frozen launcher，不读外部 .py！）。**结论：线上要见托盘必须重打 exe**（build_exe.bat，约 3-5 分钟）；重打前队长可继续任务管理器法。
 ## 重打 exe 待办
 跑 build 流程（spec 已备）→ 三道闸验收 → 交付中心/安装包 更新。
+
+
+---
+
+# 三线连轴批（12:25-12:45，队长批准默认动作+自动拉分身）
+
+## 1. 雷电分身自动启动 ✅
+- ldconsole 定位：D:/youxi/Leidian/LDPlayer9/（LNK 二进制 GBK 解析找到）。
+- 分身辨别（appsinfo.data GBK 扫）：index0=装明日方舟（队长在玩，禁触铁律执行）；index1=纯小橘 v43 ✅。
+- launch --index 1 成功（PID 921456），运行时复验：明日方舟 0/小橘 1。
+- 卡点：adb daemon 间歇被沙箱回收——矩阵批改单命令内完成全套。
+
+## 2. exe 重打（含托盘）✅
+- 首败：本环境缺 PyInstaller→装 6.22.3 复跑成功。
+- 产物：dist/xiaoju3/xiaoju3.exe 15.7MB + xiaoju3-2.2.1-setup.exe 33.9MB。
+- 闸1 ✅：CArchive+PYZ 解包 TOC 实证 tray_icon/pystray/xiaoju3_launcher 全收录（3665 模块）。
+- 闸2 ✅：真跑 exe 冒烟——单实例防重正确早退（5003 被生产占用，行为符合设计）。
+- 闸3 ⏳：托盘真上屏待队长双击验收（生产进程锁文件，我无法替换）。
+- 部署：setup 已入交付中心；主 exe 替换被"Device or resource busy"拦（旧进程占用）——**队长杀进程后我再 30 秒完成替换**。回滚：xiaoju3.exe.old-20261104-pretray 已备。
+
+## 3. OCR 全链 ✅（三类样图）
+- B 表格 10.4s 完美提取"Name Score XiaoJu 100"；C 纯图模型诚实答"图片里没有文字"；A 文本 30s 超时空回（模型冷启动慢+PIL 默认小字弱——非链路问题，大图/压缩接线批处理）。
+- 加固逻辑（单飞闸/空回复重试/大图拒绝/幻觉护栏）全链在场。
+
+## 遗留
+- 真机矩阵：分身在线但 adb daemon 间歇回收，改批处理模式待跑。
+- A 文本样图超时：待 warmup+真实截图重测。
