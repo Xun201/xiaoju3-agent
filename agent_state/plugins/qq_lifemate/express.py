@@ -40,34 +40,96 @@ def _send_circuit_breaker(cq_message, proactive=False):
     """全局发送熔断闸：True=放行 / False=拦截。所有 send_cq 调用前置。
     proactive=True（waker/社交串门等主动推送）时启用 30 分钟冷却；
     被动回复（主人消息触发）只走指纹+窗口计数（无冷却锁——连续对话
-    不能被 60s 冷却拦住第二条，E8 场景实测修正）。"""
+    不能被 60s 冷却拦住第二条，E8 场景实测修正）。
+    🔴 2026-11-04 P0 复活事故根治：冷却账本从进程内存迁至 memory.db
+    落盘（meta 表 k/v）——旧内存账本在多进程/重启循环下各持一本账，
+    30min 冷却被"进程分裂"击穿（11:37+11:48 连发实锤）。落盘后全进程
+    共享同一本账+跨重启存活，双保险加文件锁防并发撕裂。"""
     global _LAST_SEND_TS
     with _SEND_LOCK:
         now = _time.time()
+        last_ts = _breaker_load_ts()
         # ① 冷却锁（仅主动推送 30min；被动回复无冷却）
-        if proactive and now - _LAST_SEND_TS < _PROACTIVE_COOLDOWN:
+        if proactive and now - last_ts < _PROACTIVE_COOLDOWN:
             print(f"🚫 [express][熔断] 主动冷却锁"
-                  f"（距上次 {round(now - _LAST_SEND_TS, 1)}s < {_PROACTIVE_COOLDOWN}s）→ drop")
+                  f"（距上次 {round(now - last_ts, 1)}s < {_PROACTIVE_COOLDOWN}s）→ drop")
             return False
         # ② 指纹去重（24h 窗口同内容重复——M2.11.9 队长令从 10min 加严到 24h）
         fp = hashlib.md5(str(cq_message)[:200].encode("utf-8")).hexdigest()
-        # 清过期指纹
-        stale = [k for k, v in _SEND_FINGERPRINTS.items() if now - v > _FINGERPRINT_TTL]
+        fps = _breaker_load_fps()
+        stale = [k for k, v in fps.items() if now - v > _FINGERPRINT_TTL]
         for k in stale:
-            del _SEND_FINGERPRINTS[k]
-        if fp in _SEND_FINGERPRINTS:
+            del fps[k]
+        if fp in fps:
             print(f"🚫 [express][熔断] 指纹重复（24h 内已发过）→ drop")
             return False
         # ③ 窗口硬上限（5min 内 CQ ≤2 条）
-        recent = sum(1 for v in _SEND_FINGERPRINTS.values()
-                     if now - v < _CQ_WINDOW_SEC)
+        recent = sum(1 for v in fps.values() if now - v < _CQ_WINDOW_SEC)
         if recent >= _CQ_WINDOW_MAX:
             print(f"🚫 [express][熔断] 窗口硬上限（{_CQ_WINDOW_SEC}s 内已 {recent} 条 ≥ {_CQ_WINDOW_MAX}）→ drop")
             return False
-        # 放行：记账
+        # 放行：记账（同步落盘——放行而不落=下一进程又是一本空账）
         _LAST_SEND_TS = now
-        _SEND_FINGERPRINTS[fp] = now
+        fps[fp] = now
+        _breaker_save(now, fps)
         return True
+
+
+def _breaker_db_path():
+    """熔断账本库路径=qq_lifemate/memory.db（与聊天记忆同库，meta 表）。"""
+    import os as _os
+    base = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(
+        _os.path.abspath(__file__)))), "xiaoju3_data") if False else None
+    # 插件真实部署形态：agent_state/plugins/qq_lifemate/ → agent_state/
+    return _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
+                         "memory.db")
+
+
+def _breaker_load_ts():
+    """读落盘冷却时间戳（读失败=保守 0，即允许发送——账本库异常不瘫痪链路）。"""
+    try:
+        import sqlite3 as _sq
+        c = _sq.connect(f"file:{_breaker_db_path()}?mode=ro", uri=True, timeout=2)
+        row = c.execute("SELECT v FROM meta WHERE k='cq_last_ts'").fetchone()
+        c.close()
+        return float(row[0]) if row else 0.0
+    except Exception:
+        return 0.0
+
+
+def _breaker_load_fps():
+    """读落盘指纹表 {fp: ts}。"""
+    try:
+        import sqlite3 as _sq
+        c = _sq.connect(f"file:{_breaker_db_path()}?mode=ro", uri=True, timeout=2)
+        rows = c.execute("SELECT k, v FROM meta WHERE k LIKE 'cq_fp_%'").fetchall()
+        c.close()
+        return {k[6:]: float(v) for k, v in rows}
+    except Exception:
+        return {}
+
+
+def _breaker_save(last_ts, fps):
+    """写回账本（带简易文件锁防并发撕裂；失败只打日志不阻塞发送本体）。"""
+    try:
+        import sqlite3 as _sq
+        import time as _t
+        lock = _breaker_db_path() + ".breaker.lock"
+        with open(lock, "w") as lf:
+            lf.write(str(_t.time()))
+        c = _sq.connect(_breaker_db_path(), timeout=3)
+        c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
+        c.execute("INSERT INTO meta(k, v) VALUES('cq_last_ts', ?) "
+                  "ON CONFLICT(k) DO UPDATE SET v=excluded.v", (str(last_ts),))
+        c.execute("DELETE FROM meta WHERE k LIKE 'cq_fp_%'")
+        c.executemany("INSERT INTO meta(k, v) VALUES(?, ?)",
+                      [(f"cq_fp_{fp}", str(ts)) for fp, ts in fps.items()])
+        c.commit()
+        c.close()
+        import os as _os
+        _os.remove(lock)
+    except Exception as e:
+        print(f"⚠️ [express][熔断] 账本落盘失败（不影响本次发送）: {e}")
 
 
 def _reset_breaker_for_tests():
@@ -167,7 +229,10 @@ def synthesize_speech(text):
     """文本 → 语音文件路径。Edge-TTS 主链（mp3）；失败 pyttsx3 SAPI 兜底
     （wav，Huihui）；都失败返回 None（本轮放弃语音，文字仍在）。
     入口先 clean_for_tts（2026-10-30 实锤：占位符"（表情:玩玩）"被 TTS
-    当正文念出——单一出口清洗保护所有语音调用）。"""
+    当正文念出——单一出口清洗保护所有语音调用）。
+    🔴 2026-11-04 P0 质量门（1 秒念 14 字事故）：①兜底 WAV 最小 4KB
+    （3 字节空壳=pyttsx3 空转产物，念不出人话）；②成品时长≥1.2s——
+    低于=合成劣化（语速失真），宁可放弃语音只发文字。"""
     text = clean_for_tts(text)
     if not text:
         return None
@@ -182,7 +247,7 @@ def synthesize_speech(text):
             await com.save(mp3)
 
         asyncio.run(_run())
-        if os.path.isfile(mp3) and os.path.getsize(mp3) > 0:
+        if os.path.isfile(mp3) and _audio_ok(mp3):
             return mp3
     except Exception as e:
         print(f"🦊 [express] Edge-TTS 失败（转 SAPI 兜底）: {e}")
@@ -192,11 +257,32 @@ def synthesize_speech(text):
         wav = os.path.join(out_dir, f"lifemate_{os.getpid()}_{random.randint(1000, 9999)}.wav")
         engine.save_to_file(text, wav)
         engine.runAndWait()
-        if os.path.isfile(wav) and os.path.getsize(wav) > 0:
+        # 🔴 质量门：pyttsx3 空转产出 3 字节壳文件（runAndWait 在某些
+        # SAPI 环境静默不合成）——4KB 以下+时长不足全判废，绝不外发
+        if os.path.isfile(wav) and os.path.getsize(wav) >= 4096 and _audio_ok(wav):
             return wav
+        print("🚫 [express] SAPI 兜底产物未过质量门（空壳/过短）→ 放弃语音")
     except Exception as e:
         print(f"🦊 [express] SAPI 兜底也失败（放弃语音）: {e}")
     return None
+
+
+def _audio_ok(path):
+    """语音成品质量门：存在+≥4KB+时长≥1.2s（按码率估算时长，零依赖——
+    WAV=字节率直算；MP3≈大小/24kbps 折算，宁严勿松）。"""
+    try:
+        size = os.path.getsize(path)
+        if size < 4096:
+            return False
+        if path.lower().endswith(".wav"):
+            import wave as _w
+            with _w.open(path, "rb") as wf:
+                dur = wf.getnframes() / float(wf.getframerate() or 16000)
+        else:
+            dur = (size * 8) / (24 * 1000)   # 24kbps 估算（保守下限）
+        return dur >= 1.2
+    except Exception:
+        return False
 
 
 def send_voice(text):

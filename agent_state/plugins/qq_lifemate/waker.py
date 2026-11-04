@@ -918,17 +918,51 @@ def start():
     M2.11.9 物理拔管（2026-11-02）→ ✅ 解冻（2026-11-04 队长令：QQ 复活，
     20 模板+社牛×诚实边界+仲裁四问+30min 主动冷却+24h 指纹+5min 窗口 2 条
     熔断全套防线就位）。env 双闸仍生效：WAKER_ENABLED=0 或 ALLOW_PROACTIVE=0
-    任一为 0 时线程不启动（env 闸优先于代码）。"""
+    任一为 0 时线程不启动（env 闸优先于代码）。
+    🔴 2026-11-04 P0 复活事故补刀：单实例领袖选举——跨进程文件锁
+    （agent_state/waker.lock，进程退出自动释放）。多实例并存时只有
+    拿到锁的进程跑唤醒循环（11:37/11:48 事故根因之一=沙箱重启循环
+    制造的僵尸进程各自跑 _wake_loop，冷却账本又是进程内存各持一本）。"""
     if (os.environ.get("XIAOJU3_WAKER_ENABLED", "1") or "1").strip() != "1":
         print("🧊 [qq_lifemate] 唤醒已冻结（WAKER_ENABLED=0）")
         return
     global _THREAD
     if _THREAD is not None and _THREAD.is_alive():
         return
+    # 单实例领袖选举：抢不到锁=本进程让位（其他进程已是领袖）
+    if not _acquire_waker_leadership():
+        print("🤝 [qq_lifemate] 唤醒领袖已由其他进程担任，本实例让位")
+        return
     _STOP.clear()
     _THREAD = threading.Thread(target=_wake_loop, daemon=True,
                                name="qq_lifemate_waker")
     _THREAD.start()
+
+
+_WAKER_LOCK_PATH = None   # 领袖锁句柄（进程退出 OS 自动释放）
+
+
+def _acquire_waker_leadership():
+    """跨进程文件锁领袖选举（msvcrt.locking）：True=本进程当选。
+    锁文件=插件目录 ../waker.lock（agent_state/ 下）；同机多实例只有
+    一个能持锁跑循环，其余让位（重复唤醒的进程级根治）。"""
+    try:
+        import msvcrt
+        global _WAKER_LOCK_PATH
+        lock_path = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "waker.lock")
+        fh = open(lock_path, "a+")
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            fh.close()
+            return False   # 已被其他进程持锁
+        _WAKER_LOCK_PATH = fh   # 保持在册不 close——close 即释放锁
+        return True
+    except Exception as e:
+        # 锁机制异常（非 Windows/权限）：保守放行（env 双闸+落盘熔断仍在）
+        print(f"⚠️ [qq_lifemate] 领袖选举异常（保守放行）: {e}")
+        return True
 
 
 def stop():

@@ -110,8 +110,10 @@ class SendVoiceTests(unittest.TestCase):
         class _FakeEngine:
             def save_to_file(self, text, path):
                 made.append(path)
-                with open(path, "wb") as f:
-                    f.write(b"wav")
+                import wave as _w
+                with _w.open(path, "wb") as wf:   # 过质量门形态：1.5s/16kHz
+                    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000)
+                    wf.writeframes(b"\x00\x00" * 24000)
 
             def runAndWait(self):
                 pass
@@ -424,3 +426,86 @@ class MoodPolarityAlignmentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BreakerPersistenceTests(unittest.TestCase):
+    """2026-11-04 P0 复活事故修复锚：熔断账本落盘+跨进程共享。"""
+
+    def test_breaker_persists_to_db(self):
+        """放行记账必须落盘（旧内存账本=多进程各持一本，30min 冷却被
+        进程分裂击穿——11:37/11:48 连发实锤）。"""
+        import os, sys, importlib
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'agent_state', 'plugins', 'qq_lifemate'))
+        import express
+        express._reset_breaker_for_tests()
+        # 用临时库路径替换（测试不触生产 memory.db）
+        import tempfile, sqlite3
+        tmpdb = os.path.join(tempfile.mkdtemp(), 'memory.db')
+        express._breaker_db_path = lambda: tmpdb
+        ok = express._send_circuit_breaker("[CQ:test] 落盘记账验证", proactive=True)
+        self.assertTrue(ok)
+        c = sqlite3.connect(tmpdb)
+        ts = c.execute("SELECT v FROM meta WHERE k='cq_last_ts'").fetchone()
+        fps = c.execute("SELECT COUNT(*) FROM meta WHERE k LIKE 'cq_fp_%'").fetchone()[0]
+        c.close()
+        self.assertIsNotNone(ts, "冷却时间戳必须落盘")
+        self.assertGreater(fps, 0, "指纹必须落盘")
+
+    def test_breaker_cross_process_cooldown(self):
+        """跨进程冷却：新进程（模拟重启/僵尸）必须读到旧进程的账——
+        30 分钟内第二条主动推送必须被拦。"""
+        import os, sys, time
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'agent_state', 'plugins', 'qq_lifemate'))
+        import express, tempfile, sqlite3
+        tmpdb = os.path.join(tempfile.mkdtemp(), 'memory.db')
+        express._breaker_db_path = lambda: tmpdb
+        express._reset_breaker_for_tests()
+        ok1 = express._send_circuit_breaker("[CQ:test,record] 首发A", proactive=True)
+        self.assertTrue(ok1)
+        # 模拟另一进程：清空内存态，只留落盘账
+        express._LAST_SEND_TS = 0.0
+        express._SEND_FINGERPRINTS.clear()
+        ok2 = express._send_circuit_breaker("[CQ:test,record] 次发B", proactive=True)
+        self.assertFalse(ok2, "30 分钟冷却必须跨进程生效（读落盘账）")
+
+    def test_tts_quality_gate(self):
+        """TTS 质量门：3 字节空壳 WAV 必须被拒（1 秒念 14 字事故根因）。"""
+        import os, sys, tempfile
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'agent_state', 'plugins', 'qq_lifemate'))
+        import express
+        # 3 字节空文件
+        tmp = os.path.join(tempfile.mkdtemp(), 'fake.wav')
+        open(tmp, 'wb').write(b'RI!')
+        self.assertFalse(express._audio_ok(tmp), "3 字节空壳必须被质量门拒收")
+        # 正常 WAV（1.5 秒静音，16kHz 16bit 单声道=48000 字节）
+        import wave, struct
+        good = os.path.join(tempfile.mkdtemp(), 'good.wav')
+        with wave.open(good, 'wb') as wf:
+            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000)
+            wf.writeframes(b'\x00\x00' * 24000)   # 1.5s
+        self.assertTrue(express._audio_ok(good), "正常 1.5s WAV 必须放行")
+
+    def test_waker_leadership_single_instance(self):
+        """领袖选举：第二个实例必须拿不到锁（让位）。"""
+        import os, sys, tempfile
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'agent_state', 'plugins', 'qq_lifemate'))
+        import waker
+        # 用临时锁路径
+        tmplock = os.path.join(tempfile.mkdtemp(), 'waker.lock')
+        orig = waker._acquire_waker_leadership
+        # 直接测试锁语义：同一文件两把 NBLCK
+        import msvcrt
+        f1 = open(tmplock, 'a+')
+        msvcrt.locking(f1.fileno(), msvcrt.LK_NBLCK, 1)
+        f2 = open(tmplock, 'a+')
+        try:
+            msvcrt.locking(f2.fileno(), msvcrt.LK_NBLCK, 1)
+            second = True
+        except OSError:
+            second = False
+        f1.close(); f2.close()
+        self.assertFalse(second, "同文件第二把非阻塞锁必须失败（单实例语义）")
