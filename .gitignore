@@ -89,3 +89,7 @@ OldBackups/
 _old_backups/
 _release_v230/
 xiaoju3_data/
+
+# collab_desktop 打包产物
+collab_desktop/dist*/
+collab_desktop/build/
