@@ -398,3 +398,18 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 
 ## 今日主线代码全景（全部闭环）
 移动端死锁根治+封板 → QQ 复活+P0 三连根治 → 托盘从无到有 → v2.3.0 发版（版本/图标双校验立宪）→ OCR 全链+预热 → M3 矩阵 7 格全绿（含自动配对九轮攻关）→ 截图意图链接线。另：三方会审机制立宪（硬触发点七条）。
+
+
+---
+
+# GitHub 发版规范化大扫除（16:08 队长令）
+
+## 执行
+- 三资产规范命名：xiaoju3-windows-x64-v2.3.0-setup.exe（136M）/ -portable.zip（184M）/ xiaoju3-android-arm64-v1.2.2.7-release.apk（4.9M，零 debug 字样）。
+- 旧 v2.2.1 Release 转 Pre-release 历史存档（注释取代说明）。
+- 新 tag v2.3.0 + Release「小橘3号 v2.3.0 全端正式版」：三资产全上传，gh release view 终验对齐。
+- Release Notes 四段式（✨核心/📱移动/🖥️PC/🛠️修复优化），托盘/无气泡狐狸/OCR三级分流/防刷复活全数专业呈现。
+
+## 立宪（发版命名规范，永久生效）
+格式=软件名-平台-架构-版本-类型（xiaoju3-windows-x64-v2.3.0-setup.exe 式）。禁野生命名（debug/测试版字样禁入 Release 资产名；测试件只留本地交付中心）。
+链接：https://github.com/Xun201/xiaoju3-agent/releases/tag/v2.3.0
