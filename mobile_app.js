@@ -1065,6 +1065,18 @@
             return localStorage.getItem('xj3_relay_token') || '';
         } catch (e) { return ''; }
     }
+    function relayTtl() {
+        /* S1-1 TTL：短时凭证（配对签发时存入）。过期/缺失返回 null——
+         * register 不带 ttl 字段=服务器走长期 token 原路径（零破坏）。 */
+        try {
+            var tok = localStorage.getItem('xj3_relay_ttl_token');
+            var exp = parseInt(localStorage.getItem('xj3_relay_ttl_exp') || '0', 10);
+            if (tok && exp && exp > Math.floor(Date.now() / 1000)) {
+                return { token: tok, exp: exp };
+            }
+        } catch (e) {}
+        return null;
+    }
     function relayUsable() { return !!(RELAY.on && RELAY.state === 'up' && RELAY.ws); }
 
     /* M2.8 急修③：主机验证——relayUsable（WS 连上+wave_ack）≠PC 隧道真通。
@@ -1634,12 +1646,17 @@
         ws.onopen = function () {
             clearTimeout(failTimer);
             RELAY.waveRetry = 0;
-            wsSend({
+            var reg = {
                 type: 'register', account_id: RELAY.accountId,
                 device_id: RELAY.deviceId, device_type: 'Phone',
                 token: relayToken(),
                 protocol_version: PROTOCOL_VERSION   /* M2.7①：三端同批校验，缺/错=服务器 PROTOCOL_MISMATCH */
-            });
+            };
+            /* S1-1 TTL（2026-11-04 A 口径）：本地有短时凭证且未过期则附带；
+             * 服务器优先校验 ttl，缺失/过期 fallback 长期 token（日常使用不掉线）。 */
+            var ttl = relayTtl();
+            if (ttl) { reg.ttl_token = ttl.token; reg.ttl_exp = ttl.exp; }
+            wsSend(reg);
             startPhonePing();   /* M2.7③：注册即起 30s 主动 ping 心跳 */
         };
         ws.onmessage = function (ev) {
@@ -1736,8 +1753,11 @@
         /* 有效性硬校验：非 wss/ws 形态、缺编号/令牌=非中继码（不误吞他码） */
         if (!/^wss?:\/\/.+/.test(url) || !deviceId || !token) { return null; }
         var account = String(doc.account || '').trim();
+        /* S1-1 TTL：短时凭证可选携带（旧签发端无此字段=undefined，零破坏） */
+        var ttlExp = parseInt(doc.ttl_exp || '0', 10) || 0;
         return { v: doc.v || 1, url: url, account: account || 'xiaoju',
-                 deviceId: deviceId, token: token, fp: String(doc.fp || '') };
+                 deviceId: deviceId, token: token, fp: String(doc.fp || ''),
+                 ttlToken: String(doc.ttl_token || ''), ttlExp: ttlExp };
     }
     function adoptRelayPayload(text) {
         /* 领养=写四键（url/device/token/account）+自动开（xj3_relay_on=1）
@@ -1752,6 +1772,11 @@
             localStorage.setItem('xj3_relay_token', p.token);
             localStorage.setItem('xj3_relay_account', p.account);
             localStorage.setItem('xj3_relay_on', '1');
+            /* S1-1 TTL：短时凭证随领养落键（旧码无此段=不写，走长期 token） */
+            if (p.ttlToken && p.ttlExp) {
+                localStorage.setItem('xj3_relay_ttl_token', p.ttlToken);
+                localStorage.setItem('xj3_relay_ttl_exp', String(p.ttlExp));
+            }
         } catch (e) { /* 隐私模式忽略 */ }
         toast('中继已配置，正在连接');
         setTimeout(function () { window.location.reload(); }, 800);   /* 留 0.8s toast 可见 */

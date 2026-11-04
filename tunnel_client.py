@@ -154,10 +154,10 @@ class TunnelConfig(object):
     """一次启动的不可变配置（工作线程只读）。"""
 
     __slots__ = ("url", "ws_url", "account", "device_id", "token", "identity_path",
-                 "ssl_ctx", "local_base", "local_timeout")
+                 "ssl_ctx", "local_base", "local_timeout", "secret")
 
     def __init__(self, url, account, device_id, token, identity_path,
-                 ssl_ctx, local_base, local_timeout):
+                 ssl_ctx, local_base, local_timeout, secret=None):
         self.url = url
         self.ws_url = url.rstrip("/") + "/ws"
         self.account = account
@@ -167,6 +167,7 @@ class TunnelConfig(object):
         self.ssl_ctx = ssl_ctx
         self.local_base = local_base.rstrip("/")
         self.local_timeout = local_timeout
+        self.secret = secret   # S1-1 TTL：master_secret（可缺省=只发长期 token）
 
 
 def _build_config(env):
@@ -208,7 +209,7 @@ def _build_config(env):
             _log("wss 未提供 XIAOJU3_TUNNEL_CAFILE——将用系统信任库校验"
                  "（自签证书会握手失败，云中继部署须提供 cafile）")
     return TunnelConfig(url, account, device_id, token, identity_path,
-                        ssl_ctx, local_base, local_timeout)
+                        ssl_ctx, local_base, local_timeout, secret)
 
 
 # ==================== 帧编解码 / 分片（纯函数，测试锚） ====================
@@ -388,12 +389,23 @@ def dispatch_plain_payload(plaintext):
 
 # ==================== 工作线程（私有 asyncio loop） ====================
 
-def build_register_frame(account, device_id, token, device_type="PC"):
+def build_register_frame(account, device_id, token, device_type="PC",
+                         secret=None, ttl_days=7):
     """register 帧构造（纯函数，测试锚）：含 PROTOCOL_VERSION（M2.7 三端
-    同批纪律——服务器不匹配回 PROTOCOL_MISMATCH 显式文案，绝不静默）。"""
-    return {"type": "register", "account_id": account, "device_id": device_id,
-            "device_type": device_type, "token": token,
-            "protocol_version": PROTOCOL_VERSION}
+    同批纪律——服务器不匹配回 PROTOCOL_MISMATCH 显式文案，绝不静默）。
+    S1-1 TTL（2026-11-04 老板批复 A 口径）：secret 提供（bytes，master_secret）
+    且 ttl_days>0 时追加 ttl_token/ttl_exp 短时凭证字段——服务器优先校验，
+    缺失/过期 fallback 长期 token（旧路径零变化，PC 端双发保底）。"""
+    frame = {"type": "register", "account_id": account, "device_id": device_id,
+             "device_type": device_type, "token": token,
+             "protocol_version": PROTOCOL_VERSION}
+    if secret:
+        ttl_exp = int(time.time()) + int(ttl_days) * 86400
+        frame["ttl_exp"] = ttl_exp
+        frame["ttl_token"] = hashlib.sha256(
+            secret + device_id.encode("utf-8")
+            + str(ttl_exp).encode("ascii")).hexdigest()
+    return frame
 
 
 async def _client_loop(cfg, stop_event):
@@ -424,8 +436,9 @@ async def _client_loop(cfg, stop_event):
                     async with send_lock:
                         await ws.send_str(encode_frame(payload))
 
-                await send(build_register_frame(cfg.account, cfg.device_id,
-                                                cfg.token, device_type="PC"))
+                await send(build_register_frame(
+                    cfg.account, cfg.device_id, cfg.token, device_type="PC",
+                    secret=cfg.secret))   # S1-1 TTL：携带则双发短时凭证
                 state["session_key"] = None   # 新连接旧会话密钥作废（对端须重走 wave/key_delivery）
                 state["peer_id"] = None
 

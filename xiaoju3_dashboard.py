@@ -497,10 +497,22 @@ def api_relay_pairing():
         account = env.get("XIAOJU3_TUNNEL_ACCOUNT") or "xiaoju"
         device_id = "PHONE-" + _secrets.token_hex(2).upper()
         token = tunnel_client.derive_register_token(secret, device_id)
+        # S1-1 TTL（2026-11-04 老板批复：默认 7 天 + A 口径降级）：
+        # 签发短时凭证随载荷下发——手机领养落 localStorage，register 附带；
+        # 服务器优先校验 ttl，过期 fallback 长期 token（日常使用不掉线）。
+        # 派生口径与 _dev/relay/auth.py derive_ttl_token 完全一致：
+        # SHA256(master_secret || device_id || str(ttl_exp))
+        ttl_days = int(env.get("XIAOJU3_TUNNEL_TTL_DAYS") or 7)
+        ttl_exp = int(time.time()) + ttl_days * 86400
+        import hashlib as _hl
+        ttl_token = _hl.sha256(
+            secret + device_id.encode("utf-8")
+            + str(ttl_exp).encode("ascii")).hexdigest()
         payload = {"v": RELAY_PAIRING_PAYLOAD_VERSION,
                    "type": RELAY_PAIRING_PAYLOAD_TYPE,
                    "url": url, "account": account,
                    "device_id": device_id, "token": token,
+                   "ttl_token": ttl_token, "ttl_exp": ttl_exp,
                    "fp": RELAY_SERVER_CERT_FP}
         # —— M2.4: 云端暂存 6 位码（失败降级 pair_code=None，二维码照旧）——
         pair_code = None

@@ -121,9 +121,15 @@ class RelayPairingEndpointTests(unittest.TestCase):
         data = j.get("data") or {}
         # 键集闭合：多一个字段=泄漏面（内部字段/密钥禁入）；
         # M2.4 增 pair_code（云端暂存码；云侧 mock 不可达 → None）
+        # S1-1（2026-11-04）增 ttl_token/ttl_exp（短时凭证，A 口径降级）
         self.assertEqual(set(data.keys()),
                          {"v", "type", "url", "account", "device_id",
-                          "token", "fp", "pair_code"})
+                          "token", "fp", "pair_code",
+                          "ttl_token", "ttl_exp"})
+        # S1-1：ttl 字段形状锚（64hex + 7 天窗口）
+        self.assertRegex(data["ttl_token"], r"^[0-9a-f]{64}$")
+        self.assertGreater(data["ttl_exp"], 6.9 * 86400)   # 相对锚留给实现
+        self.assertIsInstance(data["ttl_exp"], int)
         self.assertEqual(data["v"], 1)
         self.assertEqual(data["type"], "xj3relay")
         self.assertEqual(data["url"], "wss://test-relay.example:8443")
@@ -259,11 +265,12 @@ class RelayPairCodeFieldTests(unittest.TestCase):
         url, body, headers = args[0], args[1], args[2]
         self.assertEqual(url, "https://test-relay.example:8443/pair/"
                          + data["pair_code"])
-        # 云侧存的是契约 v1 七字段载荷（pair_code 不进云侧——GET /pair 返回
-        # 体与 QR 载荷同构，手机 adoptRelayPayload 零改动）
+        # 云侧存的是契约载荷（pair_code 不进云侧——GET /pair 返回体与
+        # QR 载荷同构，手机 adoptRelayPayload 零改动）。
+        # S1-1（2026-11-04）：+ttl_token/ttl_exp（手机扫码领养路径同享短时凭证）
         self.assertEqual(set(body.keys()),
                          {"v", "type", "url", "account", "device_id",
-                          "token", "fp"})
+                          "token", "fp", "ttl_token", "ttl_exp"})
         self.assertEqual(body, {k: data[k] for k in body})
         # 管理令牌 = SHA256(secret||PAIR-ADMIN)（云侧 token_matches 同口径）
         self.assertEqual(headers["X-Relay-Token"],
