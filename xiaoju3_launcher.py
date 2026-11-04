@@ -609,9 +609,13 @@ class XiaojuLauncher:
         """前台主循环：拉起 → 巡检退出码 → 优雅收尾。返回退出码。
 
         退出路径：SIGINT/SIGTERM 置位、Ctrl+C（KeyboardInterrupt 兜底）、
-        全部子进程已退出（launcher 无留守意义）。
+        全部子进程已退出（launcher 无留守意义）、托盘"退出"菜单。
+        P0 托盘批（2026-11-04）：启动系统托盘（队长实锤关窗后后台裸奔
+        无法退出）——launcher 宿主（desktop 关窗 backend_only 模式后
+        它还活着），托盘退出=置位 _stop 走既有优雅收尾链。
         """
         self.start()
+        self._start_tray_safe()
         self.out("🚀 小橘3号已整体拉起（Ctrl+C 优雅停止全部模块）")
         try:
             while not self._stop:
@@ -624,6 +628,34 @@ class XiaojuLauncher:
             self.out("🛑 收到 Ctrl+C，正在优雅停止全部子进程...")
         self.shutdown()
         return 0
+
+    def _start_tray_safe(self):
+        """托盘启动（任何异常只打日志——皮肤绝不拖垮脊柱）。"""
+        try:
+            import tray_icon
+            tray_icon.start_tray(
+                on_open_console=lambda: self._tray_open_console(),
+                on_quit=lambda: self._tray_quit())
+        except Exception as e:
+            print(f"⚠️ [tray] 托盘启动异常（不影响主流程）: {e}")
+
+    def _tray_open_console(self):
+        """托盘双击/菜单"打开控制台"：开浏览器落控制台页（desktop 窗可能
+        已关——backend_only 模式下这是唯一的可视化入口）。"""
+        try:
+            import webbrowser
+            webbrowser.open("http://127.0.0.1:5003/")
+            self.out("🟢 [tray] 托盘→打开控制台")
+        except Exception as e:
+            print(f"⚠️ [tray] 打开控制台异常: {e}")
+
+    def _tray_quit(self):
+        """托盘"退出小橘3号"：置位守护循环停止位→走既有优雅收尾。"""
+        try:
+            self.out("🛑 [tray] 托盘退出指令——优雅停止全部模块...")
+            self._stop = True
+        except Exception as e:
+            print(f"⚠️ [tray] 退出动作异常: {e}")
 
     # ==================== 巡检 ====================
 
@@ -653,6 +685,11 @@ class XiaojuLauncher:
         if self._shutdown_done:
             return
         self._shutdown_done = True
+        try:
+            import tray_icon
+            tray_icon.stop_tray()   # P0 托盘批：收尾先撤托盘图标（防残影）
+        except Exception:
+            pass
         if timeout is None:
             timeout = self.TERMINATE_TIMEOUT
         for entry, proc in reversed(self.procs):

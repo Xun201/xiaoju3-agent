@@ -75,6 +75,11 @@ datas=[
     + _glob.glob(_os.path.join(_sys.prefix, 'tcl', 'libtk*.zip'))
 ],
     hiddenimports=[
+        # ── 系统托盘（P0 批 2026-11-04：xiaoju3_launcher 延迟 import，静态
+        #    分析可见；显式声明双保险防 excludes 变动。pystray 主链+Win32
+        #    兜底（ctypes 系统库零收录负担），图标 assets/xiaoju3.ico 已在 datas）──
+        'tray_icon',
+        'pystray',
         # ── yt-dlp（#351 video_ingest 插件依赖，collect_all 全子模块）──
         'yt_dlp',
         # ── pypdf（UI 三期上传/知识摄取 PDF 解析：doc_ingest._extract_text
