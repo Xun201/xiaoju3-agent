@@ -616,6 +616,7 @@ class XiaojuLauncher:
         """
         self.start()
         self._start_tray_safe()
+        self._start_ocr_warmup_safe()
         self.out("🚀 小橘3号已整体拉起（Ctrl+C 优雅停止全部模块）")
         try:
             while not self._stop:
@@ -638,6 +639,32 @@ class XiaojuLauncher:
                 on_quit=lambda: self._tray_quit())
         except Exception as e:
             print(f"⚠️ [tray] 托盘启动异常（不影响主流程）: {e}")
+
+    def _start_ocr_warmup_safe(self):
+        """OCR 模型预热（冲刺批 2026-11-04：冷启动 30s→热态 0.4s）。
+        后台线程跑（冷加载最长达 90s，绝不阻塞启动链）；失败静默——
+        预热是优化不是依赖。"""
+        try:
+            import threading
+
+            def _warm():
+                try:
+                    import subprocess, sys, os
+                    warm = os.path.join(os.path.dirname(
+                        os.path.dirname(os.path.abspath(__file__))),
+                        "_dev", "ocr_warmup.py")
+                    if os.path.isfile(warm):
+                        subprocess.run([sys.executable, warm],
+                                       timeout=120,
+                                       stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+                        print("🟢 [ocr-warmup] 预热线程完成")
+                except Exception as e:
+                    print(f"⚠️ [ocr-warmup] 预热异常（不影响主流程）: {e}")
+            threading.Thread(target=_warm, daemon=True,
+                             name="xiaoju3_ocr_warmup").start()
+        except Exception as e:
+            print(f"⚠️ [ocr-warmup] 启动异常: {e}")
 
     def _tray_open_console(self):
         """托盘双击/菜单"打开控制台"：开浏览器落控制台页（desktop 窗可能
