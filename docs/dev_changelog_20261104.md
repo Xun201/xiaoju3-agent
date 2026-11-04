@@ -161,3 +161,28 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 - OCR 拉取（等批）→ 接线截图意图链 → 三类样图验收
 - 真机矩阵批（雷电分身，等队长窗口）
 - exe 重打收编 prompts 诚实边界（下个版本自然带）
+
+
+---
+
+# P0 复活三连事故根治批（11:50-12:15，队长截图警报）
+
+## 取证（全链铁证）
+- **RC1 频率失控**：11:37 唤醒波+11:48 串门波，30min 冷却失效。根因双层：①熔断账本（_LAST_SEND_TS/指纹表）全是进程内存变量——晨间沙箱重启循环制造多僵尸进程（TTS 产物 pid 24244/32024/5680/34804/4200 五代铁证）各持一本账互不可见；②僵尸进程各自跑 _wake_loop。
+- **RC2 语音反人类**：1 秒念 14 字+机器腔——pyttsx3 SAPI 兜底空转产出 3 字节壳 WAV（lifemate_4200_3701.wav=3B 铁证），getsize>0 即放行；"明日方舟"内容来自 RC3 毒株被 _WAKE_PROMPT 的 qq_recent 复读。
+- **RC3 幽灵数据**：三处毒源——memory.db chat_log id1-4（10月测试残留"重复消息测试ABC"+"你最喜欢玩明日方舟啦"）、long_term.db rowid10（"主人最喜欢玩明日方舟"固化事实）、conversations/qq_history.json（明日方舟对话残留）。
+- 11:48:59 语音与 11:49:09 空 wav 的 pid=4200=已消亡僵尸进程（NapCat 出站+TEMP mtime+pid 三角定位）。
+
+## 四刀修复（commit 30a47e3+ddd3e6c 已推）
+1. express.py 熔断账本落盘：冷却时间戳+指纹全量迁 memory.db meta 表（k/v），跨进程共享+跨重启存活；修正测试逮住的真 bug（落盘存旧值 now）。
+2. waker.py 领袖选举：msvcrt 文件锁单实例（waker.lock），多进程只有一个跑唤醒循环，其余让位。
+3. express.py TTS 质量门：_audio_ok（≥4KB+时长≥1.2s）——3 字节空壳 WAV 一律拒收。
+4. 幽灵毒株清剿：chat_log 23→19（删 id1-4+明日方舟）、long_term.db memories 2→1、qq_history.json 明日方舟 0 残留；三库+一文件全备份（.bak-*-ghostpurge）。
+
+## 验证
+- 新锚 4 枚（落盘记账/跨进程冷却/质量门/锁语义）+组跑 73/73 全绿。
+- 逮住并修正一个测试驱动的真 bug（_breaker_save 存旧值）——TDD 价值再证。
+- 附加发现：unittest 不执行 conftest.py（pytest 专属）——env 隔离锚改干净 env 注入。
+
+## 待队长 10 秒
+生产三进程（11:27 代）仍跑旧代码——杀掉后沙箱收割问题依旧，请队长再双击一次 F:/XUNandxiaoju3/xiaoju3.exe，P0 修复全套生效（毒株清剿已在库层面生效，正在跑的进程下次读库即干净）。
