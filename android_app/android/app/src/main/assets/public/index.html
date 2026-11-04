@@ -930,6 +930,35 @@ body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: 
     #mPanel.panel { max-width: 760px; margin: 0 auto; }
     .drawer-head, .panel-card { min-height: 44px; }
 }
+/* ==================== S1-4 平板适配补全（2026-11-04 老板令）====================
+ * 目标：768-1024 区间打磨 + 触控交互强化（iPad/安卓大屏）。
+ * - 触控命中区：≥768 时交互件全部提到 44px 硬规（HITL 钮/菜单行/待办卡）；
+ * - hover 剥离：触屏无 hover 悬停态（@media hover:none），按压 :active 替代；
+ * - 820/834 档（iPad Air/mini 竖屏）：主列限宽收 680，抽屉 280（避免挤压）；
+ * - 双栏成果向下兼容：<768 零改动（mobile-first 铁律不变）。 */
+@media (min-width: 768px) {
+    /* 触控 44px 硬规提级（胶囊钮 40→44、菜单行/待办卡/会话行增密） */
+    .chip-btn, .icon-btn { min-height: 44px; min-width: 44px; }
+    .menu-item { min-height: 48px; }
+    .todo-card, .session-item { min-height: 48px; }
+    .hitl-btn { min-height: 48px; font-size: 15px; }
+    /* 平板双栏下待办/快捷卡内边距放宽（大屏不局促） */
+    .todo-items { padding: 2px; }
+}
+/* 触屏设备：hover 悬停态剥离（防"粘住"），按压反馈 :active 全保留 */
+@media (min-width: 768px) and (hover: none) {
+    .icon-btn:hover, .chip-btn:hover, .menu-item:hover,
+    .todo-card:hover, .session-item:hover { background: inherit; transform: none; }
+    .icon-btn:active, .chip-btn:active { transform: scale(0.96); opacity: 0.85; }
+}
+/* 820/834 档（iPad Air/mini 竖屏 768-850 过渡带）：主列收窄防挤压双栏 */
+@media (min-width: 768px) and (max-width: 860px) {
+    #mApp.app > .topbar,
+    #mApp.app > .stream-wrap,
+    #mApp.app > .composer { max-width: 680px; }
+    #mDrawer.drawer { width: 280px; }
+    #mPanel.panel { max-width: 700px; }
+}
 @media (min-width: 1024px) {
     .todo-items { grid-template-columns: repeat(3, 1fr); }
     .quick-grid { grid-template-columns: repeat(4, 1fr); }
