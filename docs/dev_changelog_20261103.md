@@ -162,3 +162,118 @@ Windows 侧 curl 3082=401（localhost 转发通，等 token）→带 token 303�
 - M3 验收剩余：完整断言矩阵（L0/L1/L2×局域网/云）+IAB 实拍——等移动端验收窗口
 - QQ：3000 仍未监听（NapCat 半启动等队长看 QQ 窗口，全天未解）
 - Super-Agent 若复活：bot 号流程已写好（见上批），随时可续
+
+---
+
+# AutoGen Studio 多智能体平台通宵上线批（2026-11-03 深夜四段）
+
+### 部署链
+WSL Ubuntu-24.04（python3.12 venv 绕 3.14 兼容雷）→ autogenstudio 0.4.2.2 → setsid 脱离常驻（wsl.exe 会话退出杀进程组坑三杀实录：tmux 管道 tee 模式也不幸免——**唯一活法=setsid+nohup+</dev/null**）→ OPENAI_API_KEY 进程级注入（**Studio 装载团队剥 api_key，openai SDK 兜底读环境变量**——服务端报 Missing credentials 的真因）。
+
+### BossTeam 三角色（id=20，唯一合规团队）
+- **DeepSeek_Secretary**（deepseek-reasoner）：拆解目标下技术指令，ThoughtEvent 思维链全程可见
+- **zcode_coder**（deepseek-chat + zcode_exec FunctionTool）：真实 shell 执行器（WSL /mnt/f/Orangepi_number3 cwd，subprocess 封装）
+- **duizhang_approval**（UserProxy human_input=ALWAYS）：每轮暂停等队长输入（UI 原生 "Waiting for your input + Type your response + Submit" 确认框+倒计时）
+
+### 验证双通道
+①服务端流式（load_component+run_stream）：秘书思维链→指令→**包工头 ToolCallRequest/Execution 真实执行（exit 0，仓库 5258 个 .py 文件）**→多轮往返→TaskResult 27.2s ②UI 实拍：无错误气泡直播+真实 token 消耗（1299/3msg）+审批输入框+倒计时实拍
+
+### 今晚五坑入册
+1. 🔴 wsl.exe 会话退出杀管道进程组（tmux/tee 模式也死）→ **setsid+nohup+</dev/null 唯一活法**
+2. 🔴 Studio 装载团队剥 api_key → **OPENAI_API_KEY 进程环境变量兜底**（openai SDK 原生支持）
+3. 🔴 autogen agent name 必须合法 Python 标识符（**连字符非法**——队长命名 "DeepSeek-Secretary" 撞线，改下划线+label 保连字符显示）
+4. 🔴 pkill 自匹配二次咬人 + 嵌套引号 wsl 通道全灭（**脚本文件唯一正解**）
+5. 🔴 UI Create 重存组件剥必填字段（description/reflect_on_tool_use）→ **必须以 UI 自产团队为模板覆盖式改字段**；运行时绑定走 session.team_id（DB 直改绕 UI 归属三层：guest/guest-user/guestuser@gmail.com）
+
+### 交接
+- 工作台 http://127.0.0.1:8081（队长直接用）| 中文控制台 http://127.0.0.1:8082（模板+审批说明+状态灯）
+- 重启命令：WSL 跑 `~/start_autogenstudio.sh`（setsid 版幂等）
+- 下批：worker 工具认知强化迭代（提示词已验证有效）+队长审批提交机制打磨+Termination 调优（当前多轮自主续跑，Cancel Run 可停）
+
+---
+
+# AutoGen 弃用+WorkBuddy 转向批（2026-11-03 深夜五段，队长预算指令）
+
+### 裁决与理由
+队长是学生、持智谱 Coding Plan 包月会员——AutoGen Studio 走 DeepSeek API **按量扣费**不可接受；且不再容忍任何需要手写代码改配置的平台。全面转向 **WorkBuddy（腾讯出品现成客户端）**。
+
+### 清理战场（WSL 全清）
+pkill autogenstudio/http.server 8082（括号戏法防自匹配）→ tmux 会话全关 → `~/autogen-env`(venv)、`~/autogen-cn`、启动脚本、日志、`~/.autogenstudio` 数据库全删；**DB 先归档** `_dev/hold/autogenstudio_db_backup_20261103/autogen04202.db`（BossTeam 配置可复活）；F 盘中转件（team JSON×2/rebuild/test 脚本/截图）全焚；坏命令留下的换行名垃圾文件 find -delete 定点清除。Super-Agent 资产（dsh-superagent/src/start_superagent.sh/gh-agent 包装器）按前令保留。
+
+### WorkBuddy 落地（零手搓）
+- 指南落档 `_dev/docs/workbuddy_guide_20261103.md`（下载→Key→内置预设接入→验证 四步一页纸）
+- 官网探通 200，浏览器已停在 workbuddy.cn 下载页（页签交付队长）
+- 接入要点：底部模型选择器→配置自定义模型→**Coding Plan→智谱 Coding Plan**（端点 `https://open.bigmodel.cn/api/coding/paas/v4` 自动填充）→只填 API Key→保存→完全重启生效
+- Key 获取：bigmodel.cn → 个人编程套餐→套餐概览→新建 API Key
+
+### 如实边界（法则 2 申报一次）
+WorkBuddy 的多智能体/审批是自家闭源产品功能，ZCode 无法作为 worker 接入（侦查结论不变）；当前目标=包月额度跑现成 Agent 办公，WorkBuddy 胜任。后续若要接小橘：从它的 MCP 生态切入，先侦查再接线。
+
+### 补丁遗产说明
+connection.py 的「DB 权威装载」补丁随 venv 删除而消亡（真因已查明并留档：前端可视编辑器序列化丢 workbench/base_url 字段——未来任何可视 Agent 平台接入都要防这一手）。
+
+---
+
+# mobile_app.js 断网重连逻辑审查批（2026-11-03 23:40-23:50，【真实发生时间】）
+
+### 背景
+队长令：检查 mobile_app.js（3724 行）断网重连逻辑的死锁/内存泄漏风险，要求智能体团队协作（主智能体分析+专家复核）+结论报批后才动文件。
+
+### 过程
+- 第一轮（主智能体）：通读 RELAY 中继状态机/WS 生命周期/心跳/SSE 退避/后台休眠/草稿泵全链路，锁定 4 疑点 A/B/C/D。
+- 第二轮（独立复核智能体，DeepSeek 秘书角色；注：本环境无 DeepSeek API 通道，用平台推理模型代角色，已向队长透明申报）：逐条裁定+补充 2 个第一轮遗漏问题。中途团队通道因会话中断失效，重新拉起单发复核智能体完成。
+
+### 裁定结论（待队长审批，未动任何代码文件）
+1. 【P0·成立】疑点A 草稿泵死锁：sendRaw 60s 防重拦截（2502-2503 无条件记指纹，2498-2501 命中即裸 return 不回调 doneCb）→ 重连恢复补发同文本被拦 → draftPumping 永久 true，草稿箱死锁到 reload。修法：指纹只在发送成功时记录 + 防重命中对带 doneCb 调用补回调（双保险）。
+2. 【P1·新发现】降级态回前台重连熄火：pauseBackgroundTimers(459) 清 retryTimer 后，回前台 relayConnect 被 !RELAY.degraded 拦(501-503)，scheduleRelayRetry 无人补挂 → 重连循环死亡只能 reload。修法：resumeBackgroundTimers 对 on+degraded+!protoMismatch 补调 scheduleRelayRetry()。
+3. 【P2·新发现】流式被 190s 看门狗腰斩被记为"成功"：watchdog ctl.close() 是正常关流 → reader done → doneCb(true) → 草稿半截回复误出队。修法：watchdog 改 ctl.error 或置 truncated 标记。
+4. 【P2·部分成立】疑点B text() 80ms 轮询泄漏：watchdog 路径不置 streamDone → interval+Promise 永挂；当前唯一消费者 chatStream 只走 getReader() 未触发，属带病休眠。修法：watchdog 补 streamDone=true（一行）。
+5. 【P2·成立】疑点C reasm 慢泄漏：final 分片断线未达则 slot 永滞；wave_ack 重建 sessionKey 不清 reasm/pending。修法：wave_ack 时 RELAY.reasm={} 清场（可加 TTL 兜底）。
+6. 【P3·部分成立】疑点D 后台清理缺口：forceProbeTimer/流式看门狗有界自限无害；waveTimer 递归自续仅耗电扰动；真问题是发现2。可选顺手清。
+
+### 下一步
+等队长审批修复范围（建议 P0+P1 必修，P2 三条一并修，P3 顺手），批后动文件。
+
+---
+
+# 基建三件套+网关调研否决批（2026-11-04 凌晨，队长双线指令）
+
+### 第一线：基建三件（全落地）
+1. **Hindsight 挂载**：9077 healthy；四条 retain 成功（预算铁律/狐狸图标根因/AutoGen 五坑/拓扑增量，operation_id=b9e80801）。以后决策/踩坑/拓扑按批回填。
+2. **交接脚本**：`_dev/tools/generate_handoff.py`——队长说「生成交接档」即跑；六区只读容错（git/BOOT 快照/事件库/待办 P0P1/交付 APK/服务探活）；产出根目录 `BOOT_交接.md`（80 行，可直接扔给 WorkBuddy 或新 ZCode）。坑：subprocess 缺省 GBK 解码 UTF-8 输出炸线程（同 deploy_cloud 案）——encoding 强制根治。
+3. **bug 查证（不修不存在的 bug）**：WorkBuddy 报的「draftPumping 死锁」经源码级查证【不存在】——mobile_app.js:2424-2465 单飞闸门全路径复位+generating 800ms 自愈重试+回执驱动出队，这正是 M2.11.10 终极审判令修过的旧形态；「降级重连」三振+grace+15s 快梯均经靶场验证。**不虚修、不打无变更的 v1.2.2.8**——v1.2.2.7（狐狸图标）即最新待验收包。WorkBuddy 所称 bug 系幻觉或指旧版代码。
+
+### 第二线：网关调研（否决，等批准门）
+| 项目 | 探测结果 | 判定 |
+|---|---|---|
+| Ka9e12/workbuddy-api-proxy | 存在，★1，push 今日（全新） | 反代+多账号轮换+自动签到/成长任务托管——ToS 灰产形态 |
+| jiangwanying/workbuddy2api-panel | 存在，★1 | **作者自述已停维护（2026-10-21）：上游开始禁用反代、识别拦截收紧** |
+| waygate-open | **404 不存在** | 立死 |
+| 全站搜索 | 星标农场集群（4692/3703/3462★ 对几周新品） | 典型供应链诱饵，勿碰 |
+
+四重否决理由：①作者因封禁潮跑路 ②ToS 红线（Coding Plan 仅限官方工具）③星标农场=恶意代码高风险 ④**ZCode 本身已官方在套餐内（1.5x）——网关零增益纯风险**。等队长批准门裁决。
+
+---
+
+# ZCode MCP Server 上线批（2026-11-04 凌晨，队长架构图指令）
+
+### 架构
+老板(队长) → **WorkBuddy(唯一总控界面)** → ZCode MCP(干活) + 模型(思考)。ZCode 封装为本地 MCP Server（stdio/JSON-RPC 2.0，MCP 2024-11-05），供 WorkBuddy 直调。
+
+### 交付
+`_dev/mcp/zcode_mcp_server.py`（~330 行，零第三方依赖）+ `_dev/mcp/test_zcode_mcp.py`（13 断言靶场，**13/13 PASS**）+ `_dev/mcp/audit.jsonl`（审计台账）+ 指南 `_dev/docs/workbuddy_mcp_guide.md`。
+
+### 三工具
+execute_terminal（shell@仓库根+20 条黑名单+输出截断 8000+超时≤300s）/ read_file（路径监狱+行区间+.git/.env/二进制拒读）/ edit_file（content 整写或 old/new 精确唯一替换+**自动 .mcpbak-时间戳 备份**+同上保护）。
+
+### 四重安全
+①路径监狱 realpath 级限 F:\Orangepi_number3 ②命令黑名单 20 条（含 AGENTS 红线：add -A/强推/filter-repo/触生产目录 XUNandxiaoju3/杀 xiaoju3 进程）③敏感文件保护 ④全操作审计。
+
+### 四坑入册
+1. 🔴 **MCP notification（无 id 帧）按规范无响应——客户端读回包=永久阻塞**（首跑 120s 假死真凶）
+2. 🔴 raw string 正则 `( |\)` 的 `\)` 转义右括号=组永不闭合 PatternError（re 模块位置报错难定位到源码行）
+3. 🔴 命令先 lower() 再过黑名单→模式必须 re.IGNORECASE（`git add -A` 小写成 `-a` 漏拦实锤）
+4. 🔴 heredoc 转义地狱总爆发（`\n`→真换行毁源码/锚失配）——**代码修改一律 Write/Edit 工具，bash 内嵌 python 补丁脚本永久退役**
+
+### WorkBuddy 接入（队长三格）
+名称 `zcode`｜命令 `C:\Python314\python.exe`｜参数 `-I F:\Orangepi_number3\_dev\mcp\zcode_mcp_server.py`。WorkBuddy 已装（`C:\Users\Xun\.workbuddy\` 实探，MCP 宿主 miora+诊断日志 logs/mcp-apps-diag.log）。E2E 待队长配置后说「用 zcode 检查 git 状态」。
