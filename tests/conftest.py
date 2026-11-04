@@ -24,7 +24,74 @@ os.environ.setdefault("XIAOJU3_PLUGIN_AUTOLOAD", "0")
 os.environ["XIAOJU3_QQ_CLOUD_TAKEOVER"] = "0"
 os.environ.setdefault("XIAOJU3_SUMMARY_FACTS_ENABLED", "0")
 os.environ.setdefault("XIAOJU3_QQ_SAFE_MODE", "0")   # 保命模式测试态关——日限计数器跨测试累积会静默吞掉全部 QQ 消息
-os.environ["XIAOJU3_TEST_MODE"] = "1"   # 🔴 M2.11.11 P0 事故锁：QQ 单测真发生产 NapCat（00:34 事故）——waker/express 物理断发
+
+# ---------------------------------------------------------------------------
+# 4. TEST_ISOLATION 环境隔离层（2026-11-04 环境隔离批）：每个键=对应生产
+#    出口，值=黑洞。硬覆盖（update 非 setdefault）。
+#    层位说明：MS3 批已让测试进程不读生产 .env（XIAOJU3_ENV=test → 只读
+#    .env.test）。本层叠在其上，堵两条仍存在的旁路：
+#    ① 父进程/shell 预置的真实 env——xiaoju3._load_env_file 与 .env.test
+#       均是"已存在优先"（setdefault 语义），拦不住外来真值；
+#    ② tunnel_client._load_env 自带"生产 .env 文件兜底"（自读
+#       xiaoju3_data/.env，不走 xiaoju3 加载器，不认识 XIAOJU3_ENV）。
+#    覆盖性断言在 tests/test_env_isolation.py：生产新增对外键而本字典
+#    忘同步 → 必红。
+# ---------------------------------------------------------------------------
+import tempfile as _tempfile
+
+_TEST_TMP = _tempfile.mkdtemp(prefix="xj3_test_isolation_")
+TEST_ISOLATION = {
+    # —— 对外 URL → 端口 1 必然拒连 ——
+    "ONEBOT_API_URL": "http://127.0.0.1:1",
+    "NAPCAT_API_URL": "http://127.0.0.1:1",
+    "VISION_API_URL": "http://127.0.0.1:1",
+    "CLOUD_URL": "http://127.0.0.1:1",
+    "HA_URL": "http://127.0.0.1:1",
+    "LOCAL_URL": "http://127.0.0.1:1",
+    "LOCAL_PROBE_URL": "http://127.0.0.1:1",
+    "XIAOJU3_TUNNEL_URL": "wss://127.0.0.1:1",
+    "XIAOJU3_TUNNEL_LOCAL_BASE": "http://127.0.0.1:1",
+    # —— token/key/secret → 假值（真值连进程都不该有） ——
+    "DEEPSEEK_API_KEY": "TEST_DUMMY",
+    "ONEBOT_TOKEN": "TEST_DUMMY",
+    "VISION_KEY": "TEST_DUMMY",
+    "HA_TOKEN": "TEST_DUMMY",
+    "WEB_API_KEY": "TEST_DUMMY",
+    "XIAOJU3_REGISTER_PASSWORD": "TEST_DUMMY",
+    "XIAOJU3_TOTP_SECRET": "TEST_DUMMY",
+    # —— 隧道身份/证书 → 测试桩（tunnel_client 生产 .env 兜底旁路的封口） ——
+    "XIAOJU3_TUNNEL_ACCOUNT": "TEST-ACC",
+    "XIAOJU3_TUNNEL_DEVICE_ID": "TEST-D0",
+    "XIAOJU3_TUNNEL_SECRET": os.path.join(_TEST_TMP, "nonexistent_secret"),
+    "XIAOJU3_TUNNEL_CAFILE": "",
+    "XIAOJU3_TUNNEL_IDENTITY": os.path.join(_TEST_TMP, "nonexistent_identity.json"),
+    # —— 外部行为开关 → 0（唤醒/隧道/社牛等对外出口开关） ——
+    # 注意：XIAOJU3_ALLOW_PROACTIVE 不在此列——它是 waker 行为门（测试
+    # 自管开关，test_waker_extreme 依赖默认放行走指纹路径），且 send_qq
+    # 里 TEST_MODE=1 检查顺序在灭绝令之前（物理断发兜底不依赖它）。
+    # XIAOJU3_PROACTIVE_ENABLED/_DB_PATH 同理：生产 .env 无此键（代码
+    # 默认值管辖），隔离层只对真实出口键负责，不越权替 .env.test 做主。
+    "XIAOJU3_WAKER_ENABLED": "0",
+    "XIAOJU3_TUNNEL_ENABLED": "0",
+    "XIAOJU3_SUMMARY_FACTS_ENABLED": "0",
+    # —— 对外同伴/账号池 → 空 ——
+    "XIAOJU3_PEERS": "",
+    "XIAOJU3_SOCIAL_POOL": "",
+    # —— 对外数据路径 → tmp（express 熔断账本：此前测试直写生产
+    #    memory.db，跑一次套件毒化真机指纹/窗口账 24h——e8/e10 存量红根因） ——
+    "XIAOJU3_BREAKER_DB_PATH": os.path.join(_TEST_TMP, "breaker_memory.db"),
+    # —— 系统代理 → 剥除（2026-11-04 行为锚实测旁路：本机代理 127.0.0.1:8798
+    #    连黑洞地址都代答 502——测试态全部直连，黑洞才真的是黑洞） ——
+    "HTTP_PROXY": "",
+    "HTTPS_PROXY": "",
+    "http_proxy": "",
+    "https_proxy": "",
+    "NO_PROXY": "127.0.0.1,localhost",
+    "no_proxy": "127.0.0.1,localhost",
+}
+os.environ.update(TEST_ISOLATION)
+
+os.environ["XIAOJU3_TEST_MODE"] = "1"   # 🔴 M2.11.11 P0 事故锁：QQ 单测真发生产 NapCat（00:34 事故）——waker/express 物理断发（隔离层之上的行为兜底闸）
 os.environ["XIAOJU3_ENV"] = "test"      # 🔴 MS3 隔离批（2026-11-04）：xiaoju3._load_env_file 优先读 .env.test——测试进程不再吸入生产 ONEBOT_API_URL/令牌（架构级根因修复，TEST_MODE 哨兵之上再加一层物理隔离）
 
 

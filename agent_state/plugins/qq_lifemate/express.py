@@ -76,10 +76,14 @@ def _send_circuit_breaker(cq_message, proactive=False):
 
 
 def _breaker_db_path():
-    """熔断账本库路径=qq_lifemate/memory.db（与聊天记忆同库，meta 表）。"""
+    """熔断账本库路径=qq_lifemate/memory.db（与聊天记忆同库，meta 表）。
+    2026-11-04 env 隔离批：支持 XIAOJU3_BREAKER_DB_PATH 覆盖（测试态指
+    tmp——此前测试直写生产账本，跑一次套件就把真机指纹/窗口账毒化 24h，
+    e8/e10 存量红实锤根因）。对齐 proactive.py DB_ENV 既有模式。"""
     import os as _os
-    base = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(
-        _os.path.abspath(__file__)))), "xiaoju3_data") if False else None
+    override = (_os.environ.get("XIAOJU3_BREAKER_DB_PATH") or "").strip()
+    if override:
+        return override
     # 插件真实部署形态：agent_state/plugins/qq_lifemate/ → agent_state/
     return _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
                          "memory.db")
@@ -133,11 +137,14 @@ def _breaker_save(last_ts, fps):
 
 
 def _reset_breaker_for_tests():
-    """测试重置（生产不调用）。"""
+    """测试重置（生产不调用）。内存+落盘账本双清——账本已迁落盘
+    （2026-11-04 P0 复活事故根治），只清内存则同会话跨测试仍读到
+    上一测试写入的窗口/指纹（e8 存量红根因实锤）。"""
     global _LAST_SEND_TS
     with _SEND_LOCK:
         _LAST_SEND_TS = 0.0
         _SEND_FINGERPRINTS.clear()
+        _breaker_save(0.0, {})
 
 
 def _onebot_api():

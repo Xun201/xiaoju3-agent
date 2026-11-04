@@ -45,9 +45,14 @@ class E1_E3_ModelScenarios(unittest.TestCase):
 
     def test_e2_same_text_fingerprint(self):
         """E2：同一条文本指纹去重（关 TEST_MODE 哨兵测真实指纹路径——
-        🔴 P0 事故教训：必须连 requests.post 一起 mock，绝不真发 NapCat）。"""
+        🔴 P0 事故教训：必须连 requests.post 一起 mock，绝不真发 NapCat）。
+        2026-11-04：显式开 ALLOW_PROACTIVE——本锚测的是指纹去重路径，
+        不是灭绝令（此前依赖"本轮会话恰好没人 import 过 xiaoju3"的顺序
+        偶然才绿，全量跑必被 .env.test 的 0 拦截；env 隔离批实锤后修正）。
+        requests.post 已 mock，无真发风险。"""
         waker._TEXT_FINGERPRINTS.clear()
-        with mock.patch.dict(os.environ, {"XIAOJU3_TEST_MODE": "0"}), \
+        with mock.patch.dict(os.environ, {"XIAOJU3_TEST_MODE": "0",
+                                          "XIAOJU3_ALLOW_PROACTIVE": "1"}), \
                 mock.patch("requests.post") as post:
             import types
             def _resp(status, body):
