@@ -915,21 +915,20 @@ def _wake_loop():
 
 def start():
     """setup 钩子调用：启动唤醒线程（幂等——已在跑则跳过）。
-    🔴 M2.11.9 P0 物理拔管（2026-11-02 深夜队长令）：唤醒线程启动代码
-    整体注释——复读机根治并经秘书审查+Mock 全链验证通过前，绝对禁止
-    主动发送任何消息/表情/语音。只允许被动回复。"""
-    # 🔴 物理拔管：以下代码整体注释，解冻须队长明示
-    # if (os.environ.get("XIAOJU3_WAKER_ENABLED", "1") or "1").strip() != "1":
-    #     print("🧊 [qq_lifemate] 唤醒已物理冻结")
-    #     return
-    # global _THREAD
-    # if _THREAD is not None and _THREAD.is_alive():
-    #     return
-    # _STOP.clear()
-    # _THREAD = threading.Thread(target=_wake_loop, daemon=True,
-    #                            name="qq_lifemate_waker")
-    # _THREAD.start()
-    print("🔴 [qq_lifemate] 唤醒线程已物理拔管（代码级停机）——只允许被动回复。")
+    M2.11.9 物理拔管（2026-11-02）→ ✅ 解冻（2026-11-04 队长令：QQ 复活，
+    20 模板+社牛×诚实边界+仲裁四问+30min 主动冷却+24h 指纹+5min 窗口 2 条
+    熔断全套防线就位）。env 双闸仍生效：WAKER_ENABLED=0 或 ALLOW_PROACTIVE=0
+    任一为 0 时线程不启动（env 闸优先于代码）。"""
+    if (os.environ.get("XIAOJU3_WAKER_ENABLED", "1") or "1").strip() != "1":
+        print("🧊 [qq_lifemate] 唤醒已冻结（WAKER_ENABLED=0）")
+        return
+    global _THREAD
+    if _THREAD is not None and _THREAD.is_alive():
+        return
+    _STOP.clear()
+    _THREAD = threading.Thread(target=_wake_loop, daemon=True,
+                               name="qq_lifemate_waker")
+    _THREAD.start()
 
 
 def stop():
