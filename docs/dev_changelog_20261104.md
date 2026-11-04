@@ -377,3 +377,24 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 
 ## 4. OCR 真实截图意图链接线
 挂账（主线下一批）：desktop_tools 截图链 → ocr_local.extract_text → 意图路由。预热已在线（5.6s 实测）。
+
+
+---
+
+# OCR 截图意图链接线批（15:04-16:00，主线代码收官）
+
+## 链路设计（三级分流）
+截图就绪 → ①本地 OCR 优先：xiaomi-ocr-0 提取文字（免费/离线/热态秒级），文本意图（什么字/读一下/验证码/价格/账号…）直接组答；②视觉语义问题（图里有什么/什么颜色）：OCR 文本作为 extra_context 注入 GLM-4V 增强准确率；③OCR 失败/云端不可达：纯云端兜底（原链不变）。云端 401 期本地链保命（上午 VISION_KEY 失效实锤的韧性对冲）。
+
+## 落地
+- ocr_local.py 升位主目录（原 _dev 探测版同源，打包 spec 已有 datas 收录）
+- xiaoju3_dashboard._vision_reply_for：三级分流重写（本地优先+意图判定正则+1200 字截断）
+- vision_tools.vision_ask_image：增 extra_context 可选参（向后兼容，旧两参调用零影响）
+- 生产同步：dashboard/vision_tools/ocr_local 三件已 cp 到 F:/XUNandxiaoju3/
+
+## 验证
+- tests/test_ocr_link.py 4/4 全绿：接线锚（本地链在云端前）+意图正则+签名兼容+**e2e 真图端到端**（"图里写的什么字？"→回答含图中"Invoice Total 998"+本地 OCR 标注）
+- 敏感面回归：first_run+scripts 组 OK
+
+## 今日主线代码全景（全部闭环）
+移动端死锁根治+封板 → QQ 复活+P0 三连根治 → 托盘从无到有 → v2.3.0 发版（版本/图标双校验立宪）→ OCR 全链+预热 → M3 矩阵 7 格全绿（含自动配对九轮攻关）→ 截图意图链接线。另：三方会审机制立宪（硬触发点七条）。
