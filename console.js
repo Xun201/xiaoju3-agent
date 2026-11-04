@@ -3956,6 +3956,54 @@ var qrcode = function() {
         }
     })();
 
+    // ==================== 设备全景卡（S1-2，2026-11-04）====================
+    // GET /api/devices 30s 轮询：三源合一（心跳/隧道/配对），行式渲染。
+    (function initDevicesCard() {
+        const list = document.getElementById('devices-list');
+        const summary = document.getElementById('devices-summary');
+        if (!list || !summary) return;
+
+        const BADGES = { pc: 'PC', tunnel: '隧道', phone: '手机',
+                         orangepi: '香橙派', device: '设备' };
+
+        function render(data) {
+            const devs = (data && data.devices) || [];
+            const online = devs.filter(d => d.online).length;
+            summary.textContent = online + '/' + devs.length + ' 在线';
+            list.innerHTML = '';
+            devs.forEach(d => {
+                const li = document.createElement('li');
+                li.className = 'device-row';
+                li.title = d.detail || '';
+                const dot = document.createElement('span');
+                dot.className = 'dev-dot' + (d.online ? ' on' : '');
+                const name = document.createElement('span');
+                name.className = 'dev-name';
+                name.textContent = d.name;
+                const badge = document.createElement('span');
+                badge.className = 'dev-badge';
+                let b = BADGES[d.kind] || d.kind;
+                if (d.kind === 'orangepi' || d.source === 'heartbeat') {
+                    b += d.stale >= 0 ? ' · ' + d.stale + 's' : '';
+                }
+                if (d.kind === 'phone') {
+                    b = d.net === 'paired' ? '已配对' : '未配对';
+                }
+                badge.textContent = b;
+                li.appendChild(dot); li.appendChild(name); li.appendChild(badge);
+                list.appendChild(li);
+            });
+        }
+
+        function refresh() {
+            fetch('/api/devices').then(r => r.json())
+                .then(d => render(d && d.data))
+                .catch(() => { summary.textContent = '不可达'; });
+        }
+        refresh();
+        setInterval(refresh, 30000);
+    })();
+
     // ==================== 输入扩展栏（UI 一期 2026-10-25，豆包式） ====================
     // ＋ 轻量菜单（上传/截图/链接——二三期能力入口，一期占位 toast）+
     // ⚡技能/🧩插件双入口（浮层清单）+ 上下文标签条（动态渲染当前任务）。

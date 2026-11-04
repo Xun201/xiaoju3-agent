@@ -179,6 +179,17 @@
             transition: background 0.2s ease;
         }
         .dash-quick-btn:hover { background: rgba(37, 99, 235, 0.08); }   /* 核心点缀蓝：极淡 hover */
+        /* S1-2 设备全景卡：清爽行式 */
+        .devices-list { list-style: none; margin: 8px 0 0; padding: 0; }
+        .device-row { display: flex; align-items: center; gap: 8px;
+                      padding: 7px 2px; border-bottom: 1px solid rgba(0,0,0,0.05);
+                      font-size: 12.5px; }
+        .device-row:last-child { border-bottom: none; }
+        .dev-dot { width: 8px; height: 8px; border-radius: 50%; flex: none;
+                   background: #9ca3af; }                       /* 离线灰 */
+        .dev-dot.on { background: #10b981; box-shadow: 0 0 5px #10b98188; }  /* 在线绿 */
+        .dev-name { flex: 1; color: var(--color-text-secondary, #374151); }
+        .dev-badge { font-size: 11px; color: #6b7280; flex: none; }
         .fuse-btn { color: #b91c1c; }                                   /* 熔断按钮：警示红字 */
         .fuse-btn:hover { background: rgba(185, 28, 28, 0.08); }        /* 淡红 hover */
         .fuse-btn.fuse-on { background: #b91c1c; color: #fff; }         /* 熔断中：实底红 */
@@ -1586,6 +1597,18 @@
                 <span id="todos-edit-gear" class="todos-gear" title="编辑优先级（点切换锁定/解锁）"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span></div>
             <div class="todos-job" id="todos-job-line" hidden></div>
             <ul class="todos-list" id="todos-list"></ul>
+        </div>
+        <div class="v0-side-gap"></div>
+<!-- 设备全景卡（S1-2，2026-11-04 老板令）：三源合一（心跳/隧道/配对），
+             GET /api/devices 30s 轮询；清爽行式布局：● 状态点+名称+右侧徽标 -->
+        <div class="stat-item dash-card" id="devices-card">
+            <div class="v0-card-head">
+                <span class="stat-label">设备全景</span>
+                <span class="v0-chip" id="devices-summary">--</span>
+            </div>
+            <ul class="devices-list" id="devices-list">
+                <li class="device-row"><span class="dev-name">加载中…</span></li>
+            </ul>
         </div>
         <div class="v0-side-gap"></div>
         <!-- 系统状态（UI 三期 v0 SystemCard 终版，2026-10-26 队长标准模板）：

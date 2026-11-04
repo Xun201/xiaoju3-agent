@@ -182,7 +182,8 @@ class DashCardTests(unittest.TestCase):
         # UI 三期 v0 SystemCard 合体二版（2026-10-26 队长蓝圈：温度孤儿卡
         # 并入系统状态卡第 5 行）：dash-card 精确类=天气/快捷 2 张+系统状态
         # 合体卡（sys-card-v0：CPU/内存/磁盘/电池/温度五行）+待办（变体）
-        self.assertEqual(html.count('class="stat-item dash-card"'), 2)
+        # S1-2（2026-11-04）：+设备全景卡（三源合一）→ 精确计数 2→3
+        self.assertEqual(html.count('class="stat-item dash-card"'), 3)
         self.assertIn('id="temp-text"', html)   # 温度以第 5 行存活于合体卡
         self.assertIn('class="system-card"', html)   # v0 SystemCard 终版类名
         self.assertIn('id="disk-bar"', html)

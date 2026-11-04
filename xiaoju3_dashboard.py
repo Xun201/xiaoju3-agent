@@ -296,6 +296,94 @@ def api_fuse_toggle():
     return jsonify({"code": 400, "error": "action 须为 trip/reset"})
 
 
+@app.route('/api/devices')
+def api_devices():
+    """设备状态全景图（S1-2，2026-11-04 老板令）：三源合一。
+
+    数据源：
+    1. agent_state/l0_heartbeat.json —— 心跳设备（香橙派等 L0 哨兵），
+       stale 秒数=now-last_seen，>90s 判离线（基础间隔 30s × 3 跳容差）；
+    2. tunnel_client 单例 —— PC↔云端隧道连接态（在线=中继链路活）；
+    3. .env relay 配对键 —— 手机端配对配置（配置在=已配对，连接状态
+       经隧道代理，单独标注）；
+    另含 PC 本机（dashboard 进程自身，天然在线）。
+    """
+    import json as _json
+
+    now = int(time.time())
+    devices = []
+
+    # PC 本机（控制台宿主）
+    devices.append({
+        "id": "pc-console", "name": "PC 主控", "kind": "pc",
+        "online": True, "source": "local",
+        "net": "lan", "stale": 0, "detail": "控制台宿主进程",
+    })
+
+    # 隧道（PC↔云端中继）：is_running()=守护线程活（公开 API）
+    try:
+        import tunnel_client as _tc
+        t_online = bool(_tc.is_running())
+        devices.append({
+            "id": "cloud-tunnel", "name": "云端中继隧道", "kind": "tunnel",
+            "online": t_online, "source": "tunnel",
+            "net": "wan" if t_online else "down",
+            "stale": 0 if t_online else -1,
+            "detail": "守护线程运行中" if t_online else "未启动/未配置",
+        })
+    except Exception:
+        devices.append({
+            "id": "cloud-tunnel", "name": "云端中继隧道", "kind": "tunnel",
+            "online": False, "source": "tunnel", "net": "down",
+            "stale": -1, "detail": "模块未加载",
+        })
+
+    # 手机（relay 配对配置）
+    phone_paired = False
+    try:
+        for k in ("XIAOJU3_RELAY_URL", "XJ3_RELAY_URL"):
+            if (os.environ.get(k) or "").strip():
+                phone_paired = True
+                break
+    except Exception:
+        pass
+    devices.append({
+        "id": "phone-app", "name": "手机端", "kind": "phone",
+        "online": False, "source": "pairing",   # 连接态经隧道会话，暂无直连心跳
+        "net": "paired" if phone_paired else "unpaired",
+        "stale": -1,
+        "detail": "已配对（经云端中继）" if phone_paired else "未配对",
+    })
+
+    # 心跳设备（香橙派 L0 哨兵等）
+    try:
+        with open(L0_HEARTBEAT_FILE, encoding="utf-8") as f:
+            records = _json.load(f)
+    except (OSError, ValueError):
+        records = {}
+    for dev, info in records.items():
+        last_seen = int(info.get("last_seen") or 0)
+        stale = now - last_seen if last_seen else -1
+        net_ok = bool(info.get("net_ok"))
+        kind = "orangepi" if "orange" in dev.lower() else "device"
+        name = "香橙派哨兵" if kind == "orangepi" else dev
+        devices.append({
+            "id": dev, "name": name, "kind": kind,
+            "online": 0 <= stale <= 90,
+            "source": "heartbeat",
+            "net": ("wan-ok" if net_ok else "wan-down") if 0 <= stale <= 90
+                    else ("offline" if stale > 90 else "unknown"),
+            "stale": stale,
+            "level": info.get("level", "L0"),
+            "caps": info.get("caps") or [],
+            "detail": (f"外网{'正常' if net_ok else '异常'}，"
+                       f"心跳 {stale}s 前" if stale >= 0 else "无心跳记录"),
+        })
+
+    return jsonify({"code": 200, "data": {
+        "ts": now, "devices": devices}})
+
+
 @app.route('/api/pairing/info')
 def api_pairing_info():
     """手机 APK 扫码配对信息（2026-10-29 队长拍板"干掉手输 URL"）：
