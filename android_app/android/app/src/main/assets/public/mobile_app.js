@@ -3452,7 +3452,7 @@
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
      * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
      * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v1.2.2';   /* M2.11.6：可见版本对齐真机包（旧包混淆根灶） */
+    var APP_VERSION = 'Mobile v1.2.2.7';   /* M2.11.6→v230批（2026-11-04 队长令）：可见版本对齐最新交付包 v1.2.2.7（狐狸图标版，真机验收过）——旧版 v1.2.2 是缺补丁号的错版 */
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })
