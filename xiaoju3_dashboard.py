@@ -902,6 +902,39 @@ def index():
 
 # ============================ 状态 / 余额 / 聊天 API ============================
 
+# ============================ L0 哨兵心跳接收（T-05 批 2026-11-04） ============================
+# 香橙派 l0_sentinel.py 每 XJ3_L0_INTERVAL 秒 POST 一跳。只做极简落盘：
+# agent_state/l0_heartbeat.json = {device: {last_seen, net_ok, level, caps}}，
+# 让哨兵知道"主控听见了"。不做告警/调度（L0 扩展归后续批次）。
+L0_HEARTBEAT_FILE = os.path.join(AGENT_STATE_DIR, "l0_heartbeat.json")
+
+
+@app.route('/api/l0/heartbeat', methods=['POST'])
+def api_l0_heartbeat():
+    try:
+        import json as _json
+        payload = request.get_json(force=True, silent=True) or {}
+        device = str(payload.get("device") or "unknown")[:64]
+        try:
+            with open(L0_HEARTBEAT_FILE, encoding="utf-8") as f:
+                records = _json.load(f)
+        except (OSError, ValueError):
+            records = {}
+        records[device] = {
+            "last_seen": int(time.time()),
+            "net_ok": bool(payload.get("net_ok")),
+            "level": str(payload.get("level") or "L0"),
+            "caps": payload.get("caps") or [],
+        }
+        tmp = L0_HEARTBEAT_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            _json.dump(records, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, L0_HEARTBEAT_FILE)
+        return jsonify({"code": 200, "msg": "主控听见了"})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
 # ============================ 控制台聊天历史持久化 ============================
 # 功能文档 §12 安全增强 / 界面文档 §10.4 近期项：控制台聊天历史此前仅存页面
 # 内存、刷新即清空，现与 QQ/网页双通道同口径落盘 agent_state/history_console.json
