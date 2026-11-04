@@ -186,3 +186,22 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 
 ## 待队长 10 秒
 生产三进程（11:27 代）仍跑旧代码——杀掉后沙箱收割问题依旧，请队长再双击一次 F:/XUNandxiaoju3/xiaoju3.exe，P0 修复全套生效（毒株清剿已在库层面生效，正在跑的进程下次读库即干净）。
+
+
+---
+
+# P0 托盘批（12:18-12:35，队长实锤"托盘区无图标"）
+
+## 根因
+**全仓从未有过托盘代码**（非 pystray 没生效/没打包——grep 全仓零命中）。关窗 backend_only 模式后三进程后台裸奔，无退出入口无存活锚点。
+
+## 修复（commit 已推）
+- 新增 tray_icon.py：pystray 主链（菜单=打开控制台[default 双击]+退出小橘3号）+ 纯 Win32 Shell_NotifyIcon 兜底（pystray 缺席零依赖保底）；图标=assets/xiaoju3.ico 三探（MEIPASS/仓库/生产）；占位橘点兜底。
+- 宿主=xiaoju3_launcher 守护循环（desktop 关窗后仍活）：run() 起托盘/退出=置位 _stop 走既有优雅收尾/shutdown 先撤图标防残影。
+- spec hiddenimports 显式收录 tray_icon+pystray（frozen 双保险）。
+- 验证：7 锚全绿（接线 4+模块 3）+scripts 组 45 绿+真机冒烟 PASS（起 3s 存活/停即退）。
+
+## 线上代码还需要改什么（答队长问）
+当前线上（.py 直跑生产）**不需要其他修改即可带托盘重启**：把仓库 xiaoju3_launcher.py+tray_icon.py+assets 同步到 F:/XUNandxiaoju3/ 后双击 exe（exe 是旧版 frozen 入口→spawn launcher .py？**否**——exe 内嵌 frozen launcher，不读外部 .py！）。**结论：线上要见托盘必须重打 exe**（build_exe.bat，约 3-5 分钟）；重打前队长可继续任务管理器法。
+## 重打 exe 待办
+跑 build 流程（spec 已备）→ 三道闸验收 → 交付中心/安装包 更新。
