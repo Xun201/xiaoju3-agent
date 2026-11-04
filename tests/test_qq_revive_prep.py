@@ -98,3 +98,25 @@ class ReviveChecklistTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnvTestRuntimeTests(unittest.TestCase):
+    """.env.test 隔离运行时锚（闭环验证——MS3 收尾批 2026-11-04）。"""
+
+    def test_test_env_loads_stub_not_prod(self):
+        """XIAOJU3_ENV=test 时 _load_env_file 读隔离桩（3999），不触生产 3000。"""
+        import subprocess, sys, json
+        code = (
+            "import os; os.environ['XIAOJU3_ENV']='test'; import xiaoju3;"
+            "print(json.dumps({'url': os.environ.get('ONEBOT_API_URL',''),"
+            " 'tm': os.environ.get('XIAOJU3_TEST_MODE','')}))"
+        )
+        r = subprocess.run([sys.executable, '-c',
+                            'import json;' + code],
+                           capture_output=True, text=True, timeout=30,
+                           cwd=PROJECT_ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out['url'], 'http://127.0.0.1:3999',
+                         '测试进程必须读隔离桩而非生产地址')
+        self.assertEqual(out['tm'], '1')

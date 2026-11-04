@@ -143,3 +143,21 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 
 ### OCR 待命
 下载窗口命令就绪：ollama pull richardyoung/xiaomi-ocr-0（队长批即拉，ocr_local.py 加固版接线就绪）。
+
+
+---
+
+# 主线推进批·env.test 闭环+OCR 探测（11:30-11:38，队长令"按主线推进"）
+
+### 落地
+1. xiaoju3_data/.env.test 桩文件建立（ONEBOT→127.0.0.1:3999 不可达端口+TEST_MODE=1 双保险；已被 xiaoju3_data/ 整目录 ignore 覆盖不入库）——测试隔离从"代码支持"变"物理闭环"。
+2. 运行时验证：XIAOJU3_ENV=test 时 ONEBOT_API_URL=3999（非生产 3000）✅；新增运行时锚 test_test_env_loads_stub_not_prod 固化（9/9 绿）。
+3. OCR 探测：Ollama 服务在线（库内 5 模型：nomic-embed/deepseek-r1:1.5b/qwen2.5×3），xiaomi-ocr-0 缺席——等队长批拉取窗口（不擅自下载数 GB）。
+
+### 回归
+移动端组 168 全绿（7 skip=环境项）；QQ 组 67 全绿。零回归。
+
+### 待办快照
+- OCR 拉取（等批）→ 接线截图意图链 → 三类样图验收
+- 真机矩阵批（雷电分身，等队长窗口）
+- exe 重打收编 prompts 诚实边界（下个版本自然带）
