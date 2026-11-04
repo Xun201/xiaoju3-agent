@@ -357,7 +357,11 @@ class MultiBrainTests(unittest.TestCase):
         self.assertIn("主人最喜欢玩明日方舟啦", sq.call_args[0][0])
 
     def test_send_qq_three_level_receipt(self):
-        """防脑回三级回执：200+retcode==0+message_id 才算真发。"""
+        """防脑回三级回执：200+retcode==0+message_id 才算真发。
+        2026-11-04：显式声明 TEST_MODE=0 + ALLOW_PROACTIVE=1——本锚测的是
+        三级回执判定，不是灭绝令（.env.test 的 0 会物理拦截 send_qq，
+        断言被环境短路；对齐 test_waker_extreme e2 先例）。
+        requests.post 已 mock，无真发风险。"""
         import types
         def _resp(status, body):
             r = types.SimpleNamespace()
@@ -367,7 +371,9 @@ class MultiBrainTests(unittest.TestCase):
             return r
         with patch.dict(os.environ, {"XIAOJU3_OWNER_QQ": "123",
                                      "ONEBOT_API_URL": "http://x",
-                                     "ONEBOT_TOKEN": ""}),              patch("requests.post") as post:
+                                     "ONEBOT_TOKEN": "",
+                                     "XIAOJU3_TEST_MODE": "0",
+                                     "XIAOJU3_ALLOW_PROACTIVE": "1"}),              patch("requests.post") as post:
             # 200 但 retcode!=0：假回执拒绝
             post.return_value = _resp(200, {"retcode": 1, "status": "failed"})
             self.assertFalse(waker.send_qq("hi"))
@@ -832,7 +838,10 @@ class BareTagLeakFixTests(unittest.TestCase):
         self.assertIn("小橘想你呀", out)
 
     def test_send_qq_sanitizes_at_exit(self):
-        """send_qq 出口门实锚：裸标注绝不出网（POST payload 无『表情』）。"""
+        """send_qq 出口门实锚：裸标注绝不出网（POST payload 无『表情』）。
+        2026-11-04：显式声明 TEST_MODE=0 + ALLOW_PROACTIVE=1——本锚测的是
+        出口消毒，不是灭绝令（.env.test 的 0 会物理拦截 send_qq；
+        对齐 test_waker_extreme e2 先例）。requests.post 已 mock，无真发风险。"""
         import types
 
         def _resp():
@@ -843,7 +852,9 @@ class BareTagLeakFixTests(unittest.TestCase):
 
         with patch.dict(os.environ, {"XIAOJU3_OWNER_QQ": "123",
                                      "ONEBOT_API_URL": "http://x",
-                                     "ONEBOT_TOKEN": ""}), \
+                                     "ONEBOT_TOKEN": "",
+                                     "XIAOJU3_TEST_MODE": "0",
+                                     "XIAOJU3_ALLOW_PROACTIVE": "1"}), \
              patch("requests.post", return_value=_resp()) as post:
             self.assertTrue(waker.send_qq("小橘想你呀表情:忙"))
         self.assertNotIn("表情", post.call_args[1]["json"]["message"])

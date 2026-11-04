@@ -14,6 +14,15 @@ import pytest
 import desktop_tools
 import tool_registry
 
+# 2026-11-04：本机环境缺 pyautogui——play_skill 依赖闸先于守卫闸返回
+# "❌ pyautogui 不可用"，守卫类断言不可达。环境类红：skip，不装依赖
+# 不改逻辑（生产冻结包 hiddenimports 含 pyautogui，不受影响）。
+import importlib.util
+_HAS_PYAUTOGUI = importlib.util.find_spec("pyautogui") is not None
+_requires_pyautogui = pytest.mark.skipif(
+    not _HAS_PYAUTOGUI,
+    reason="本机环境缺 pyautogui（依赖闸先于守卫闸）——环境类 skip")
+
 
 @pytest.fixture()
 def tmp_skills(tmp_path, monkeypatch):
@@ -194,6 +203,7 @@ def test_tool_run_skill_missing(tmp_skills):
     assert out.startswith("❌")
 
 
+@_requires_pyautogui
 def test_tool_run_skill_sensitive_abort(tmp_skills, monkeypatch):
     # 合规脱敏 schema v2：步骤只带 proc/whash（无明文标题）
     steps = [{"type": "click", "proc": "keepass.exe", "whash": "abcdef123456",
@@ -209,6 +219,7 @@ def test_tool_run_skill_sensitive_abort(tmp_skills, monkeypatch):
     assert "敏感黑名单" in msg
 
 
+@_requires_pyautogui
 def test_tool_run_skill_window_missing_fail_stop(tmp_skills, monkeypatch):
     steps = [{"type": "click", "proc": "ghostapp.exe", "whash": "deadbeefcafe",
               "locator": [], "rel": [0.5, 0.5], "xy": [1, 1], "delay_ms": 0}]
@@ -220,6 +231,7 @@ def test_tool_run_skill_window_missing_fail_stop(tmp_skills, monkeypatch):
     assert "找不到目标窗口" in msg and "已执行 0/1 步" in msg
 
 
+@_requires_pyautogui
 def test_play_password_target_abort(tmp_skills, monkeypatch):
     steps = [{"type": "click", "window": "记事本", "locator": [
         {"type": "Document", "name": "", "cls": "Notepad", "auto": ""},

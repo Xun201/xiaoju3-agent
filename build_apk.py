@@ -11,6 +11,9 @@
   grep 最新特征码（默认含"配置公网中继"），缺一即中断——绝不 grep 仓库源。
 铁闸三（真实产物渲染）：解包件放临时静态服务器，Chrome headless
   dump-dom 必须命中特征码 + 截图落 _dev/shots/，否则中断。
+铁闸四（三源 SHA，2026-11-04 队长令）：mobile_app.js 与 mobile.css 的
+  根源件=www 副本=assets 副本 三源 SHA256 必须全等，任一漂移即中断
+  （事故：T-02 批漏同步 mobile_app.js 副本，APK 内 JS 版本歧义）。
 
 用法：
   python build_apk.py --verify-apk dist/phone/xiaoju3-phone-vX.apk
@@ -68,6 +71,34 @@ def gate1_sync(overwrite):
         die("闸一：assets 入口与真源漂移（假打包形态）——用 --build 覆盖或手动同步")
     if h2 is not None and h2 != h[0]:
         die("闸一：www 入口与真源漂移——下次 cap sync 会把旧件盖回")
+
+
+def gate4_three_source():
+    """铁闸四：三源 SHA 一致才许打包（mobile_app.js / mobile.css：
+    根源件=www=assets 三份 SHA256 全等，任一漂移即中断）。"""
+    fams = [
+        ("mobile_app.js", os.path.join(ROOT, "mobile_app.js"),
+         [os.path.join(ROOT, "android_app", "www", "mobile_app.js"),
+          os.path.join(ROOT, "android_app", "android", "app", "src", "main",
+                       "assets", "public", "mobile_app.js")]),
+        ("mobile.css", os.path.join(ROOT, "mobile.css"),
+         [os.path.join(ROOT, "android_app", "www", "mobile.css"),
+          os.path.join(ROOT, "android_app", "android", "app", "src", "main",
+                       "assets", "public", "mobile.css")]),
+    ]
+    for name, src, copies in fams:
+        if not os.path.exists(src):
+            die("闸四：根源件缺失 " + src)
+        h0 = sha256(src)
+        print("[闸四] %-14s 根源件 SHA256=%s…" % (name, h0[:16]))
+        for c in copies:
+            if not os.path.exists(c):
+                die("闸四：%s 副本缺失 %s —— 禁止打包" % (name, c))
+            h = sha256(c)
+            print("[闸四] %-14s 副本     SHA256=%s… %s" % (
+                name, h[:16], "（一致）" if h == h0 else "（漂移！）"))
+            if h != h0:
+                die("闸四：%s 三源漂移（%s）—— 先同步副本再打包，禁止交付" % (name, c))
 
 
 def _free_port():
@@ -170,6 +201,7 @@ def do_build(args):
         open(gradle, "w", encoding="utf-8", newline="\n").write(src2)
         print("[build] 版本三件套 → %d / %s" % (args.version_code, args.version_name))
     gate1_sync(overwrite=True)
+    gate4_three_source()
     r = subprocess.run([GRADLEW, "assembleDebug"], cwd=os.path.dirname(GRADLEW),
                        shell=True, capture_output=True, text=True, timeout=900)
     if r.returncode != 0:
@@ -203,6 +235,7 @@ def main():
         print("[PASS] 三道闸全过：" + apk)
     elif args.verify_apk:
         gate1_sync(overwrite=False)
+        gate4_three_source()
         gate2_unpack_check(args.verify_apk, args.marker)
         gate3_render_check(args.verify_apk, args.render_marker or [m for m in args.marker if m in ("mJsErrTrap", "libsodium.js", "jsQR.js", "mobile_app.js", "xj3_network_core.js", "defer")])
         print("[PASS] 三道闸全过：" + args.verify_apk)

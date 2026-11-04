@@ -348,10 +348,10 @@ class BulletproofLayoutAnchors(unittest.TestCase):
         self.assertEqual(html.count('width="24" height="24"'), 4)
 
     def test_visible_version(self):
-        """锚㉛：APP_VERSION 对齐当前包（旧包混淆根灶；v230 批升 v1.2.2.7
-        对齐狐狸图标交付版——版本四段齐全，禁再回落裸三段）。"""
+        """锚㉛：APP_VERSION 对齐当前包（旧包混淆根灶；T-02 批升 v1.2.2.8
+        对齐平板双栏交付版——版本四段齐全，禁再回落裸三段）。"""
         js = _read("mobile_app.js")
-        self.assertIn("var APP_VERSION = 'Mobile v1.2.2.7';", js)
+        self.assertIn("var APP_VERSION = 'Mobile v1.2.2.8';", js)
 
 
 if __name__ == "__main__":
