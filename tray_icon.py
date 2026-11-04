@@ -24,9 +24,16 @@ def start_tray(on_open_console, on_quit, tooltip="小橘3号 正在运行"):
     """启动托盘（幂等）。on_open_console=无参回调（打开/聚焦控制台）；
     on_quit=无参回调（退出全部：置停 launcher 守护循环并清理子进程）。
     两个回调在托盘线程触发——实现方需自管线程安全（本仓两回调均
-    只做置位/开窗，安全）。失败=静默降级（打日志），绝不抛。"""
+    只做置位/开窗，安全）。失败=静默降级（打日志），绝不抛。
+    T-03 批（2026-11-04）：Linux 守卫——pystray GTK 后端在无桌面环境
+    （headless 服务器）会崩，Linux 端直接跳过托盘（CLI/Web 形态无托盘
+    需求；Linux 桌面用户可装 AppIndicator 扩展后再启用）。"""
     global _icon
     if _icon is not None:
+        return
+    import sys
+    if sys.platform != "win32":
+        print("🟢 [tray] Linux 环境：托盘跳过（CLI/Web 形态，T-03 批）")
         return
     try:
         import pystray

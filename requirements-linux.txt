@@ -1,0 +1,40 @@
+# 小橘3号（xiaoju3-agent）Linux x86_64 依赖清单（T-03 批 2026-11-04）
+# 与 requirements.txt 的差异：
+#   ① 剔除 wmi（Windows WMI 温度专用；Linux 走 /sys/class/thermal）
+#   ② 剔除 pywebview 标配（桌面壳为可选：`pip install pywebview` + 系统
+#      GTK3 库；headless/CLI 形态零 GUI 依赖）
+#   ③ 其余与主清单一致（edge-tts 保留主链——纯 Python 网络 TTS，Linux 无障碍；
+#      espeak-ng 为系统级离线兜底，走 apt 不走 pip，可选）
+#
+# 安装：python3 -m pip install -r requirements-linux.txt
+# 香橙派（ARM64/Py3.8）请用 requirements-py38.txt（另含降级组合）
+
+# Web 后端
+Flask==3.1.3
+flask-cors==6.0.5
+
+# 系统监控（仪表盘 /api/status；Linux 温度走 /sys/class/thermal）
+psutil==7.2.2
+
+# HTTP 客户端（Ollama / DeepSeek / Home Assistant / 联网搜索）
+requests==2.34.2
+
+# 联网搜索 HTML 解析
+beautifulsoup4==4.15.0
+
+# 无头浏览器（/genLog 深度分享页抓取；缺内核时优雅降级；
+# Linux 需 `python -m playwright install chromium` 另装内核）
+playwright==1.63.0
+
+# 阿里云百炼视觉模型 SDK
+openai==3.22.1
+
+# Edge-TTS 人类少女音（主链保留：纯 Python 网络服务，Linux 完整支持）
+edge-tts==7.2.8
+
+# GPU 温度（pynvml；无 NVIDIA 环境下延迟导入不炸）
+pynvml
+
+# 隧道守护客户端（WSS+加密面；未启用时不 import）
+aiohttp==3.14.3
+PyNaCl==1.6.2

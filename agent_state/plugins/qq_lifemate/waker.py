@@ -943,24 +943,39 @@ _WAKER_LOCK_PATH = None   # 领袖锁句柄（进程退出 OS 自动释放）
 
 
 def _acquire_waker_leadership():
-    """跨进程文件锁领袖选举（msvcrt.locking）：True=本进程当选。
-    锁文件=插件目录 ../waker.lock（agent_state/ 下）；同机多实例只有
-    一个能持锁跑循环，其余让位（重复唤醒的进程级根治）。"""
+    """跨进程文件锁领袖选举（Windows=msvcrt.locking / Linux=fcntl.flock）：
+    True=本进程当选。锁文件=插件目录 ../waker.lock（agent_state/ 下）；同机
+    多实例只有一个能持锁跑循环，其余让位（重复唤醒的进程级根治）。
+    T-03 批（2026-11-04）：补 fcntl 分支——Linux 端 msvcrt 缺席走
+    flock(LOCK_EX|LOCK_NB)，语义等价（独占非阻塞）。"""
+    global _WAKER_LOCK_PATH
+    lock_path = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "waker.lock")
+    fh = open(lock_path, "a+")
     try:
-        import msvcrt
-        global _WAKER_LOCK_PATH
-        lock_path = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "waker.lock")
-        fh = open(lock_path, "a+")
-        try:
-            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            fh.close()
-            return False   # 已被其他进程持锁
+        import sys
+        if sys.platform == "win32":
+            import msvcrt
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                fh.close()
+                return False
+        else:
+            import fcntl
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                fh.close()
+                return False
         _WAKER_LOCK_PATH = fh   # 保持在册不 close——close 即释放锁
         return True
     except Exception as e:
-        # 锁机制异常（非 Windows/权限）：保守放行（env 双闸+落盘熔断仍在）
+        # 锁机制异常（权限/文件系统）：保守放行（env 双闸+落盘熔断仍在）
+        try:
+            fh.close()
+        except Exception:
+            pass
         print(f"⚠️ [qq_lifemate] 领袖选举异常（保守放行）: {e}")
         return True
 

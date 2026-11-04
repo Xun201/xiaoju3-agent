@@ -880,3 +880,52 @@ body[data-caps='l0'] [data-needs-server] { opacity: 0.45; }
  * （data-caps-cloud='off'，由 /api/capabilities 驱动）时置灰+禁点。
  * 与 needs-server 正交：needs-server 看 PC 探活，needs-cloud 看中继能力。 */
 body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: none; }
+
+
+/* ==================== T-01 平板响应式（Project: Everywhere 2026-11-04 批准稿） ====================
+ * 断点：768px（平板竖屏双栏）/ 1024px（平板横屏三列网格）——Tailwind md/lg 口径。
+ * 设计原则：mobile-first（基础=手机单列，min-width 渐进增强）；
+ * 平板侧栏=现有 modal 抽屉 #mDrawer 原结构转常驻（非新建组件）：
+ *   ≥768px scrim 永久隐藏、抽屉落位、宽度定 300px；
+ *   aria-modal/焦点逻辑由 mobile_app.js 平板分支处理（本 CSS 只管视觉层）。
+ * 对话主区 720px 限宽（10 寸屏全宽聊天流稀烂——业界聊天惯例）。 */
+
+@media (min-width: 768px) {
+    /* ① 抽屉转常驻侧栏：遮罩永隐 + 定位落格 */
+    .drawer-scrim { display: none !important; }
+    #mApp.app { flex-direction: row; }
+    #mDrawer.drawer {
+        position: static;
+        transform: none;
+        width: 300px;
+        flex-shrink: 0;
+        box-shadow: none;
+        border-right: 1px solid var(--border);
+        padding-top: 0;
+    }
+    /* 主列（topbar+stream-wrap+composer 直接子级整体）限宽居中——
+     * 无 app-main 包裹层，用直接子级组合器圈定主列（不新增 DOM，评审最小改动原则） */
+    #mApp.app > .topbar,
+    #mApp.app > .stream-wrap,
+    #mApp.app > .composer { max-width: 720px; margin-left: auto; margin-right: auto; width: 100%; }
+
+    /* ② 面板网格化：待办分组两列 */
+    .todo-items { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    /* 快捷指令三列（基础两列→三列） */
+    .quick-grid { grid-template-columns: repeat(3, 1fr); }
+    /* 全屏面板（待办/快捷/设置/关于）限宽居中 */
+    #mPanel.panel { max-width: 760px; margin: 0 auto; }
+
+    /* ③ 触控目标校验：侧栏/面板条目 ≥44px */
+    .drawer-head, .panel-card { min-height: 44px; }
+}
+
+@media (min-width: 1024px) {
+    /* 横屏大板：待办三列 + 快捷四列 + 侧栏加宽 */
+    .todo-items { grid-template-columns: repeat(3, 1fr); }
+    .quick-grid { grid-template-columns: repeat(4, 1fr); }
+    #mDrawer.drawer { width: 320px; }
+    #mApp.app > .topbar,
+    #mApp.app > .stream-wrap,
+    #mApp.app > .composer { max-width: 800px; }
+}

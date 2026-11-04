@@ -31,9 +31,15 @@ _DPI_DONE = False
 def _ensure_dpi_awareness():
     """进程级 Per-Monitor-V2 感知（物理像素口径）。进程内一次生效，重复
     调用报错吞掉；Win7 无 shcore 回退 SetProcessDPIAware（系统级缩放口径，
-    单屏够用）。"""
+    单屏够用）。
+    T-03 批（2026-11-04）：非 Windows 守卫——ctypes.windll 仅 Windows 存在，
+    Linux 直接标记完成跳过（X11 无 DPI 感知声明语义）。"""
     global _DPI_DONE
     if _DPI_DONE:
+        return
+    import sys
+    if sys.platform != "win32":
+        _DPI_DONE = True
         return
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)   # PER_MONITOR_DPI_AWARE
@@ -46,7 +52,18 @@ def _ensure_dpi_awareness():
 
 
 def _virtual_screen_box():
-    """虚拟屏原点+尺寸（物理像素）：SM_XVIRTUALSCREEN=76/77/78/79。"""
+    """虚拟屏原点+尺寸（物理像素）：SM_XVIRTUALSCREEN=76/77/78/79。
+    T-03 批：非 Windows 回 (0,0)+PIL 探测尺寸（X11 无 GetSystemMetrics）。"""
+    import sys
+    if sys.platform != "win32":
+        try:
+            from PIL import ImageGrab
+            img = ImageGrab.grab()
+            size = (0, 0, img.width, img.height)
+            img.close()
+            return size
+        except Exception:
+            return 0, 0, 0, 0
     user32 = ctypes.windll.user32
     vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
     vw, vh = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
