@@ -126,3 +126,20 @@ prompts.py 诚实边界在冻结包 xiaoju3.exe 内建部分不生效（exe 未�
 
 ### 回滚
 waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 备份。
+
+
+---
+
+# 双端同天战役收官（11:27-11:30，队长双击 exe 拉起生产）
+
+### 终验快照（全部实抓）
+- 三进程：xiaoju3.exe 11348/32004/30236 全在线（队长双击拉起，脱离沙箱作业对象）。
+- 5003 health：{"status":"ok"} ✅；3000 get_login_info：QQ 1706205831「小橘3号」在线 ✅。
+- 生产日志（dashboard_live_20261104_112717.log）：零 ERROR/零 Traceback，API 全 200 正常服务。
+- zcode MCP 陪跑进程此前被仓库版停止脚本误杀（按目录过滤误伤），本批验证走 Bash 直连完成；zcode 通道下次会话自愈。
+
+### 战役收官宣告
+2026-11-04「双端同天」：移动端 v1.2.2.7 狐狸图标封板（队长真机验收过）+ QQ 赛博生命体复活（Waker 解冻+20模板+诚实边界+全套熔断防线在线）。当日推送 9 笔 commit（a9e0c73→8bcbe8e）。
+
+### OCR 待命
+下载窗口命令就绪：ollama pull richardyoung/xiaomi-ocr-0（队长批即拉，ocr_local.py 加固版接线就绪）。
