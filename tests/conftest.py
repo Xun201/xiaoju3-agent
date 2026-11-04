@@ -25,6 +25,7 @@ os.environ["XIAOJU3_QQ_CLOUD_TAKEOVER"] = "0"
 os.environ.setdefault("XIAOJU3_SUMMARY_FACTS_ENABLED", "0")
 os.environ.setdefault("XIAOJU3_QQ_SAFE_MODE", "0")   # 保命模式测试态关——日限计数器跨测试累积会静默吞掉全部 QQ 消息
 os.environ["XIAOJU3_TEST_MODE"] = "1"   # 🔴 M2.11.11 P0 事故锁：QQ 单测真发生产 NapCat（00:34 事故）——waker/express 物理断发
+os.environ["XIAOJU3_ENV"] = "test"      # 🔴 MS3 隔离批（2026-11-04）：xiaoju3._load_env_file 优先读 .env.test——测试进程不再吸入生产 ONEBOT_API_URL/令牌（架构级根因修复，TEST_MODE 哨兵之上再加一层物理隔离）
 
 
 @pytest.fixture(autouse=True)

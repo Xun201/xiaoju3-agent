@@ -73,3 +73,29 @@ G1 L0×official 小条在场+caps 静默降级 ｜ G2/G4 lan_only 小条不画 �
 ### 未做/挂账（真机批等队长窗口）
 - 真机矩阵（雷电分身 emulator-5556 实拍 6+1 格+自签证书预检 openssl SHA256 比对）。
 - IAB 实拍验收；全仓 ZCode 环境复验（test_launch_bats wsl 黑名单+141 环境差异项）。
+
+---
+
+# MS3 QQ 复活前置批+OCR 加固批（10:45-11:00，队长晨令全速推进）
+
+### 拍板
+立宪文档批先行推送（baec802）；MS3 四件套+OCR 超时/重试加固全自主推进；大模型拉取不批（等窗口）。
+
+### 六刀落地
+1. .env.test 隔离（xiaoju3.py _load_env_file）：XIAOJU3_ENV=test → 优先读 xiaoju3_data/.env.test——11-03 00:34 测试穿透生产事故的根因层修复（测试进程 import 即吸入生产 ONEBOT_API_URL 的架构隐患），生产零影响（无该 env=原行为）。
+2. conftest.py 常驻哨兵 XIAOJU3_ENV=test（与 TEST_MODE=1 双层物理隔离）。
+3. Waker FALLBACK_TEMPLATES 8→20 条（16+ 队长令）：+12 语义变体（撒娇/晚安/梦到主人/吃饭/新梗/天气/熬夜心疼/惦记/分享/尾巴毛/闹脾气/攒话），全部 80 字内+scene_hint 占位+人称安全。
+4. 社牛×诚实边界写进 QQ_CLOUD_SYSTEM 与 _WAKE_PROMPT 双落点：「聊天可以社牛，事实必须老实」——社牛只管社交氛围（寒暄/接梗/好奇），事实断言不确定仍须如实，修复原 prompt「绝不说不太确定」与诚实红线的自相矛盾。
+5. QQ复活checklist_v1.md 固化（_dev/docs/）：第 0 步硬闸在场确认（三进程 health+_stranger_hazard_gate 装载+生产插件 cp）→第 1 步队长登录→第 2 步 3000 探活→第 3 步积压排空（独立董事增补，防复活洪水）→第 4 步被动回复单验→第 5 步 Waker 解冻三前置。含回滚方案。
+6. ocr_local.py 加固五件：分级超时（探测 3s/推理 30s）、空回复 1 次退避重试、>8MB 大图前置拒绝、>2 万字符幻觉护栏、threading 单飞闸（防并发排队超时雪球）。
+
+### 验证证据
+- 新锚 tests/test_qq_revive_prep.py 8 锚全绿（env 隔离分支/conftest 哨兵/模板数≥16/占位齐全/80 字红线/边界双落点/checklist 在场含两增补步）。
+- 敏感面 55/55 全绿（express 熔断 20+waker 社交/防复读+MS3 8+OCR 7+死锁回归 8）。
+- 本环境补装 requests 后 141 环境差异项中 waker/prompts 链已可本地验证（其余仍挂账 ZCode 环境）。
+
+### QQ 复活硬前置清单（答队长问）
+① 队长 QQ 登录窗口（物理动作，唯一卡点）② 3000 探活通过 ③ 积压排空确认 ④ .env.test 建文件（测试号令牌，需队长提供或授权生成）⑤ Waker 解冻=单独批三前置（队长明示+Mock 全链+秘书审查）。
+
+### 回滚
+waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 备份。

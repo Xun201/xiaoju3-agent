@@ -142,9 +142,18 @@ def _load_env_file(path=None):
       存在时回退读取并打印一次性迁移提示；
     - 加固：utf-8-sig（容忍记事本保存的 BOM）、跳过 "export " 前缀、
       键值两侧空白与成对引号剥除。
+    - MS3 测试隔离（2026-11-04 队长批 .env.test 批）：XIAOJU3_ENV=test 时
+      优先读 xiaoju3_data/.env.test（测试专用 ONEBOT_API_URL/令牌，指向
+      测试号 NapCat 或不可达桩地址）——11-03 00:34 测试穿透生产事故的
+      根因层修复：测试进程 import xiaoju3 即吸入生产 env 的架构隐患。
+      生产不受影响（无该环境变量=原行为）。
     """
     if path is None:
-        if os.path.exists(ENV_FILE):
+        env_mode = os.environ.get("XIAOJU3_ENV", "").strip().lower()
+        test_env = os.path.join(os.path.dirname(ENV_FILE), ".env.test")
+        if env_mode == "test" and os.path.exists(test_env):
+            path = test_env
+        elif os.path.exists(ENV_FILE):
             path = ENV_FILE
         elif os.path.exists(_LEGACY_ENV_FILE):
             path = _LEGACY_ENV_FILE
