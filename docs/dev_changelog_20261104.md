@@ -232,3 +232,40 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 ## 遗留
 - 真机矩阵：分身在线但 adb daemon 间歇回收，改批处理模式待跑。
 - A 文本样图超时：待 warmup+真实截图重测。
+
+
+---
+
+# 🔴 打包部署事故与回滚（12:41-12:50，队长双击弹 DLL 错）
+
+## 事故链（如实全录）
+1. 队长双击新 exe 报"Failed to load Python DLL _internal/python313.dll"。
+2. 根因一（部署层）：新构建是 onedir 形态（exe+_internal 依赖包），我只拷了顶层 exe——光杆 exe 找旧 _internal，且生产旧 _internal 的 python313.dll 竟缺席（363M 目录里无此 DLL，疑历史清理误删）→ 双层错位必炸。
+3. 根因二（更深层，致命）：我的沙箱 Python 3.13 环境缺 pywebview/playwright 等全套生产依赖——52M 残缺包（旧完整包 363M）。补测实锤：换完整部署后报"未检测到 pywebview"。
+4. build_exe.bat 裸用 python 吃 PATH——沙箱 3.13 抢跑是系统性风险。
+
+## 处置
+- 回滚（队长批的第 3 步预案）：_internal 整目录换回备份（.bak-20261104-onedirswap 363M 完整版）+exe 恢复 .old-20261104-pretray → **15 秒存活验证+dashboard 全 200，生产恢复正常**。
+- 残缺 52M 包隔离至 dist/_internal.broken52m（不删，留证）。
+- 重打方案：PATH 前置 C:/Python314（ZCode 完整依赖环境，pystray 已补装）→ build_exe.bat 全量重跑中（产物应含 python314.dll+300M 级）。
+
+## 铁律沉淀（今天第二枚同型教训）
+**跨环境部署三查**：①查打包环境=生产环境同源（python 版本+依赖清单 diff）②查产物形态（onedir 必整目录部署，禁光杆 exe）③查体量基线（52M vs 363M=8 倍差一眼假）。与晨间"熔断内存账本跨进程"同根：**状态/环境耦合点必须显式验证，不能靠"应该一样"。**
+
+
+---
+
+# 🏁 v2.3.0 正式发版批（13:08-13:25，队长"全权收尾直接发版"）
+
+## 发版内容
+托盘（右键退出+双击开控制台）+ P0三连根治 + OCR全链（预热5.6s完成）+ warmup冻结态in-process修正 + 狐狸ico（前景层bbox裁切+7尺寸梯度）+ 手机版关于页v1.2.2.7对齐。
+
+## 死命令校验闭环（verify_build_artifacts.py v3，已入构建流程）
+①版本：VS_FIXEDFILEINFO 数值口径 2.3.0.0==2.3.0 ✅ ②图标：ExtractIconEx 真身 32x32 彩色位图 ✅ ③形态：_internal 356MB+python314.dll ✅。dist 位与生产位双验通过（PROD-VERIFY=0）。
+三坑在案：ctypes 64位HMODULE溢出/IS_INTRESOURCE语义/FindResourceFromModule不存在——终选稳定通道。
+
+## 生产终验（v2.3.0 真跑 15 秒）
+托盘✅（图标就绪日志含 _MEIPASS 路径）+ 预热✅（5.6s 完成）+ 启动链全绿。生产部署=整目录切换（exe+356M internal），旧版 5 个备份保留可回滚。
+
+## 提交
+740b34c（发版批代码）+ 55cf323（手机版版本号）已推。setup xiaoju3-2.3.0-setup.exe 已入交付中心/安装包/。
