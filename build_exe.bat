@@ -48,16 +48,14 @@ if not exist dist\xiaoju3\xiaoju3.exe (
     exit /b 1
 )
 
-echo [3.5/5] bs4 验包闸（2026-11-04 生产 P1：构建 venv 缺包时 PyInstaller
-echo         静默跳过 hiddenimports——生产 _internal 无 bs4，联网搜索全程降级。
-echo         铁律：以后打生产包必须验 bs4 在不在，缺=构建失败）...
-if not exist "dist\xiaoju3\_internal\bs4" (
-    echo [FAIL] 产物 _internal 缺 bs4——构建环境未装 beautifulsoup4 或打包漏收。
-    echo        修复：pip install beautifulsoup4 后重建。禁止交付降级包。
+echo [3.5/5] bs4 verify gate (2026-11-04): bs4 is pure-python - it lives in
+echo         the PYZ archive inside the exe, NOT in _internal dir. Always
+echo         verify via PYZ, never via directory listing.
+python check_pyz_bs4.py dist\xiaoju3\xiaoju3.exe
+if errorlevel 1 (
     endlocal
     exit /b 1
 )
-echo     bs4 在包，PASS。
 
 echo [4/5] exe 产物报告...
 for %%I in (dist\xiaoju3\xiaoju3.exe) do (

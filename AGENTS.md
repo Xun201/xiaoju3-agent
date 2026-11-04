@@ -261,9 +261,11 @@
 
 ## 📦 生产打包验包铁律（2026-11-04 老板令，P1 事故固化）
 
-- **以后打生产包（build_exe.bat / PyInstaller）必须验 bs4 在不在**：构建 venv 缺包时
-  PyInstaller 会**静默跳过** hiddenimports（spec 列了也白列）——2026-11-04 实锤生产
-  `_internal` 无 bs4，生产联网搜索全程"❌ 暂不可用"降级。现 build_exe.bat 已焊
-  [3.5/5] bs4 验包闸：产物 `_internal\bs4` 缺失=构建失败禁止交付。
-- 同类坑通用化：任何 hiddenimports 依赖，装进 spec ≠ 进包——**构建前 venv 必须装齐，
-  构建后必须验包**。
+- **以后打生产包（build_exe.bat / PyInstaller）必须验 bs4 在不在**。2026-11-04 验包
+  机制实锤：bs4 是纯 Python 包，打进 exe 内嵌 **PYZ 归档**，**不落 _internal 目录**
+  ——查目录永远查不到（当日误报"生产缺 bs4"即此坑：只盘目录没开 PYZ 验尸）。
+  正确姿势：`python check_pyz_bs4.py dist\xiaoju3\xiaoju3.exe`（开 CArchive→PYZ
+  数 bs4 模块），build_exe.bat [3.5/5] 闸已焊死，缺=构建失败禁止交付。
+- 同类坑通用化：任何 hiddenimports 依赖，装进 spec ≠ 进包——**构建前构建 venv 必须装齐，
+  构建后必须开 PYZ 验包**；另注意生产级全量构建用 C://Python314（用户级 site 含
+  playwright/yt_dlp/pandas 全家桶），WorkBuddy 自带 Python 构建会缺 collect_all 大件。
