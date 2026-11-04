@@ -643,22 +643,37 @@ class XiaojuLauncher:
     def _start_ocr_warmup_safe(self):
         """OCR 模型预热（冲刺批 2026-11-04：冷启动 30s→热态 0.4s）。
         后台线程跑（冷加载最长达 90s，绝不阻塞启动链）；失败静默——
-        预热是优化不是依赖。"""
+        预热是优化不是依赖。
+        🔴 冻结包修正（v2.3.0 发版批）：frozen 下 sys.executable=xiaoju3.exe
+        自身——旧 subprocess 形态会把 exe 当 python 跑=复活整套 app！
+        frozen 改 in-process importlib 直挂 warmup()；源码态保持 subprocess。"""
         try:
             import threading
 
             def _warm():
                 try:
-                    import subprocess, sys, os
+                    import sys, os
                     warm = os.path.join(os.path.dirname(
                         os.path.dirname(os.path.abspath(__file__))),
                         "_dev", "ocr_warmup.py")
-                    if os.path.isfile(warm):
+                    if not os.path.isfile(warm):
+                        return
+                    if getattr(sys, "frozen", False):
+                        # 冻结态：进程内加载模块并调 warmup()（脚本有
+                        # __main__ 守卫，import 零副作用）
+                        import importlib.util
+                        spec = importlib.util.spec_from_file_location(
+                            "xj3_ocr_warmup", warm)
+                        mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(mod)
+                        mod.warmup()
+                    else:
+                        import subprocess
                         subprocess.run([sys.executable, warm],
                                        timeout=120,
                                        stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL)
-                        print("🟢 [ocr-warmup] 预热线程完成")
+                    print("🟢 [ocr-warmup] 预热线程完成")
                 except Exception as e:
                     print(f"⚠️ [ocr-warmup] 预热异常（不影响主流程）: {e}")
             threading.Thread(target=_warm, daemon=True,

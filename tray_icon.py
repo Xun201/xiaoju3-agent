@@ -78,6 +78,17 @@ def _icon_path():
     cand.append(r"F:\XUNandxiaoju3\assets\xiaoju3.ico")
     for p in cand:
         if p and os.path.isfile(p):
+            try:
+                # 死命令批防呆：ico 必须含 32px 梯度（托盘主用尺寸）
+                from PIL import Image
+                with Image.open(p) as im:
+                    sizes = getattr(im, 'info', {}).get('sizes') or []
+                if sizes and (32, 32) not in sizes:
+                    print(f"⚠️ [tray] ico 缺 32px 梯度（{sizes[:3]}…）——继续用但建议重生成")
+                else:
+                    print(f"🟢 [tray] 图标就绪: {p}")
+            except Exception:
+                pass
             return p
     return None
 

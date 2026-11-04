@@ -79,11 +79,33 @@ def write_version_info(version):
 
 
 def make_icon():
-    """生成 assets/xiaoju3.ico：源图方形中心裁切 → 256px → 圆角透明 →
-    多尺寸（16/32/48/64/128/256）。现素材 JPG 字节占位无 alpha，圆角外
-    走透明兜底；真透明 PNG 落地后重跑即换。"""
-    from PIL import Image, ImageDraw
+    """生成 assets/xiaoju3.ico（死命令批 2026-11-04：源换 mipmap 狐狸前景层
+    ——真机 v1.2.2.7 验收过的无气泡立绘，替代旧 pet/normal_half 占位图）：
+    alpha bbox 裁本体（丢 adaptive 白护栏）→ 中心方形 → 6% 边距 → 多尺寸
+    （16/24/32/48/64/128/256）。源缺席时回退旧路径（构建不炸）。"""
+    from PIL import Image
 
+    fg = os.path.join(HERE, "android_app", "android", "app", "src",
+                      "main", "res", "mipmap-xxxhdpi",
+                      "ic_launcher_foreground.png")
+    out = os.path.join(HERE, "assets", "xiaoju3.ico")
+    if os.path.isfile(fg):
+        img = Image.open(fg).convert("RGBA")
+        bbox = img.split()[3].getbbox()
+        box = img.crop(bbox)
+        side = min(box.size)
+        left = (box.width - side) // 2
+        top = (box.height - side) // 2
+        sq = box.crop((left, top, left + side, top + side))
+        pad = int(side * 0.06)
+        canvas = Image.new("RGBA", (side + pad * 2, side + pad * 2),
+                           (0, 0, 0, 0))
+        canvas.paste(sq, (pad, pad))
+        canvas.save(out, sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
+                                (64, 64), (128, 128), (256, 256)])
+        return out
+    # 回退：旧占位源（前景层缺席时不炸构建）
+    from PIL import ImageDraw
     src = Image.open(os.path.join(HERE, "assets", "pet",
                                   "normal_half.png")).convert("RGB")
     side = min(src.size)
@@ -95,7 +117,6 @@ def make_icon():
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, 255, 255), radius=48,
                                            fill=255)
     square.putalpha(mask)
-    out = os.path.join(HERE, "assets", "xiaoju3.ico")
     square.save(out, sizes=[(16, 16), (32, 32), (48, 48), (64, 64),
                             (128, 128), (256, 256)])
     return out

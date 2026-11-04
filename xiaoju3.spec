@@ -51,6 +51,10 @@ pathex=[],
 binaries=pw_binaries + ytdlp_binaries,
 datas=[
     ('assets', 'assets'),              # 桌宠素材（pet/normal_half|full）+ ASSETS.md
+    # OCR 预热双件（v2.3.0 发版批）：launcher 冻结态 importlib 挂载（不进
+    # PYZ——data 落 _MEIPASS，spec_from_file_location 直读）
+    ('_dev/ocr_warmup.py', '_dev'),
+    ('_dev/ocr_local.py', '_dev'),
     ('index.html', '.'),               # 前端三件套（dashboard 从资源根直读）
     ('xj3_network_core.js', '.'),      # 双端共享网络核心（排雷批唯一实现）
     ('console.js', '.'),
@@ -80,6 +84,9 @@ datas=[
         #    兜底（ctypes 系统库零收录负担），图标 assets/xiaoju3.ico 已在 datas）──
         'tray_icon',
         'pystray',
+        # ── OCR 预热（v2.3.0 发版批）：launcher 冻结态经 importlib 挂载
+        #    warmup——脚本与 ocr_local 模块以 data 形态随包（_dev/ocr_*.py），
+        #    spec datas 段已含（见 datas 清单 _dev 条目）──
         # ── yt-dlp（#351 video_ingest 插件依赖，collect_all 全子模块）──
         'yt_dlp',
         # ── pypdf（UI 三期上传/知识摄取 PDF 解析：doc_ingest._extract_text
