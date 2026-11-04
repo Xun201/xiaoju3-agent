@@ -905,6 +905,39 @@ body[data-caps='l0'] [data-needs-server] { opacity: 0.45; }
  * （data-caps-cloud='off'，由 /api/capabilities 驱动）时置灰+禁点。
  * 与 needs-server 正交：needs-server 看 PC 探活，needs-cloud 看中继能力。 */
 body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: none; }
+
+
+/* ==================== T-01 平板响应式（Project: Everywhere 2026-11-04） ====================
+ * 768/1024 双档：#mDrawer 抽屉转常驻侧栏（scrim 永隐）、主列限宽 720/800、
+ * 待办 2→3 列、快捷 3→4 列。mobile-first：<768 零改动。 */
+@media (min-width: 768px) {
+    .drawer-scrim { display: none !important; }
+    #mApp.app { flex-direction: row; }
+    #mDrawer.drawer {
+        position: static;
+        transform: none;
+        width: 300px;
+        flex-shrink: 0;
+        box-shadow: none;
+        border-right: 1px solid var(--border);
+        padding-top: 0;
+    }
+    #mApp.app > .topbar,
+    #mApp.app > .stream-wrap,
+    #mApp.app > .composer { max-width: 720px; margin-left: auto; margin-right: auto; width: 100%; }
+    .todo-items { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .quick-grid { grid-template-columns: repeat(3, 1fr); }
+    #mPanel.panel { max-width: 760px; margin: 0 auto; }
+    .drawer-head, .panel-card { min-height: 44px; }
+}
+@media (min-width: 1024px) {
+    .todo-items { grid-template-columns: repeat(3, 1fr); }
+    .quick-grid { grid-template-columns: repeat(4, 1fr); }
+    #mDrawer.drawer { width: 320px; }
+    #mApp.app > .topbar,
+    #mApp.app > .stream-wrap,
+    #mApp.app > .composer { max-width: 800px; }
+}
 </style>
     <script>
 

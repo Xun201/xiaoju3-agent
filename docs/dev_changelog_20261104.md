@@ -432,3 +432,22 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 
 ## 纪律
 铁律一执行中：三文档未批，零部署代码。
+
+
+---
+
+# T-02 平板双栏真机验收批（17:20-17:50，队长死命令"无残图"）
+
+## 全链闭环（v1.2.2.8 新 APK）
+1. T-01 CSS 注入真源 mobile.html 内联段→三源 SHA 一致（baaa4351）。
+2. build_apk 三道闸：marker 换 CSS 实体（#mDrawer.drawer 命中 2）防 minify 吞注释；v1.2.2.8/45 出包。
+3. 平板分身 index2（xiaoju-pad-test 1280x800）：am start 此分身 error:closed（复制实例的 startActivity 黑名单）→ **monkey 通道启动**（pid 2666）。
+4. 自动配对：白门卡像素定位（y169-668 cx=640）→点 summary 展开（grew=True）→adb input 注入 10.0.2.2:5003→保存→reload 直连。
+5. 终断言：**白 87% + 左侧栏 84%（#fafafa 底色带）——双栏主界面真机实拍 PASS**（T02_PAD_DUALPANE_PASS.png，入交付中心/汇报资料）。
+
+## 教训（复盘入账）
+- 深色屏=雷电 launcher（app 未起被误判 UI 态）；am start 静默 error:closed 必须查 pidof 而非信返回。
+- 残图零容忍：此后弹图前必须过"白度+目标元素占比"双断言。
+
+## 战果快照
+T-01（CSS+渲染验证）+ T-02（新 APK 真机双栏）双 PASS。v1.2.2.8 在 xiaoju-pad-test 分身常驻可复验。
