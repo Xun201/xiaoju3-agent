@@ -1143,7 +1143,12 @@ def main(argv=None):
     window = webview.create_window(WINDOW_TITLE, html=PLACEHOLDER_HTML,
                                    width=WINDOW_WIDTH, height=WINDOW_HEIGHT,
                                    js_api=bridge,
-                                   background_color="#f4f6f9")
+                                   background_color="#f4f6f9",
+                                   text_select=True)   # [批24] 放行原生文本选择
+                                   # ——老板真机实锤"聊天记录选不中/右键无菜单"：
+                                   # pywebview 6.x text_select 缺省 False 会注入
+                                   # user-select:none（CSS 侧放开被它压住），
+                                   # True 后消息气泡可选中，右键出原生菜单
     # 🧯 v2.3.4：主窗句柄交给监督线程——旧版 backend_state 里从没有
     # "window"，_request_window_close 恒空转，托盘退出后窗口变植物人。
     backend_state["window"] = window

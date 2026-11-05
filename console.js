@@ -5123,20 +5123,19 @@ var qrcode = function() {
         input.value = '';
         if (window.__xj3SyncSendBtn) window.__xj3SyncSendBtn();   // 清空后同步回灰（Bug①）
 
-        const loadingMsg = document.createElement('div');
-        loadingMsg.className = 'message bot-message';
-        loadingMsg.style.color = '#9fb0d9';
-        loadingMsg.textContent = '小橘3号正在思考... 🧠';
+        // [UX 对标 DeepSeek 2026-11-05 批24] 独立加载胶囊退役——发送瞬间
+        // 由 sendMessageStream 直接挂 think-live 骨架卡（标签行含状态轮换
+        // 文案，与首个 think 增量无缝接管），消灭"胶囊→思考块"的两段式
+        // 闪烁。loadingMsg 变量保留恒 null：legacy 回退与 abort 清理路径
+        // 的形参契约不变（测试锚 test_chat_stream:284/287/316 同形态）。
+        const loadingMsg = null;
         const history = document.getElementById('chat-history');
-        history.appendChild(loadingMsg);
         history.scrollTop = history.scrollHeight;
 
-        // 动态轮换：每 900ms 换一条状态文案（初始文案先展示一个周期再轮换）
+        // 动态轮换退役随胶囊：状态文案由 think-live 标签行轮换（见
+        // ensureThinkCard 内 rotateTimer）。
         let statusIdx = 0;
-        const rotateTimer = setInterval(() => {
-            loadingMsg.textContent = THINKING_STATUS[statusIdx % THINKING_STATUS.length];
-            statusIdx += 1;
-        }, THINKING_ROTATE_MS);
+        const rotateTimer = setInterval(() => { statusIdx += 1; }, THINKING_ROTATE_MS);
         __xj3Generating = true;
         __xj3AbortSkip = false;
         window.sendMessage.__force = false;
@@ -5193,7 +5192,19 @@ var qrcode = function() {
         function ensureThinkCard() {
             if (thinkCard) return;
             clearInterval(rotateTimer);
-            if (loadingMsg.parentNode) loadingMsg.parentNode.removeChild(loadingMsg);
+            if (loadingMsg && loadingMsg.parentNode) loadingMsg.parentNode.removeChild(loadingMsg);
+            // [批24] 骨架期标签行轮换状态文案（对标 DeepSeek：等待期也有
+            // 活性反馈，不再是死的"小橘正在思考…"）——rotateTimer 在本函数
+            // 首行被 clear，这里重建为标签行专用轮换；首个 think 增量到达
+            // 时（renderThinkProgressive 摘 waiting 态）一并 clear。
+            let _rotIdx = 0;
+            rotateTimer = setInterval(function () {
+                const st = thinkCard && thinkCard.querySelector('.think-live-label');
+                if (st && thinkCard.classList.contains('think-live-waiting')) {
+                    st.textContent = '🧠 ' + THINKING_STATUS[_rotIdx % THINKING_STATUS.length];
+                    _rotIdx += 1;
+                }
+            }, THINKING_ROTATE_MS);
             // 直出思维流（2026-10-22 二轮拍板：废弃折叠卡，对标 DeepSeek）：
             // 🧠 标签行 + 灰色小号思考行直接外冒，无箭头无折叠无二次点击
             thinkCard = document.createElement('div');
@@ -5225,6 +5236,7 @@ var qrcode = function() {
             // 无缝接管（首字零等待配套）：首段真文本到达——摘呼吸态+清骨架线
             if (thinkCard.classList.contains('think-live-waiting')) {
                 thinkCard.classList.remove('think-live-waiting');
+                clearInterval(rotateTimer);   // [批24] 首个 think 增量到达，状态轮换退役
                 thinkBodyEl.querySelectorAll('.think-skeleton-line').forEach(function (el) {
                     el.remove();
                 });
@@ -5255,7 +5267,7 @@ var qrcode = function() {
         function ensureAnswerEl() {
             if (answerEl) return;
             clearInterval(rotateTimer);
-            if (loadingMsg.parentNode) loadingMsg.parentNode.removeChild(loadingMsg);
+            if (loadingMsg && loadingMsg.parentNode) loadingMsg.parentNode.removeChild(loadingMsg);
             answerEl = document.createElement('div');
             answerEl.className = 'message bot-message';
             const bubble = document.createElement('div');
@@ -5275,13 +5287,31 @@ var qrcode = function() {
                 thinkAcc += (data.delta || '');
                 renderThinkProgressive();
             } else if (etype === 'tool') {
+                // [批24 工具反馈统一] 工具调用不再混在思考行里（灰小字易被
+                // 思考流冲掉），升级为独立折叠卡：🔥 标签行 + 工具名正文，
+                // 与 think-live 同视觉家族；完成后 1.5s 自动收起为单行
+                //（与思考卡同节奏），点击可展开回看调过哪些工具。
                 ensureThinkCard();   // C3b：无卡也建（工具事件不再静默丢）
                 if (!toolEl) {
                     toolEl = document.createElement('div');
-                    toolEl.className = 'think-live-line';
-                    thinkBodyEl.appendChild(toolEl);
+                    toolEl.className = 'tool-live';
+                    const tl = document.createElement('div');
+                    tl.className = 'tool-live-label';
+                    tl.textContent = '🔧 工具调用';
+                    const tb = document.createElement('div');
+                    tb.className = 'tool-live-line';
+                    toolEl.appendChild(tl);
+                    toolEl.appendChild(tb);
+                    tl.addEventListener('click', function () {
+                        const card = tl.closest('.tool-live');
+                        if (card) card.classList.toggle('tool-live-collapsed');
+                    });
+                    thinkCard.appendChild(toolEl);
+                    // 工具开始即收起思考骨架的等待态视觉（思考还在但工具
+                    // 反馈优先展示，等待轮换文案与 shimmer 让位）
                 }
-                toolEl.textContent = '🔧 正在执行工具：' + (data.name || '');
+                toolEl.querySelector('.tool-live-line').textContent =
+                    '正在执行：' + (data.name || '未知工具');
             } else if (etype === 'answer') {
                 ensureAnswerEl();
                 answerAcc += (data.delta || '');
@@ -5374,7 +5404,7 @@ var qrcode = function() {
         .then(res => res.json())
         .then(res => {
             clearInterval(rotateTimer);   // 收到回复：停止轮换并替换为正常气泡
-            if (history.contains(loadingMsg)) history.removeChild(loadingMsg);   // C3b：流式回退时 loadingMsg 可能已被过程卡消费
+            if (loadingMsg && history.contains(loadingMsg)) history.removeChild(loadingMsg);   // C3b：流式回退时 loadingMsg 可能已被过程卡消费（批24：恒 null 防御）
             if (res.code === 200) {
                 // T4a 常驻诊断①（用户指定文案）：打印后端原始回复全文——
                 // <think> 包装块应在此可见；F12 若连本行都看不到，说明
@@ -5392,7 +5422,7 @@ var qrcode = function() {
         })
         .catch(err => {
             clearInterval(rotateTimer);   // 出错同样停止轮换
-            if (history.contains(loadingMsg)) history.removeChild(loadingMsg);
+            if (loadingMsg && history.contains(loadingMsg)) history.removeChild(loadingMsg);
             const errMsg = document.createElement('div');
             errMsg.className = 'message bot-message';
             errMsg.style.color = '#e0433f';

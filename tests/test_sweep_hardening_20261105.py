@@ -128,13 +128,19 @@ class TestFrontVersionSource(unittest.TestCase):
         self.assertEqual(len(set(digests)), 1, dict(zip(JS_SOURCES, digests)))
 
     def test_comment_points_to_single_source_of_truth(self):
+        # [批22 遗留修正 2026-11-05] 版本串写死 v2.3.4 在发版后即过时——
+        # 改为动态对齐 xiaoju3.py 的 XIAOJU3_VERSION（PC/手机同版本口径），
+        # 锚语义不变：三源版本字面量与单一事实源一致。
+        with open(os.path.join(ROOT, "xiaoju3.py"), encoding="utf-8") as f:
+            m = re.search(r'XIAOJU3_VERSION\s*=\s*"([^"]+)"', f.read())
+        expected = "var APP_VERSION = 'Mobile v%s';" % m.group(1)
         for rel in JS_SOURCES:
             with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
                 src = f.read()
             self.assertIn("版本由 xiaoju3.py", src, rel)
             self.assertIn("单一事实源", src, rel)
             self.assertNotIn("v1.2.2.7", src, rel)
-            self.assertIn("var APP_VERSION = 'Mobile v2.3.4';", src, rel)
+            self.assertIn(expected, src, rel)
 
 
 class TestSnapshotHook(unittest.TestCase):

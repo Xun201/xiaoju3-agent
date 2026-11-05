@@ -548,3 +548,12 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - **重打+四重验证**：①136,150,889B 正常体型回归；②PYZ webview 42 模块全收+八域包 8/8；③隔离烟测 15 秒存活+5003 监听；④**生产路径 exe 烟测通过**（老板双击路径同款）。测试版 zip 同步重打。
 - **收敛**：修复版覆盖安装（退出码 0）→ 门禁 **[PASS] v2.3.5 全机唯一**。
 - **教训入册**：打包体积突降 2/3 必须当异常查（正常优化不会 136→41MB）；PyInstaller 静默跳过未解析 hiddenimports 是残包温床——PYZ 实抓是唯一可信验收（本次门禁救了发版）。
+
+## 批 24【23:45】前端体验打磨（对标 DeepSeek）：思维链直出统一 + 文本选中/右键恢复
+
+- **问题一（思维链闪烁）**：根因=两段式渲染（独立加载胶囊→SSE 首帧删胶囊挂思考卡=视觉接力闪烁）。修复三件：①胶囊退役（loadingMsg 恒 null，发送瞬间直接挂 think-live 骨架卡，形参契约保留）；②骨架期标签行轮换 THINKING_STATUS 文案（等待期活性反馈，首个 think 增量停轮换）；③工具调用升级独立折叠卡 tool-live（🔧 橙族配色+等宽工具名+1.5s 自动收起+点击展开——统一反馈不再被思考流冲掉）。
+- **问题二（选不中/右键空）**：四步排除法（CSS 无全局封锁/无 JS 拦截/拖拽有恢复）→真凶实锤 **pywebview 6.x 窗口层 text_select 缺省 False**（库源码 __init__.py:333 实读）。修复=create_window 加 text_select=True（库级单参数放行选择+右键，不碰 debug 开关）。
+- **排雷（node 桩烟测抓真雷）**：loadingMsg 恒 null 后 ensureAnswerEl/legacy 路径三处裸引用炸 TypeError——answer 帧异常静默打断 SSE 泵，done 帧全丢（表面症状=流式卡不收尾）。全链 P1-P7 插桩+read 循环打点定位，三处补 null 防御后收口。
+- 锚演进 3 处：test_think_live_contract（create_window 双参数形态）/test_sweep_hardening（APP_VERSION 写死 v2.3.4→动态对齐 xiaoju3.py，批22 遗留）/test_chat_stream（contains null 防御形态）。
+- 最终：**全仓 3581 passed / 0 failed**；headless 渲染烟测+7 结构断言过；方案文档 _dev/docs/ux_polish_20261105.md。
+- 留真机验收项：①发送消息看"胶囊闪烁"是否消失+等待期文案轮换 ②工具调用出橙色折叠卡 ③聊天记录可选中/右键出原生菜单（text_select 需真机 WinForms 层验证，headless 无法模拟）。

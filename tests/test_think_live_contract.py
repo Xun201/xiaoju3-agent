@@ -400,8 +400,11 @@ class WhiteFlashFixTests(unittest.TestCase):
                             encoding="utf-8").read()
 
     def test_window_background_color(self):
-        """窗体原生底色=主题灰（放大时合成层露 BackColor 非 CSS——主修）。"""
-        self.assertIn('background_color="#f4f6f9")', self.launcher)
+        """窗体原生底色=主题灰（放大时合成层露 BackColor 非 CSS——主修）。
+        [批24 演进] create_window 增 text_select=True 后语句不再以
+        background_color 收尾——锚改为锁定两参数共存形态。"""
+        self.assertIn('background_color="#f4f6f9",', self.launcher)
+        self.assertIn('text_select=True', self.launcher)
 
     def test_html_hardcoded_fallback(self):
         """html 硬编码底色兜底（CSS 变量解析间隙以字面色先行）。"""

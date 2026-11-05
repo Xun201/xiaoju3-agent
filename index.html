@@ -733,6 +733,43 @@
             animation: thinkSkeletonShimmer 1.4s ease-in-out infinite;
         }
         .think-skeleton-line.think-skeleton-short { width: 55%; }
+
+        /* 🔧 工具调用折叠卡（2026-11-05 批24：工具反馈统一，think-live 同家族）*/
+        .tool-live {
+            margin: 6px 0 4px;
+            padding: 8px 12px;
+            border-radius: 10px;
+            background: rgba(217, 111, 43, 0.07);
+            border: 1px solid rgba(217, 111, 43, 0.22);
+        }
+        .tool-live-label {
+            font-size: 12px;
+            color: #b45309;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+        }
+        .tool-live.think-live-waiting .tool-live-label,
+        .tool-live-label { animation: toolLivePulse 1.4s ease-in-out infinite; }
+        .tool-live-line {
+            font-size: 12.5px;
+            color: #6b7280;
+            margin-top: 4px;
+            font-family: Consolas, 'Courier New', monospace;
+        }
+        .tool-live.tool-live-collapsed .tool-live-line { display: none; }
+        .tool-live.tool-live-collapsed .tool-live-label { cursor: pointer; }
+        .tool-live.tool-live-collapsed .tool-live-label::after {
+            content: '（点击展开）';
+            font-weight: 400;
+            font-size: 11px;
+            color: #9ca3af;
+            margin-left: 6px;
+        }
+        @keyframes toolLivePulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .55; }
+        }
         @keyframes thinkSkeletonShimmer {
             0% { background-position: 200% 0; }
             100% { background-position: -200% 0; }
@@ -875,6 +912,7 @@
         .message.msg-enter { animation: msgEnter 0.32s ease-out both; }
         @media (prefers-reduced-motion: reduce) {
             .think-live.think-live-waiting .think-live-label,
+            .tool-live-label,
             .think-skeleton-line { animation: none; }
         }
         /* IM 式时间分隔条（2026-10-10 问题 3）：居中灰色小字 */

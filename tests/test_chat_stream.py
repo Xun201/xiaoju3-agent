@@ -313,8 +313,10 @@ class ChatStreamFrontendAnchorTests(unittest.TestCase):
         self.assertIn("if (toolEl && toolEl.parentNode)", js)
         self.assertIn("if (answerEl && answerEl.parentNode)", js)
         self.assertIn(
-            "if (history.contains(loadingMsg)) history.removeChild(loadingMsg)",
+            "if (loadingMsg && history.contains(loadingMsg)) history.removeChild(loadingMsg)",
             js)                                          # 与 1344 catch 分支口径对称
+                                                            # [批24 演进] loadingMsg 恒 null 后
+                                                            # 加 null 防御——锚跟形态
         # 作用域解耦：两分支开头自取 chat-history（裸 history 解析到
         # window.history 内置对象，appendChild/contains 全炸——C2 遗留，
         # "实时卡"从未渲染、回退回复不显示，全靠轮询兜底掩盖）
