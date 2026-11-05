@@ -147,3 +147,91 @@
 | 撤销待办 #382 | `F:/XUNandxiaoju3/agent_state/todos.db.bak-20261105-s2close` 还原整库（或用 `delete from todos where id=382`） |
 | 撤销注释勘误 | `F:/Hindsight/start.bat.bak-20261105-s2close` / `SETUP_REPORT.md.bak-20261105-s2close` |
 | S2 全部回滚 | 见批 7 战报第十节（关 RAG 开关 / 停 Hindsight / `on_recall` 不传即逐字节旧行为） |
+
+---
+
+## 批 9【真实发生时间 18:03-18:2x】v2.3.3 三包发版 + 真机验收清单 + #16 挂账评估
+
+老板令（S2 收官后）：重打 v2.3.3 三包（正式/测试/APK，手机版本号同步升）、确认 `sync_front_version.py` 双链同步到位、出《v2.3.3 真机验收清单》、评估 #16 GLM 桥接能否自了；做完挂机待命。
+
+### 9.1 版本链：唯一手改点 → 全链自动同步
+
+| 环节 | 载体 | 结果 |
+|---|---|---|
+| 单一事实源 | `xiaoju3.py:245 XIAOJU3_VERSION` | `2.3.2 → 2.3.3`（**唯一手改**） |
+| 前端三源 | `mobile_app.js` + `android_app/www/` + `.../assets/public/` | `sync_front_version.py` 自动写 `APP_VERSION='Mobile v2.3.3'`，三源 SHA 全等 `d7b4f623491265f6` |
+| exe 版本资源 | `make_build_assets.py` → `version_info.txt` | `filevers=(2,3,3,0)` / `FileVersion=ProductVersion=2.3.3` |
+| 安装器 | Inno Setup `/DAppVersion=2.3.3` | `xiaoju3-2.3.3-setup.exe` |
+| APK 三件套 | `build_apk.py --build --version-code 48 --version-name 2.3.3` | `build.gradle` versionCode `47→48`（覆盖安装严格递增）/ versionName `2.3.3`；gradle merged/merged_manifests/packaged_manifests 三份实抓均 48/2.3.3 |
+| 测试版身份 | `XIAOJU3_TEST_BUILD=1`（启动器注入） | 运行时版本串带 `-test`，零源码改动 |
+| 版本清单 | `_dev/docs/VERSIONS.md` | 校正长期过时值（原停 PC v2.2.1 / Mobile v1.2.2）+ 追加 11-05 变更记录 |
+
+**双链同步实跑证据（老板点名确认）**：`build_exe.bat [2.2/5]` 日志输出
+`[sync] 前端三源 APP_VERSION → Mobile v2.3.3（本已一致）`——发版前先手动跑过一次
+`sync_front_version.py`，打包链复跑得到「本已一致」= 幂等实证；`build_apk.py` 侧
+`_sync_front_version()` 同源头写入，闸四三源 SHA 校验兜底。**结论：同步到位，零漂移。**
+
+### 9.2 顺手根治的两条版本链缺陷
+
+1. **版本锚硬编码**：`tests/test_mobile_ux_rescue.py:355` 原写死 `Mobile v2.3.2`，
+   每升一次版必假红 → 改动态实抓 `XIAOJU3_VERSION`（与 `test_mobile_m27_ui.py` 锚⑩ 同款），升版零改动。
+2. **指纹存根误抓历史版本号**：`gen_fingerprint.py::_app_version()` 原只认四段 `vX.X.X.X`
+   且 fallback 在 `mobile_app.js` **全文**乱搜，实抓返回 `'1.2.1.3'`（注释里的历史号）
+   → 指纹被写成 `PACKAGE v1.2.1.3`。改为优先读 `XIAOJU3_VERSION` 单一事实源、兼容三段、
+   兜底只在 APP_VERSION 行内匹配。修复后实抓 `2.3.3`；本批两份指纹存根实测均为
+   `PACKAGE v2.3.3 commit:58e46dd`。该脚本是构建期工具、不在 `xiaoju3.spec` 输入内，不进 exe。
+
+### 9.3 三包产物（全部归位 `交付中心/安装包/`）
+
+| 包 | 大小 | 验收 |
+|---|---|---|
+| `电脑/正式版/xiaoju3-2.3.3-setup.exe` | 136,133,400 B | dist 与交付中心 md5 一致 `d193c1c2…`；`[3.5/5]` bs4 闸 PASS（PYZ 6094 模块）；Inno `Successful compile (62.031 sec)` |
+| `电脑/测试版/xiaoju3-2.3.3-test.zip` | 184,599,516 B | 2542 文件 / 根目录 `xiaoju3-test/` / `testzip()` 无损坏；exe 与正式版 SHA256 同源 `0648569cb80627f0…`，仅多 109B `start_test_build.bat`（CRLF 纯 ASCII）注入测试身份 |
+| `手机/xiaoju3-phone-v2.3.3.apk` | 4,847,678 B | `build_apk.py` 三道闸全过：闸一三源 SHA 一致 / 闸二解包倒查 `配置公网中继`×2 + `inset: 0`×6 / 闸三真实渲染截图 14,781B；APK 内 `mobile_app.js` 实抓 `Mobile v2.3.3`；499 entries 无损坏 |
+
+**体积变化说明（重要，请老板定夺）**：本批用正牌构建环境 `C:\Python314`（PyInstaller 6.22.3
++ pandas/yt_dlp/playwright/aiohttp 全量），onedir 397MB / 2541 文件 → setup 130MB、zip 176MB；
+上一版 v2.3.2 的 41MB / 48MB 是精简环境（缺 collect_all 大件）产物。**功能更全但包更大**，
+是否回切精简环境属打包策略变更，本批不擅自改，挂账等拍板。
+
+### 9.4 真机验收清单
+`交付中心/汇报资料/v2.3.3真机验收清单_20261105.md`：7 组勾选式用例，★前三条为重点
+（托盘退出彻底性 / Hindsight 中文记忆精准度 / 群聊不乱认人），另含并发工具、开机自启
+真实重启、测试版隔离、手机覆盖安装，附问题记录表与三包回滚路径。**本批零真机**（真机
+归老板接手，未触碰雷电分身）。
+
+### 9.5 #16 挂账评估 → 【阻塞·待老板授权】
+查证：`Zcode/.zcode/v2/provider_config.json` 为空壳（158 字符 / 零 provider / 零 Key）；
+内置模板 `zcode-builtin.json` 中 GLM-5.3-Flash 归属 `zai-api` / `zai-standard-api`，
+`access.type` 明确为 `zhipu-coding-plan-api-key` 或 `api-key`（管理页 z.ai/manage-apikey）。
+MCP 通道虽已在位（`.mcp.json` → `_dev/mcp/zcode_mcp_server.py` 三工具），但模型侧零凭据。
+→ **必须老板登录/订阅 Z.ai Coding Plan 取 Key 或扫码 OAuth**；标准 API 按量计费触碰
+「仅用包月/免费额度、严禁按量扣费」红线，绝不自行开通。非产品功能、不阻塞三包。
+按老板令标注阻塞：待办库新增 **#383 (pending/P3/dev，content+note 显式标【阻塞】)**，
+STATE / SYNC / TASK_BUS 同步留痕；等授权后配置 provider + 连通性验证即可收尾（约 10 分钟）。
+
+### 9.6 测试与门禁
+- 全仓零排除终验（升版本后）：**3514 passed / 18 skipped / 183 subtests / 0 failed / EXIT=0**（280.12s）。
+- 最终态全仓回归（含 `gen_fingerprint.py` 修复后）：**3514 passed / 18 skipped / 183 subtests / 0 failed / 0 error / EXIT=0**（282.20s）。两轮数字一致，零回归；3 个 warning 均为既有噪音（`test_web_ux` 正则 SyntaxWarning / `test_main` mock 线程预期异常 / `test_mood` utcnow DeprecationWarning）。
+- 定向：版本锚 + 并发锚 73 passed；`_app_version()` 实抓 `2.3.3` 断言通过。
+- 专利筛查：本批为版本号升位 + 前端三源同步 + 测试锚动态化 + 指纹版本串修复 + 构建产物，
+  无方法/系统/流程级新点；diff 敏感信息扫描零命中 → 通过。
+- 提交纪律：仅显式暂存本批源码/配置文件；`git add -A`/`.` 永久禁用；`_dev/`、交付中心、
+  `.bak-20261105-v233`、构建日志与运行时噪音均不入库。
+
+### 9.7 备份与回滚
+- 改前备份 `.bak-20261105-v233`：`xiaoju3.py` / `tests/test_mobile_ux_rescue.py` /
+  `_dev/docs/VERSIONS.md` / `android_app/android/app/build.gradle` / `start_test_build.bat`；
+  待办库改前备份沿用 `.bak-20261105-s2close`（本批只做 INSERT，可 `delete from todos where id=383`）。
+- 回退版本：把 5 个 `.bak` 还原 + 重跑 `sync_front_version.py` 即回到 2.3.2 口径；
+  三包旧版（2.3.2）仍完整留在各自目录，可直接装回（APK 48→47 需先卸载）。
+- 撤销 #383：`delete from todos where id=383`。
+
+### 9.8 挂账（本批不做）
+- 真机测试：老板接手，清单已交。
+- 打包体积策略（py314 全量 130MB vs 精简 41MB）：等老板定窗口，不擅自改 spec。
+- `build_apk.py::do_build` 的 `subprocess.run(..., text=True)` 未指定 `errors="replace"`：
+  本批日志出现 1 行 `UnicodeDecodeError`（gradle 中文输出解码，`_readerthread` 线程异常）。
+  **不影响产物**（returncode=0、APK 三道闸全过、解包验真齐全），仅 gradle 失败时可能
+  丢失 stdout 排障信息；属错误路径健壮性，本批不改以免增加发版变量，记此备忘。
+- `test_build_tools.lazy_daily_snapshot()` 仍未接线（低优先级）。

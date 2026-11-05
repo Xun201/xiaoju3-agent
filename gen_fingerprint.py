@@ -34,20 +34,31 @@ def _git_info():
 
 
 def _app_version():
+    """版本串以 xiaoju3.py 的 XIAOJU3_VERSION 为单一事实源
+    （与 sync_front_version.py 同一源头），兼容三段/四段。
+
+    2026-11-05 v2.3.3 批修正：旧实现只认四段 `vX.X.X.X`，且 fallback
+    在 mobile_app.js **全文**乱搜，实战中误抓注释里的历史串 '1.2.1.3'
+    → 指纹存根被写成 `PACKAGE v1.2.1.3`（错误版本标识）。现改为优先读
+    单一事实源；兜底也只在 APP_VERSION 行内匹配，杜绝历史串污染。
+    """
+    import re
     try:
-        import mobile_version  # noqa: F401  存在则取
+        core = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "xiaoju3.py")
+        m = re.search(r'XIAOJU3_VERSION\s*=\s*["\']([^"\']+)',
+                      open(core, encoding="utf-8").read())
+        if m:
+            return m.group(1)
     except Exception:
         pass
-    # 版本串以 mobile_app.js APP_VERSION 为准（版本四段铁律）
     try:
-        import re
         for cand in ("mobile_app.js", os.path.join("android_app", "www",
                                                    "mobile_app.js")):
             if os.path.exists(cand):
-                text = open(cand, encoding="utf-8").read()
-                m = re.search(r"var APP_VERSION = 'Mobile v(\d+\.\d+\.\d+\.\d+)'",
-                              text) or re.search(
-                    r"v(\d+\.\d+\.\d+\.\d+)", text)
+                m = re.search(
+                    r"var APP_VERSION = 'Mobile v(\d+\.\d+\.\d+(?:\.\d+)?)'",
+                    open(cand, encoding="utf-8").read())
                 if m:
                     return m.group(1)
     except Exception:
