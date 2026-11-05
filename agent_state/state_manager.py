@@ -283,6 +283,23 @@ class StateManager:
             conn.commit()
             conn.close()
             print(f"💾 [状态外置层] 记忆已存在，刷新鲜活度: {category}")
+        # 🧠 S2（2026-11-05 老板拍板）：SQLite 主链保持原样，旁路追加一条
+        # 到本地轻量 JSON 缓冲池。每日空闲/手动才批量算向量直灌 Hindsight，
+        # 绝不在对话链路里同步写 PG / 调 LLM（11-05 卡死 3 小时的病根）。
+        self._buffer_memory(category, content)
+
+    def _buffer_memory(self, category, content):
+        """旁路入池：任何故障都静默，绝不反噬 save_memory 主链。
+
+        测试态由 tests/conftest.py 把 XIAOJU3_MEMORY_BUFFER 硬置 0 →
+        enqueue 直接返回，零文件写、零真机数据污染。
+        """
+        try:
+            import memory_buffer
+            memory_buffer.enqueue(content, category=category,
+                                  source="state_manager.save_memory")
+        except Exception:
+            pass
 
     def get_recent_memories(self, limit=5):
         """获取最近几条记忆，用于注入 Prompt"""

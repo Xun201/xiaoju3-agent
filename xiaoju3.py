@@ -51,6 +51,9 @@ ENV_WRITE_ALLOWLIST = frozenset({
     "XIAOJU3_RELATIONSHIP_ENABLED", "XIAOJU3_TRACE_ENABLED",
     "HEARTBEAT_INTERVAL", "MAX_MESSAGES", "WORKSPACE", "NAPCAT_TOKEN",
     "XIAOJU3_PROACTIVE_ENABLED",
+    # S2（2026-11-05）：Hindsight 中文 RAG 只读注入 + 记忆异步缓冲池。
+    # 与 .env.example 双向防漂移锚（test_first_run）要求严格同步。
+    "XIAOJU3_HINDSIGHT_RAG", "XIAOJU3_MEMORY_BUFFER",
 })
 
 

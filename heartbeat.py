@@ -620,6 +620,18 @@ def heartbeat_loop(interval=None, sense_fn=None, ask_fn=None, execute_fn=None,
             pass
         except Exception as e:
             print(f"⚠️ [证书] 监控异常（跳过）: {e}")
+        # 🧠 S2 记忆缓冲池（2026-11-05）：每日空闲批量直灌。与 main.py
+        # 启动链同挂，watermark 幂等保证一天只跑一次；异步 daemon 线程，
+        # 不阻塞心跳、绝不阻塞对话；池空/今日已跑则直接返回 None。
+        try:
+            import memory_buffer as _mb
+            _mb_note = _mb.daily_tick()
+            if _mb_note:
+                print(_mb_note)
+        except ImportError:
+            pass
+        except Exception as e:
+            print(f"⚠️ [S2] 记忆池检查异常（跳过）: {e}")
         heartbeat_once(sense_fn=sense_fn, ask_fn=ask_fn, execute_fn=execute_fn,
                        sense_states_fn=sense_states_fn)
         rounds += 1

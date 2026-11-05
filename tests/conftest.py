@@ -74,6 +74,16 @@ TEST_ISOLATION = {
     "XIAOJU3_WAKER_ENABLED": "0",
     "XIAOJU3_TUNNEL_ENABLED": "0",
     "XIAOJU3_SUMMARY_FACTS_ENABLED": "0",
+    # —— S2（2026-11-05）：生产 xiaoju3_data/.env 已开 RAG=1/缓冲池=1，
+    #    测试态必须硬关（硬覆盖 update，非 setdefault）：
+    #    ① RAG 开着会让 _inject_memory_context 的 messages 形态漂移，
+    #       且测试态可能真去连 9077（黑洞/生产服务都不可控）；
+    #    ② 缓冲池开着会往真实 agent_state/memory_buffer.json 写数据，
+    #       污染真机记忆池。两者都不是对外出口键（不含 _URL/_KEY/
+    #       TOKEN/SECRET/PASSWORD/_ENABLED），不触发 test_env_isolation
+    #       的覆盖性锚；缓冲池单测内用 mock.patch.dict 显式开 + tmp 路径。
+    "XIAOJU3_HINDSIGHT_RAG": "0",
+    "XIAOJU3_MEMORY_BUFFER": "0",
     # —— 对外同伴/账号池 → 空 ——
     "XIAOJU3_PEERS": "",
     "XIAOJU3_SOCIAL_POOL": "",

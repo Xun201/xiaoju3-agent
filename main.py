@@ -2710,6 +2710,18 @@ def start_background_services():
     except Exception as _bak_e:
         print(f"⚠️ [P0-5] 数据库备份异常（不影响启动）: {_bak_e}")
 
+    # 🧠 S2 记忆缓冲池每日直灌（2026-11-05）：watermark 幂等，有 pending
+    # 且今日未跑才在 daemon 线程异步拉起 hindsight_batch_import。挂在启动链
+    # 是**保底**——heartbeat.py 有 HA 未配置即不启动循环的离线守卫，只挂
+    # tick 会让离线降级模式下永远不灌库；两处同挂由 watermark 保证一天一次。
+    try:
+        import memory_buffer
+        _mb_note = memory_buffer.daily_tick(AGENT_STATE_DIR)
+        if _mb_note:
+            print(_mb_note)
+    except Exception as _mb_e:
+        print(f"⚠️ [S2] 记忆缓冲池检查异常（不影响启动）: {_mb_e}")
+
     start_heartbeat()
 
     peers = _peer_urls()
