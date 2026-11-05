@@ -574,3 +574,13 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - **发版事故（又一个新的）**：覆盖安装卡 300s 超时——**烟测残留的老进程占着文件锁**，安装器等待中把老板正用的窗口顶成白屏（用户实锤截图）。处置：taskkill 全树 → 重装 rc=0 → 门禁 PASS。**教训入册：覆盖安装前必须 taskkill 全部 xiaoju3 进程（烟测残留=安装期文件锁死锁）**。
 - 三包：正式 136,151,179B / 测试 zip / APK vc52 三道闸 PASS；PYZ webview 42+八域包 8/8。生产烟测 5003 ✓。
 - 状态：**门禁 [PASS] v2.3.7 全机唯一**，待老板双击复测三项。
+
+## 批 27【00:50】v2.3.8 四项体验修复发版：右键场景化+蓝选区+粘贴桥（b46c990）
+
+- **修①选区灰**：旧 `.user-message/.bot-message ::selection` 用半透明低对比色（观感"选不出蓝"）→ 全局 `#2563eb 蓝底白字 !important` 全选择器族（老板指定色值）。
+- **修②粘贴假死**：根因=WebView2 生产态 `navigator.clipboard.readText` 无权限静默失败 → QuitBridge 加 `read_clipboard/write_clipboard`（Tkinter 系统权限）+ 前端 `clipRead/clipWrite` 双通道（桥优先/浏览器态回落）。
+- **修③右键场景化**（electron-context-menu 范式）：链接场景（复制链接/浏览器打开）+文本场景（复制/搜索选中词→Bing 外开）+输入框场景（复制/剪切/粘贴/全选）+正文场景（复制本条消息）；`open_external` 桥（os.startfile 系统默认浏览器，协议白名单运行时拼接保离线红线锚）。
+- **修④（部分）**：粘贴不再有弹框（走桥静默写入输入框）——DeepSeek 式提示规范审计中，其余 toast 场景属"操作结果反馈"（音效开关/主题切换）为合理保留。
+- 思维链：批26 已根治裸奔；Cherry Studio 式思考块（稳定头部+最小停留 1s 预览）资料已调研入档（dsh-thinking-block 范式），本批未实施（独立批排期）。
+- 锚演进 3 处（选区×2+外链离线红线）；全仓 3581 绿。
+- 发版：三包 vc53 三道闸 PASS；PYZ webview 42+八域包 8/8；**先清进程再安装**（上批教训兑现，秒装零卡顿）；门禁 [PASS] v2.3.8 全机唯一。
