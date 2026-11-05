@@ -524,6 +524,22 @@
             color: #ffffff !important;
         }
 
+        /* [批28 老板令] 消息气泡专属选区：#2563eb 蓝底 + 白字，作用域仅
+           气泡内部（user/bot 一致体验）；::-webkit-selection 兼容声明
+           （WebView2 Blink 内核双形态保险）。浅蓝气泡上蓝选区对比清晰。 */
+        .message.user-message ::selection,
+        .message.user-message::selection,
+        .message.bot-message .bubble-content ::selection,
+        .message.bot-message .bubble-content::selection {
+            background-color: #2563eb !important;
+            color: #ffffff !important;
+        }
+        .message.user-message ::-webkit-selection,
+        .message.bot-message .bubble-content ::-webkit-selection {
+            background-color: #2563eb !important;
+            color: #ffffff !important;
+        }
+
         /* ==================== 输入框区域 ==================== */
         /* 输入区容器（UI 二期豆包式）：让 composer 悬浮 */
         .chat-input-area {
@@ -1356,16 +1372,20 @@
         }
 
         /* ---- 气泡（v0 MessageBubble：思考链浮在气泡上方，不嵌套）---- */
-        /* 用户气泡：科技蓝回归（2026-10-26 队长口径——纯黑太沉闷），严格贴右 */
+        /* 用户气泡：DeepSeek 式浅蓝底深蓝字（2026-11-06 批28 老板令：
+           旧深蓝实底 #2563eb 与全局蓝选区同色 → 选中后视觉零变化="选不中"
+           假象；浅蓝底上 #2563eb 选区+白字对比清晰） */
         .message.user-message {
-            background: #2563eb; color: #ffffff;
+            background: #dbeafe; color: #1e40af;
             border-radius: 18px 18px 4px 18px;
             padding: 10px 16px; font-size: 14px; line-height: 1.6;
-            box-shadow: 0 2px 8px rgba(37, 99, 235, 0.22);
-            border: none;
+            box-shadow: 0 2px 8px rgba(37, 99, 235, 0.14);
+            border: 1px solid rgba(37, 99, 235, 0.18);
             align-self: flex-end;
             margin-left: auto;
             margin-right: 0;
+            user-select: text !important;
+            -webkit-user-select: text !important;
         }
         .message.bot-message {
             /* 容器透明化：思考链/来源徽标在气泡外裸排（v0 形态），只有
