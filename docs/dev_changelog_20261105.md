@@ -531,3 +531,11 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - **排雷**：P5 首轮全仓 8 红——清 import 时错删 web_search 与 subprocess 两个晚绑定锚（web_tools/system_tools 的 getattr(tools,...) 生效口）→ 补回并注释锚用途；第二轮 3581 全绿。
 - **终态验证**：全仓 **3581 passed / 18 skipped / 183 subtests / 0 failed**（3583-C节退役2锚=3581，数学吻合）；**18 协议工具全部 handler 化**（dispatch 终态断言：无 handler 协议工具=无）；PYZ 九模块全在；tools.py **672→417 行**。
 - **主线总结**：两天三阶段（预研→P0 试点→P1-P5 全量），19 条登记表 18 协议工具 100% handler 化、8 个域包（file/web/ha/todo/android/memory/system/desktop）、5 个批次零失败迁移、全仓测试从 3563→3581 只增不减、每批 PYZ 实抓验证。累计 5 推送（d748c02/9e51bca/3b4278b/de920aa 前批 + 25e8c64）。
+
+## 批 22【22:58】v2.3.5 发版：三包 + 门禁 PASS + 全机收敛（版本互斥铁律兑现）
+
+- **版本升位四件**：xiaoju3.py 2.3.5 / sync_front_version Mobile v2.3.5（三源）/ build.gradle vc50+2.3.5 / VERSIONS.md 表+变更记录。
+- **三包**：正式 setup.exe **41,130,964B**（py314 精简链生效：136MB→41MB，BOOT 挂账的体积策略随批落地）；测试 zip 50,541,373B（exe SHA 与正式版逐字节同）；APK 4,848,248B·vc50·三道闸 PASS（入口 SHA/解包特征码/headless 渲染截图）。**PYZ 八域包实抓全在**（发版前终检）。
+- **门禁与收敛**：install_gate --check 首查 [FAIL]（已装 2.3.4 违反互斥）→ /SILENT /DIR=F:/XUNandxiaoju3 覆盖安装（退出码 0）→ 复查 **[PASS] 已安装=v2.3.5 且全机唯一**（卸载记录 2.3.5/活动指向唯一/生产进程 0/隔离区 3 副本豁免）。真机测试前置铁律完整走完：打包归位→门禁→收敛→才请测。
+- **验收清单**：交付中心/汇报资料/v2.3.5真机验收清单_20261105.md（重点：①圆角目检 ②web_search 工具调用证明积木化无损 ③文件工具抽查 ④移动端 vc50 ⑤托盘回归）。
+- 小坑：build_apk.py 无参会 GATE-FATAL 提示用法——正确形态 --build --version-code 50 --version-name 2.3.5。
