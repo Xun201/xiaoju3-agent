@@ -7,8 +7,8 @@ android {
         applicationId "com.xun.xiaoju3"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 50                  // v2.3.5 插件乐高化+Squircle 圆角（覆盖安装必须严格大于）
-        versionName "2.3.5"
+        versionCode 51                  // v2.3.6 前端体验打磨：思维链直出+工具卡+选中右键（覆盖安装必须严格大于）
+        versionName "2.3.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

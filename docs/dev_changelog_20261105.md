@@ -557,3 +557,11 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 锚演进 3 处：test_think_live_contract（create_window 双参数形态）/test_sweep_hardening（APP_VERSION 写死 v2.3.4→动态对齐 xiaoju3.py，批22 遗留）/test_chat_stream（contains null 防御形态）。
 - 最终：**全仓 3581 passed / 0 failed**；headless 渲染烟测+7 结构断言过；方案文档 _dev/docs/ux_polish_20261105.md。
 - 留真机验收项：①发送消息看"胶囊闪烁"是否消失+等待期文案轮换 ②工具调用出橙色折叠卡 ③聊天记录可选中/右键出原生菜单（text_select 需真机 WinForms 层验证，headless 无法模拟）。
+
+## 批 25【23:55】v2.3.6 发版：批24 体验打磨上真机（版本四件套+三包+门禁 PASS）
+
+- 版本升位：XIAOJU3_VERSION 2.3.6 / Mobile v2.3.6 三源 / gradle vc51 / VERSIONS.md。
+- 三包（**全部经 3.14 锁定环境**）：正式 setup.exe **136,156,958B**（体型正常=批23 修复验证）；测试 zip 184,633,204B（exe SHA 同正式）；APK 4,848,244B·vc51·三道闸 PASS。PYZ 复验 webview 42 模块+八域包 8/8。
+- 烟测：dist 新包存活+5003 ✓（spawn-self 架构下 launcher 退出主进程存活属正常，进程树已清理防占端口）；生产路径烟测 ✓。
+- 收敛：静默覆盖安装（rc=0）→ 门禁 **[PASS] v2.3.6 全机唯一**。
+- 验收单：交付中心/汇报资料/v2.3.6真机验收清单_极简三测_20261105.md（胶囊闪烁消失/工具折叠卡/划词右键）。
