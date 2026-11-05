@@ -718,6 +718,10 @@ class XiaojuLauncher:
                 pass   # 5003 不在线（早已死）→ ② 死亡感知通道兜底
             # ② 置位守护循环停止位 → shutdown 整树自尽
             self._stop = True
+            # ③ v2.3.4 植物人热修（老板方向 4：放弃脆弱软通信）：
+            #    宽限 2.5s 让 desktop 走软通道自关，超时仍活着则直接强杀
+            #    整棵主窗进程树（含 WebView2），绝不留下"后端死了窗口还在"。
+            self._start_exit_watchdog()
         except Exception as e:
             print(f"⚠️ [tray] 退出动作异常: {e}")
 
@@ -737,6 +741,33 @@ class XiaojuLauncher:
                 self.out(f"⚠️ [{entry['name']}] 子进程已退出（exit={code}），"
                          "不自动重启（重启属 start.sh 守护职责）")
         return alive
+
+    def _start_exit_watchdog(self, delay=2.5):
+        """🛑 托盘退出看门狗（v2.3.4 植物人热修，老板方向 4）：
+
+        宽限 `delay` 秒等 desktop 走软通道自关；到点发现父进程（主窗）
+        仍活着 → `_hard_kill_desktop_tree` 强杀整棵进程树。
+
+        **非 daemon 线程**：daemon 线程会随 launcher 解释器退出被直接砍掉，
+        等于没有兜底；非 daemon 保证 Python 退出前一定执行到强杀判定。
+        软通道正常时 desktop 已在 2s 内自行关闭，本线程只做一次零成本检查。
+        """
+        import threading
+        import time
+
+        def _watch():
+            time.sleep(delay)
+            try:
+                import psutil
+                parent = psutil.Process().parent()
+                if parent is None or not parent.is_running():
+                    return   # desktop 已自行关闭，软通道成功
+            except Exception:
+                return       # 探测失败=不敢乱杀
+            _hard_kill_desktop_tree(self.out)
+
+        threading.Thread(target=_watch, daemon=False,
+                         name="xj3-exit-watchdog").start()
 
     # ==================== 终止 ====================
 
@@ -805,6 +836,48 @@ def main(argv=None, frozen=False):
     prune_dashboard_logs()
     launcher = XiaojuLauncher(plan)
     return launcher.run()
+
+
+def _hard_kill_desktop_tree(out):
+    """🛑 v2.3.4 植物人热修：强杀 desktop 主窗进程树（含 WebView2）。
+
+    launcher 由 desktop spawn-self 拉起 → 父进程即主窗进程。托盘退出时
+    若 desktop 未在宽限期内自行关闭（软通道断链 / GUI 线程 Invoke 死锁），
+    直接终止父进程及整棵子树，杜绝"5003 死了、窗口还在、前端全'连接中...'"
+    的植物人状态（2026-11-05 19:20 真机截图 + 三份 live 日志实锤）。
+
+    三重校验防误杀：① 父进程名含 xiaoju3；② exe 路径与本进程完全一致；
+    ③ 排除自身 PID。任一项取不到/不匹配 → 返回 False 不动作。
+    """
+    try:
+        import os
+        import psutil
+        me = psutil.Process()
+        parent = me.parent()
+        if parent is None or parent.pid == me.pid:
+            return False
+        if "xiaoju3" not in (parent.name() or "").lower():
+            return False
+        try:
+            if (os.path.normcase(parent.exe() or "")
+                    != os.path.normcase(me.exe() or "")):
+                return False
+        except Exception:
+            return False   # 取不到 exe 路径 = 不敢杀
+        out("🛑 [托盘退出] 主窗未自行关闭 → 强杀 desktop 进程树（PID %d）"
+            % parent.pid)
+        for child in parent.children(recursive=True):
+            if child.pid == me.pid:
+                continue
+            try:
+                child.kill()
+            except Exception:
+                pass
+        parent.kill()
+        return True
+    except Exception as e:
+        out("⚠️ [托盘退出] 强杀 desktop 异常（忽略）: %s" % e)
+        return False
 
 
 if __name__ == "__main__":

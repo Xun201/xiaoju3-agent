@@ -334,3 +334,64 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 门禁 `CANDIDATE_DIRS` 未包含 `F:\归档`：隔离区副本若被重新指向自启/快捷方式，现门禁发现不了 → 下批补「隔离区扫描」。
 - 真实重启验收（真机清单第 5 条）仍由老板接手；本批**零代码改动**，未跑全仓回归（门禁 11 锚在上批已全绿）。
 - 提交纪律：本批仅 `docs/dev_changelog_20261105.md` 入库；`_dev/`、交付中心、备份/归档目录均不入库。
+
+---
+
+## 批 12【真实发生时间 19:24-进行中】v2.3.4 托盘退出「植物人」热修 + 三包 + 覆盖安装
+
+**触发**：老板在**已装好的 v2.3.3 正式版**上测真机清单第 1 条，复现「托盘图标消失、5003 后端死透、控制台主窗不关、左侧 CPU/内存/待办全『连接中...』」的植物人状态（19:20:44 截图 + DeepSeek 分享链接）。老板点名四问并要求查日志、出补丁、立刻重打包 v2.3.4 供复测。
+
+### 12.1 只读侦察（全程不碰生产窗口、不杀进程）
+- 三份本次实时日志 `F:\XUNandxiaoju3\xiaoju3_data\{desktop,launcher,dashboard}_live_20261105_1920*.log`；
+- 进程盘点：仅剩 1 个 `xiaoju3.exe`（PID 33000，19:20:02，无参数=desktop 主窗）；5003 监听 **0**；WebView2 子进程 **12 个**；
+- 上网查 pywebview 线程模型（WinForms `destroy_window` 走 `Control.Invoke` 同步封送；Windows 平台有关窗死锁已知问题）；
+- 读 DeepSeek 分享（秘书侧推理：通知/读文件断链，建议放弃软通信直接强杀）。
+
+### 12.2 根因（日志 + 源码双实锤，三条叠加）
+| # | 病根 | 证据 |
+|---|---|---|
+| ① | **关窗函数恒空转**：`_request_window_close(state)` 取 `state.get("window")`，而监督线程拿到的 `backend_state` 在 `main()` 里只有 `{"proc": ...}`，**全仓从未**给 `state["window"]` 赋过值 → `win is None` 直接跳过；异常还被 `except Exception: pass` 静默吞掉 | desktop_launcher.py:223 旧版 / 992 行；`grep ["window"] 赋值` 零命中 |
+| ② | **flag 路径漂移**：dashboard 落 `xiaoju3.AGENT_STATE_DIR`=`F:\XUNandxiaoju3\agent_state\.desktop_quit_requested`；desktop 端按 `__file__`（frozen=`_internal`）拼成 `_internal\agent_state\...`，该目录**不存在**，生产 `.env` 也未设 `AGENT_STATE_DIR` → POST 成功但 flag 永不被消费 | dashboard 日志末行 `POST /api/desktop/quit 202`；残留 flag 内容 `2026-11-05 19:20:33` 至今 19B 未删；`_internal/agent_state` MISSING |
+| ③ | **两个字典不同源**：监督线程写 `backend_state["quitting"]`，`main()` finally 读 `quit_state` → 即便窗关了也走不到 `full_exit` 清理链 | desktop_launcher.py:1015 / 1138 |
+
+**时间线**：19:20:33 托盘退出 → POST 202 落 flag（错目录）→ launcher `shutdown` 杀 5003/NapCat 并撤托盘 → desktop 监督线程检测 `proc.poll()` 死亡 + `_launcher_process_dead()` → 打印「launcher 已终止——不再复活后端，全退」→ 空转 `return` → 主循环不退 → finally 不跑 → 12 个 WebView2 全留。
+
+**四问逐条回执**：① POST **202 成功、无超时**（日志实锤）；② 监督线程**生效了**但走的是「死亡感知」分支且关窗空转，flag 分支因路径漂移失效；③ WebView2 未销毁是**结果**非根因（主循环不退），但 WinForms `Invoke` 跨线程在 GUI 忙时确会死锁，属叠加风险；④ **方向正确**，本批采纳。
+
+### 12.3 补丁（软硬双保险，老板方向 4 为主）
+`desktop_launcher.py`（改前 `.bak-20261105-v234-quitfix`）：
+- `_quit_flag_paths()` / `_consume_quit_flag()`：与 dashboard 同源优先 + 兼容旧路径 + **60s 时效**（防残留 flag 让下次启动自杀式全退）；
+- `_hard_exit()` / `_window_still_alive()`：`TerminateProcess` 强退 + `FindWindowW` 存活复核；
+- `_request_window_close()` 重写：window 句柄入 state、独立线程 destroy（1.5s 限时）、异常打日志不静默、grace 后窗口仍在 → 必达强退；
+- `_full_exit_from_supervisor()`：双写共享 `quit_state`，两条分支统一调用；
+- `main()`：`backend_state` 注入 `quit_state` / `_force_exit` / `window`。
+
+`xiaoju3_launcher.py`：
+- `_hard_kill_desktop_tree()`：按父进程（desktop）强杀整棵树含 WebView2，**三重防误杀校验**（名含 xiaoju3 + exe 路径一致 + 排除自身）；
+- `_start_exit_watchdog()`：**非 daemon** 2.5s 宽限（daemon 会随解释器退出被砍=没兜底），desktop 未自关才动手；
+- `_tray_quit()` 保留 `self._stop = True` 并挂上看门狗。
+
+`tests/test_quit_hardfix_v234.py`：17 个离线锚，覆盖 flag 同源/时效、window 注入、destroy 异常仍强退、未注入回调不误杀测试进程、强杀三重校验、看门狗非 daemon、接线源码锚。
+
+### 12.4 版本链与三包
+- `XIAOJU3_VERSION 2.3.3→2.3.4`（唯一手改）；`sync_front_version.py` 三源同步 `Mobile v2.3.4`（SHA 全等 `57bb86fd…`）；`make_build_assets.py` 生成 `version_info.txt=2.3.4`；`build.gradle versionCode 48→49 / versionName 2.3.4`；`_dev/docs/VERSIONS.md` 校正；`install_gate.py` 期望版本自动读单一事实源（无需改码）。
+- 19:20 残留 flag 移入 `F:\归档\收敛前备份_20261105_1906\stale_desktop_quit_requested_192033.flag`（**未删除**，作为路径漂移物证）。
+- 三包归位 `交付中心/安装包/`：正式 `xiaoju3-2.3.4-setup.exe` **136,133,430 B**（dist/交付中心 md5 一致 `98884796…`，`[3.5/5]` bs4 闸 PASS=内嵌 PYZ 6094 模块，Inno `Successful compile 75.2s`，指纹 `PACKAGE v2.3.4 commit:3505fc9`）；测试 `xiaoju3-2.3.4-test.zip` **184,607,931 B**（2542 文件 / 176.06 MB，exe 与正式版 SHA256 同源 `281182e6…` + 测试身份启动器，zip 无损坏）；手机 `xiaoju3-phone-v2.3.4.apk` **4,847,690 B**（三道铁闸全过：闸一/闸四三源 SHA 一致、闸二特征码 2/6 命中、闸三截图 14,781 B；解包 499 项无损坏，包内前端实抓 `Mobile v2.3.4`，gradle 输出 versionCode 49 / versionName 2.3.4）。
+- **硬核验证**：`_dev/_verify_patch_in_exe_20261105.py` 从 `dist/xiaoju3/xiaoju3.exe` 的 CArchive 抽出内嵌 `PYZ.pyz`（37,007,161 B）→ 解出 `desktop_launcher` / `xiaoju3_launcher` 的 code object → 在 `co_consts + co_names` 里反查本次热修新增的 11 个字符串/标识符，**全部命中 PASS**（补丁字节码确已进包，不只是一份源码）。第一版脚本把源码赋值语句当字符串常量找导致误报 FAIL，修正判据后通过（工具自身 bug，非产品问题）。
+
+### 12.5 环境收敛（按「测前必装 + 版本互斥」铁律）
+- 前置备份 `F:\归档\收敛前备份_20261105_v234\`：生产 exe（2.3.3.0 / 37,446,470 B / sha256 `0648569c…`）、HKCU Run、卸载记录、快捷方式、植物人进程快照、改前门禁输出（**FAIL**：期望 2.3.4 / 实装 2.3.3 / 安装包当时未生成）。
+- 停植物人进程 PID 33000 → `xiaoju3.exe` 残留 **0**、5003 监听 **0**、该 PID 名下孤儿 WebView2 **0**；系统另有 6 个 WebView2 属其它应用，**未动**。
+- 静默安装 `/DIR=F:\XUNandxiaoju3`（不带引号，沿用批 11 已验证写法）：`returncode 0` / **56.1s**，`2.3.3.0 → 2.3.4.0`，四个数据目录全保留，默认目录**无第二份 exe**；安装器自动把卸载记录更新为「小橘3号 版本 2.3.4 / F:\XUNandxiaoju3\」。
+- 收敛复核（幂等）：旧 v1.0.4 仍在归档且无活动指向；`Xiaoju3Backend` 未复活；安装器未重建多余快捷方式；HKCU Run 仅 `Xiaoju3`。
+- **`python install_gate.py --check` → `[PASS] 已安装版本 = v2.3.4 且全机唯一 → 可以请老板开测` / exit 0**；唯一活动实例 `v2.3.4.0`、自启/快捷方式/卸载记录全指唯一 root、运行中 `xiaoju3.exe` 0 个。证据 `交付中心/汇报资料/v2.3.4环境收敛门禁PASS证据_20261105.md`（门禁原始输出 + 改前 FAIL 对照 + 安装日志 + 19:20 三份 Bug 现场日志 + 全机 PE 版本盘点 + 三包清单 + 回滚路径）。
+
+### 12.6 终验与提交
+- 全仓零排除终验：**3543 passed / 18 skipped / 183 subtests / 0 failed / EXIT=0**（241.19s，较 3525 基线恰 **+18** = 新增 18 个热修锚，数量吻合）；3 个 warning 全为既有噪音。
+- 专利筛查：本批为退出链 Bug 修复 + 离线锚，无方法/系统/流程级新点；diff 敏感信息扫描零命中 → 通过。
+- 提交并推送 origin/main（显式暂存本批源码/测试/版本链/changelog 共 9 文件；`_dev/`、交付中心、`.bak`、运行时噪音均不入库）。提交号回填至不入库的战报 / STATE / SYNC，避免自引用产生二次提交。
+
+### 12.7 挂账
+- 真机复测由老板接手：重点验「托盘退出后主窗消失 + 任务管理器 `xiaoju3.exe` 归零 + WebView2 子进程回收」；真实重启（清单第 5 条）仍挂起。
+- 门禁 `CANDIDATE_DIRS` 未含 `F:\归档`（同批 11 挂账，仍未补）。
+- APK 构建日志旧有 1 行 gradle 中文输出 `UnicodeDecodeError`（`text=True` 缺 `errors="replace"`），不影响产物，仍未修。

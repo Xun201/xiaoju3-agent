@@ -189,12 +189,66 @@ def _is_main_running(port=DASHBOARD_APP_PORT, timeout=1.0):
     return _is_port_listening(port, timeout=timeout)
 
 
-# 🧯 托盘退出全链闭环（2026-11-05）：与 xiaoju3_dashboard._QUIT_FLAG_FILE 同款
+# 🧯 托盘退出全链闭环（2026-11-05 建 / v2.3.4 植物人热修 2026-11-05 晚）
+# 旧常量保留（纯路径计算、导入期零副作用），兼容既有引用与旧包残留。
 _DESKTOP_QUIT_FLAG = os.path.join(
     os.environ.get("AGENT_STATE_DIR")
     or os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "agent_state"),
     ".desktop_quit_requested")
+
+# 退出旗标有效期（秒）：超时视为上次退出/崩溃的陈旧残留，清理后忽略。
+# 2026-11-05 真机实锤：19:20 那个 19B flag 至今无人消费——若不设时效，
+# 下次启动监督线程会立刻误判"托盘要退出"而自杀式全退。
+_QUIT_FLAG_MAX_AGE = 60.0
+
+
+def _quit_flag_paths():
+    """退出旗标候选路径：**与 xiaoju3_dashboard 落点同源优先**。
+
+    🐛 v2.3.3 真机翻车根因②（路径漂移）：本文件旧实现用 __file__ 拼
+    agent_state，frozen 下 __file__ 指向 `_internal` → 得到
+    `F:\\XUNandxiaoju3\\_internal\\agent_state\\.desktop_quit_requested`；
+    而 dashboard 落的是 `xiaoju3.AGENT_STATE_DIR` =
+    `F:\\XUNandxiaoju3\\agent_state\\.desktop_quit_requested`。
+    生产 .env 未设 AGENT_STATE_DIR、_internal/agent_state 目录根本不存在
+    → 两端永不相见，POST 202 成功但 flag 永远读不到（日志实锤文件残留）。
+    修法：优先取 xiaoju3.AGENT_STATE_DIR 单一事实源，同时保留旧路径
+    作兼容兜底（清理旧包残留）。延迟导入避免模块导入期触发 xiaoju3 副作用。
+    """
+    paths = [_DESKTOP_QUIT_FLAG]
+    try:
+        from xiaoju3 import AGENT_STATE_DIR
+        primary = os.path.join(AGENT_STATE_DIR, ".desktop_quit_requested")
+        if primary not in paths:
+            paths.insert(0, primary)
+    except Exception:
+        pass
+    return paths
+
+
+def _consume_quit_flag(out=None):
+    """轮询并消费退出旗标：返回 True=收到**有效期内**的全退指令。
+
+    多路径 + 60s 时效，防止陈旧 flag 在下次启动被误读成立刻退出。
+    无论有效与否都删除（一次性信号，不留垃圾）。
+    """
+    for path in _quit_flag_paths():
+        try:
+            if not os.path.isfile(path):
+                continue
+            age = time.time() - os.path.getmtime(path)
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            if age <= _QUIT_FLAG_MAX_AGE:
+                return True
+            (out or (lambda msg: None))(
+                "🧹 [托盘退出] 清理过期退出旗标（%.0fs，上次残留，忽略）" % age)
+        except Exception:
+            pass
+    return False
 
 
 def _launcher_process_dead():
@@ -220,14 +274,95 @@ def _launcher_process_dead():
         return False   # 探测失败=不判死（flag 文件通道兜底）
 
 
-def _request_window_close(state):
-    """请求关闭主窗（托盘退出链：走 closing handler→full_exit 清理）。"""
+def _hard_exit():
+    """🛑 最后兜底：强制结束主窗进程（跳过 GUI 消息循环）。
+
+    v2.3.4 植物人热修：pywebview/winforms 的 destroy_window 依赖
+    Control.Invoke 同步封送，GUI 线程忙或 Invoke 失败时窗口永远不关。
+    此时唯一 100% 可靠的动作是让本进程立即结束——WebView2 子进程由 OS
+    随父进程回收。仅在监督线程判定「托盘全退」且窗口复核仍在时调用。
+    """
+    try:
+        import ctypes
+        ctypes.windll.kernel32.TerminateProcess(
+            ctypes.windll.kernel32.GetCurrentProcess(), 0)
+    except Exception:
+        os._exit(0)
+
+
+def _window_still_alive():
+    """用 FindWindowW 直查主窗 HWND（零依赖、跨线程安全，复用白屏方案 A）。"""
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.FindWindowW(None, WINDOW_TITLE))
+    except Exception:
+        return True   # 探测失败=保守认为仍在（宁可强退，绝不留植物人）
+
+
+def _request_window_close(state, out=None, grace=1.0):
+    """托盘退出链关窗（v2.3.4 热修）：destroy → 存活复核 → 硬兜底。
+
+    🐛 v2.3.3 真机「植物人」根因①（三宗罪，日志/源码双实锤）：
+    ① `state.get("window")` 恒为 None——监督线程拿的是 backend_state
+       （main() 只塞了 {"proc": ...}），**全仓从未**给 state["window"]
+       赋过值 → flag 通道与死亡感知通道两条分支全是空转，窗口纹丝不动；
+    ② 异常被 `except Exception: pass` 静默吞掉，日志零线索；
+    ③ 即便拿到句柄，winforms destroy_window 的 Invoke 在 GUI 线程忙时
+       会阻塞/失败，无人兜底 → 后端 5003 死了、12 个 WebView2 全留，
+       窗口成"植物人"（老板 19:20 截图 + 三份 live 日志实锤）。
+
+    新实现：独立线程 destroy（限时 1.5s，绝不阻塞监督线程）→ 宽限 grace
+    让主线程 finally 清理链跑完 → FindWindowW 复核窗口仍在则调
+    state["_force_exit"]()（由 main() 注入 _hard_exit；测试态不注入 =
+    不硬退，避免杀掉 pytest）。
+    """
+    out = out or (lambda msg: None)
     win = state.get("window")
-    if win is not None:
-        try:
-            win.destroy()   # 直接 destroy（state["quitting"] 已置位，
-        except Exception:    # closing handler 会放行）
-            pass
+    if win is None:
+        out("⚠️ [托盘退出] state 无 window 句柄（旧版空转位），改走硬兜底")
+    else:
+        def _destroy():
+            try:
+                win.destroy()
+            except Exception as e:
+                out("⚠️ [托盘退出] destroy 异常: %s" % e)
+
+        t = threading.Thread(target=_destroy, daemon=True)
+        t.start()
+        t.join(timeout=1.5)
+        if t.is_alive():
+            out("⚠️ [托盘退出] destroy 超时（GUI 忙/Invoke 死锁）——硬兜底")
+        else:
+            out("🛑 [托盘退出] 已请求关闭主窗")
+    if grace:
+        time.sleep(grace)
+    if _window_still_alive():
+        force = state.get("_force_exit")
+        if callable(force):
+            out("🛑 [托盘退出] 主窗仍在 → 强制结束本进程，杜绝植物人")
+            force()
+        else:
+            out("⚠️ [托盘退出] 主窗仍在但未注入硬兜底（测试/非托管态）")
+    else:
+        out("🛑 [托盘退出] 主窗已关闭，交给 finally 清理链")
+
+
+def _full_exit_from_supervisor(state, out, reason, grace=1.0):
+    """监督线程判定全退：写**共享** quit_state + 关窗（带硬兜底）。
+
+    🐛 旧代码只写 state["quitting"]（backend_state），而 main() finally
+    读的是另一个 quit_state 字典 → 即便窗关了也走不到 full_exit 清理链。
+    修法：main() 把两个字典挂同一引用，此处双写兼容。
+    """
+    out("🛑 [托盘退出] %s——关闭窗口走全清链" % reason)
+    state["quitting"] = "full_exit"
+    qs = state.get("quit_state")
+    if isinstance(qs, dict):
+        qs["quitting"] = "full_exit"
+    try:
+        _request_window_close(state, out=out, grace=grace)
+    except Exception as e:
+        out("⚠️ [托盘退出] 关窗异常: %s" % e)
 
 
 def _another_instance_serving(port=DASHBOARD_APP_PORT, timeout=1.0):
@@ -454,19 +589,10 @@ def _supervise_backend(state, stop_event, respawn_fn, out=None,
     out = out or (lambda msg: None)
     restarts = []
     while not stop_event.is_set():
-        # 🧯 退出旗标轮询（托盘→5003→flag 文件→本线程消费）
+        # 🧯 退出旗标轮询（v2.3.4：多路径同源 + 60s 时效防陈旧残留）
         try:
-            if os.path.isfile(_DESKTOP_QUIT_FLAG):
-                try:
-                    os.remove(_DESKTOP_QUIT_FLAG)
-                except OSError:
-                    pass
-                out("🛑 [托盘退出] 收到全退指令——关闭窗口走全清链")
-                state["quitting"] = "full_exit"
-                try:
-                    _request_window_close(state)
-                except Exception:
-                    pass
+            if _consume_quit_flag(out):
+                _full_exit_from_supervisor(state, out, "收到全退指令")
                 return   # 线程退（窗口关闭链接管清理）
         except Exception:
             pass
@@ -474,12 +600,8 @@ def _supervise_backend(state, stop_event, respawn_fn, out=None,
         if proc is not None and proc.poll() is not None:
             # 🧯 respawn 前置闸：launcher 进程已死=托盘退出链，不复活
             if _launcher_process_dead():
-                out("🛑 [托盘退出] launcher 已终止——不再复活后端，全退")
-                state["quitting"] = "full_exit"
-                try:
-                    _request_window_close(state)
-                except Exception:
-                    pass
+                _full_exit_from_supervisor(
+                    state, out, "launcher 已终止——不再复活后端")
                 return
             now = time.time()
             restarts = [t for t in restarts if now - t < window]
@@ -989,7 +1111,12 @@ def main(argv=None):
     # 🔁 监督线程（2026-10-02）：窗口存活期间后台服务意外退出自动重启
     # （restart_service 受理/异常恢复）；正常关窗时 finally 最先
     # 置位 stop_event，监督线程随即退出，不与手动清理竞争
-    backend_state = {"proc": launcher_proc}
+    # 🧯 v2.3.4 植物人热修：监督线程与 main() finally 共享同一 quit_state，
+    # 并注入硬兜底回调 + 稍后填入 window 句柄（旧版三者全缺 → 全退空转）。
+    quit_state = {"quitting": None}
+    backend_state = {"proc": launcher_proc,
+                     "quit_state": quit_state,
+                     "_force_exit": _hard_exit}
     stop_event = threading.Event()
     if launcher_proc is not None or backend_pending:
         threading.Thread(
@@ -1012,12 +1139,14 @@ def main(argv=None):
     #   轮询 :5003，就绪即 load_url 切控制台。
     #   js_api=退出桥（#264 B2d④）：前端统一退出弹窗经此受理（window 经
     #   lambda 惰性取，桥先于窗口构造）。
-    quit_state = {"quitting": None}
     bridge = QuitBridge(lambda: window, quit_state, out=_print)
     window = webview.create_window(WINDOW_TITLE, html=PLACEHOLDER_HTML,
                                    width=WINDOW_WIDTH, height=WINDOW_HEIGHT,
                                    js_api=bridge,
                                    background_color="#f4f6f9")
+    # 🧯 v2.3.4：主窗句柄交给监督线程——旧版 backend_state 里从没有
+    # "window"，_request_window_close 恒空转，托盘退出后窗口变植物人。
+    backend_state["window"] = window
     # background_color（2026-10-25 放大白屏闪烁）：窗口放大/最大化时 WebView2
     # 合成层重排的瞬间露出**窗体原生 BackColor**（pywebview 缺省纯白——CSS
     # body 底色管不到这层），设为主题灰 #f4f6f9（--color-bg 同值）后闪白
