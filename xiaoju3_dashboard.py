@@ -76,7 +76,7 @@ import paths  # 双根路径锚（方案 §1）：资源根=静态托管基准�
 import vision_tools  # 仅用 preheat_openai_async（拍板①）；随 main→tools 链已加载，零额外开销
 import psutil
 import requests
-from flask import Flask, Response, g, jsonify, render_template_string, request, send_from_directory
+from flask import Flask, Response, g, jsonify, redirect, render_template_string, request, send_from_directory
 
 from agent_state.state_manager import state_manager  # 待办清单存储（2026-10-04）
 import brain  # 流式路由用 brain.smart_ask_stream（C2）；同步链仍用下方 smart_ask 具名导入
@@ -121,6 +121,76 @@ def _relay_source_mark():
     except Exception:
         via = ""
     g.relay = (via == RELAY_VIA_VALUE)
+
+
+# ==================== P0-1 LAN 鉴权（2026-11-05 老板批复，产品化防御加固）====================
+# 盲区报告实锤：app.run(0.0.0.0) LAN 内任何设备可匿名调 63 路由（含熔断开关）。
+# 方案（报告最小防御）：本地回环免验（自己用舒服）+ LAN 随机 8 位码：
+#   - 启动时生成（env XIAOJU3_LAN_AUTH_CODE 可固定），打印控制台；
+#   - 校验三通道任一即过：①X-Auth 头（curl/程序调用）②xj3_auth cookie
+#     （浏览器——首次访问 /auth?code=xxx 设置后全程自动携带，零手动）③
+#     豁免清单（/health /favicon 等无敏感路由+隧道内层来源=加密通道等同本机）。
+# 测试态豁免：XIAOJU3_TEST_NO_LAN_AUTH=1（conftest 隔离层注入——测试同源
+# 免锁，防"测试绿生产裸"的反向假绿）。
+LAN_AUTH_COOKIE = "xj3_auth"
+LAN_AUTH_EXEMPT = ("/health", "/favicon.ico", "/auth")   # 无敏感+鉴权入口自身
+
+
+def _lan_auth_code():
+    """LAN 码来源：env 固定值 or 每次启动随机 8 位（打印控制台+写 runtime 文件
+    供隧道端读取）。测试态（TEST_NO_LAN_AUTH）返回 None=功能整体关闭。"""
+    if str(os.environ.get("XIAOJU3_TEST_NO_LAN_AUTH", "0")).strip().lower() \
+            in ("1", "true", "on"):
+        return None
+    fixed = str(os.environ.get("XIAOJU3_LAN_AUTH_CODE", "")).strip()
+    if fixed:
+        return fixed
+    import secrets as _secrets
+    return _secrets.token_hex(4)   # 8 位 hex
+
+
+_LAN_AUTH = _lan_auth_code()   # 进程级一次生成（多 worker 不共享时重启即换码，可接受）
+
+
+@app.before_request
+def _lan_auth_guard():
+    """P0-1 鉴权门：回环/隧道内层免验；其余必须带码（头/cookie）。
+
+    只挡不放：豁免清单外未带码一律 401+人话指引（/auth?code= 引导浏览器
+    一键通过）。本地 127.0.0.1 与隧道来源（X-XJ3-Via=relay，加密内层
+    不可伪造）恒放行——单机自用体验零变化（报告口径）。"""
+    if not _LAN_AUTH:
+        return None   # 测试态/显式关闭：零行为变化
+    try:
+        if request.remote_addr in ("127.0.0.1", "::1"):
+            return None   # 本机免验
+        if getattr(g, "relay", False):
+            return None   # 隧道内层（加密通道）等同本机
+        if request.path.startswith(LAN_AUTH_EXEMPT):
+            return None
+        supplied = (request.headers.get("X-Auth") or
+                    request.cookies.get(LAN_AUTH_COOKIE) or "").strip()
+        if supplied == _LAN_AUTH:
+            return None
+        return jsonify({"code": 401,
+                        "error": "需要局域网访问码——浏览器访问 "
+                                 f"/auth?code={_LAN_AUTH} 一次即可，或请求头带 "
+                                 "X-Auth: <访问码>（码见电脑端控制台启动日志）"}), 401
+    except Exception:
+        return None   # 鉴权链自身异常不挡请求（fail-open：监控/聊天可用性优先）
+
+
+@app.route("/auth")
+def _lan_auth_login():
+    """P0-1 浏览器通道：/auth?code=xxx → 对则设 cookie 跳控制台，错则 401。"""
+    if not _LAN_AUTH:
+        return redirect("/")
+    if (request.args.get("code") or "").strip() == _LAN_AUTH:
+        resp = redirect("/")
+        resp.set_cookie(LAN_AUTH_COOKIE, _LAN_AUTH, httponly=True,
+                        samesite="Lax", max_age=30 * 86400)
+        return resp
+    return jsonify({"code": 401, "error": "访问码不对"}), 401
 
 
 def _relay_forbidden(fn):
@@ -3502,6 +3572,9 @@ def serve():
     # 占死 werkzeug dev server 的唯一工作线程（threaded 缺省 False）——
     # health/面板/聊天流全阻塞、前端全面假死（看门狗触发+面板"连接中"）。
     # 每连接一线程后 events 常驻连接 daemon 化无害。
+    if _LAN_AUTH:
+        print(f"🔐 [P0-1] LAN 访问码: {_LAN_AUTH}（手机浏览器打开 "
+              f"http://<电脑IP>:5003/auth?code={_LAN_AUTH} 一次即可）")
     app.run(host="0.0.0.0", port=DASHBOARD_PORT, debug=False, threaded=True)
 
 

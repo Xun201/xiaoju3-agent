@@ -780,7 +780,8 @@ class SmartAskToolTests(unittest.TestCase):
         msgs = mr.post.call_args_list[1].kwargs["json"]["messages"]
         self.assertEqual(msgs[-2], {"role": "assistant", "content": raw})
         self.assertEqual(msgs[-1]["role"], "system")
-        self.assertIn("工具执行结果：", msgs[-1]["content"])
+        self.assertIn("工具执行结果", msgs[-1]["content"])
+        self.assertIn("<tool_output>", msgs[-1]["content"])  # P2 围栏锚
         self.assertIn("（工作区为空）", msgs[-1]["content"])
         self.assertIn("绝对不要再输出 JSON", msgs[-1]["content"])
 
@@ -803,8 +804,10 @@ class SmartAskToolTests(unittest.TestCase):
              "☁️ 云端 (工具)"))
         mcloud.assert_called_once()
         # 喂回的消息同样传给云端汇总轮
-        self.assertIn("工具执行结果：",
+        self.assertIn("工具执行结果",
                       mcloud.call_args.args[0][-1]["content"])
+        self.assertIn("<tool_output>",
+                      mcloud.call_args.args[0][-1]["content"])  # P2 围栏锚
 
     def test_summary_falls_back_to_cloud_when_local_reply_empty(self):
         # 本地汇总返回空白视为"不可用" → 转云端

@@ -32,7 +32,12 @@ _LEGACY_LV4 = {"adb_screenshot", "adb_tap", "adb_swipe", "ui_tap_element",
                "desktop_list_skills", "desktop_run_skill", "desktop_list_windows"}
 _LEGACY_DANGER = {"write_file", "adb_tap", "adb_swipe", "control_ha_device",
                   "desktop_run_skill"}
-_LEGACY_ACTION = {"control_ha_device", "adb_tap", "adb_swipe", "desktop_run_skill"}
+# ACTION 名单 2026-11-05 扩容 4→8（P2 安全测试集挖出熔断漏拦：
+# write_file/system_manage/ui_tap_element/vision_tap_element 补入——
+# 副作用工具熔断必须拦，详见 tests/test_security_battery.py）
+_LEGACY_ACTION = {"control_ha_device", "adb_tap", "adb_swipe", "desktop_run_skill",
+                  "write_file", "system_manage", "ui_tap_element",
+                  "vision_tap_element"}
 
 # 工具协议 15 行字面量快照（prompts.py 重构前原文，派生行必须逐字节一致）
 _LEGACY_PROMPT_BLOCK = """1. list_files - 列出工作区内的所有文件。参数：无

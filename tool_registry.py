@@ -46,7 +46,10 @@ TOOL_MANIFEST = [
     {"name": "read_file", "desc": "读取工作区内指定文件的内容",
      "params": "filename", "level": 2},
     {"name": "write_file", "desc": "在工作区内创建一个新文件并写入内容",
-     "params": "filename, content", "level": 3, "dangerous": True},
+     "params": "filename, content", "level": 3, "dangerous": True,
+     "is_action": True},   # is_action=True（2026-11-05 补：写文件=改盘副作用，
+     # 熔断语义"切断一切副作用"必须覆盖（P2 安全测试集挖出 ACTION_TOOLS
+     # 漏拦 write_file——熔断态下写文件不该被放行）
     # ── 智能家居（感知 Lv.1 / 控制 Lv.3+高危）──
     {"name": "get_ha_devices", "desc": "获取所有智能家居设备及其当前状态",
      "params": "无"},
@@ -64,15 +67,18 @@ TOOL_MANIFEST = [
      "level": 4, "dangerous": True, "is_action": True},
     {"name": "ui_tap_element", "desc": "通过系统底层 UI 解析精准点击手机屏幕元素（仅限手机/平板界面，家电控制禁止用此工具）",
      "params": "element_name (要点击的元素的文字，如 “设置”、“确认”)",
-     "level": 4},
+     "level": 4, "is_action": True},   # is_action=True（2026-11-05 补：点击=
+     # 物理动作，与 adb_tap 同语义，熔断必须拦
     {"name": "vision_tap_element", "desc": "视觉识别点击（仅在 ui_tap_element "
-     "失效时备用，仅限手机屏幕）", "params": "element_name", "level": 4},
+     "失效时备用，仅限手机屏幕）", "params": "element_name", "level": 4,
+     "is_action": True},   # is_action=True（2026-11-05 补：同 ui_tap_element
     # ── 信息与系统能力 ──
     {"name": "web_search", "desc": "联网搜索，检索互联网上的公开信息",
      "params": "query (搜索关键词), max_results (可选，结果条数，默认 5)"},
     {"name": "system_manage", "desc": "一键安装/卸载系统组件（仅 Lv.4 主人级可用）",
      "params": "action (install/uninstall), component (组件名，仅允许字母数字._-)",
-     "risk_class": "high"},
+     "risk_class": "high", "is_action": True},   # is_action=True（2026-11-05 补：
+     # 装卸组件=系统级副作用，熔断必须拦（安全测试集挖出漏拦）
     {"name": "read_core_memory", "desc": "读取核心记忆库（仅 Lv.4 主人级可用）",
      "params": "limit (可选，条数，默认 5)"},
     {"name": "restart_service", "desc": "重启小橘3号自身进程（LV4 主人级专属，"

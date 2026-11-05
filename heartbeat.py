@@ -597,6 +597,18 @@ def heartbeat_loop(interval=None, sense_fn=None, ask_fn=None, execute_fn=None,
             pass   # soul_sync.py 缺席时静默旁路
         except Exception as e:
             print(f"⚠️ [灵魂回写] 执行异常（跳过）: {e}")
+        # 🐕 本地依赖看门狗（P1，2026-11-05 批）：Hindsight/Ollama 探活
+        # （节流 5 分钟）；状态翻转打日志+落 deps_watchdog.json——重嵌
+        # 卡 20 分钟无人知的教训。缺席静默旁路（插件可删纪律同款）。
+        try:
+            import deps_watchdog as _dw
+            _dw_note = _dw.heartbeat_tick()
+            if _dw_note:
+                print(f"🐕 [看门狗] {_dw_note}")
+        except ImportError:
+            pass
+        except Exception as e:
+            print(f"⚠️ [看门狗] 探活异常（跳过）: {e}")
         heartbeat_once(sense_fn=sense_fn, ask_fn=ask_fn, execute_fn=execute_fn,
                        sense_states_fn=sense_states_fn)
         rounds += 1

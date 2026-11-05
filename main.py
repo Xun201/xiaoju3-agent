@@ -2588,6 +2588,26 @@ def start_background_services():
       （多对端扩展 XIAOJU3_PEERS+XIAOJU3_WATCH=1 口径不变）；无对端=单机
       模式静默不启动；掉线仅打 [守望] 离线日志（不自动接管）。
     """
+    # 🗄️ P0-4 WAL 加固（2026-11-05 产品化防御批）：5 核心库断电安全。
+    # WAL 是库级持久属性，幂等（已 WAL 秒过）；失败绝不阻断启动。
+    try:
+        import wal_guard
+        _wal = wal_guard.ensure_wal_all(AGENT_STATE_DIR)
+        if _wal["fail"]:
+            print(f"⚠️ [P0-4] WAL 开启失败库: {_wal['fail']}")
+    except Exception as _wal_e:
+        print(f"⚠️ [P0-4] WAL 加固异常（不影响启动）: {_wal_e}")
+
+    # 🗄️ P0-5 数据库每日备份（同批）：今日未备则打包 5 库+WAL 侧车到
+    # backups/db_daily/（本地落盘不出网）；心跳每日首跳触发（watermark）。
+    try:
+        import db_backup
+        _note = db_backup.daily_tick(AGENT_STATE_DIR)
+        if _note:
+            print(_note)
+    except Exception as _bak_e:
+        print(f"⚠️ [P0-5] 数据库备份异常（不影响启动）: {_bak_e}")
+
     start_heartbeat()
 
     peers = _peer_urls()

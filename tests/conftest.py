@@ -88,6 +88,10 @@ TEST_ISOLATION = {
     "https_proxy": "",
     "NO_PROXY": "127.0.0.1,localhost",
     "no_proxy": "127.0.0.1,localhost",
+    # —— P0-1 LAN 鉴权 → 测试豁免（2026-11-05 产品化加固批）：既有 dashboard
+    #    测试全走 TestClient（remote_addr=127.0.0.1 回环本就免验），此键是
+    #    双保险——防模块级 _LAN_AUTH 在非回环场景意外拦测试 ——
+    "XIAOJU3_TEST_NO_LAN_AUTH": "1",
 }
 os.environ.update(TEST_ISOLATION)
 

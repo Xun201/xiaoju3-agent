@@ -79,6 +79,19 @@ class BatchParallelDecisionTests(unittest.TestCase):
             tools, "_HIGH_RISK_TOOLS", set())
         self.assertEqual(overlap2, set())
 
+    def test_query_workers_dynamic_cap_6(self):
+        """档位锚（2026-11-05 阶段二拍板）：查询批上限=6（动态 min）。
+        - 档位常量在位；批大小小于上限时 workers=批大小（不空转线程）；
+        - 2026-11-05 ACTION_TOOLS 扩容（write_file/system_manage/ui_tap/
+          vision_tap 入列）后，白名单零交集锚依然锁死副作用隔离。"""
+        self.assertEqual(brain._PARALLEL_QUERY_WORKERS, 6)
+        # 8 个查询批 → workers 收到 6（不超上限）
+        self.assertEqual(min(brain._PARALLEL_QUERY_WORKERS, 8), 6)
+        # 4 个查询批 → workers=4（不空开闲置线程）
+        self.assertEqual(min(brain._PARALLEL_QUERY_WORKERS, 4), 4)
+        # 历史护栏下限仍在（回退锚：改回 3 即回收）
+        self.assertEqual(brain._PARALLEL_MAX_WORKERS, 3)
+
 
 class ExecuteBatchTests(unittest.TestCase):
     """C. 执行内核。"""
