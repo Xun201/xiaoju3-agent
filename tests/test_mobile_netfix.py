@@ -10,7 +10,7 @@ r.json() 必炸 → 永假 → 15s 一轮永久离线死循环；且 v2.2.x 旧�
 1) 静态锚（语句形态，非文本子串——docstring/注释误触前科在案）：
    旧键迁移幂等 / 空基址守卫不发虚空请求 / 配对门在位 / 诊断面板单例。
 2) node 运行时烟雾（test_streamcard_runtime_smoke.py 同款）：最小 DOM 桩
-   真跑 core+mobile.js——空 base+Capacitor 环境零 fetch 且配对门出现、
+   真跑 core+mobile_app.js——空 base+Capacitor 环境零 fetch 且配对门出现、
    pairConnect 落键重载、旧键迁移+二次执行幂等+新键优先、探活失败类别
    透出。环境无 node 跳过。
 
@@ -63,11 +63,11 @@ class BaseMigrationAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_migration_chain_in_source_and_inline(self):
-        """迁移链在 mobile.js 源件与 mobile.html 内联段双在位（三处同步纪律：
+        """迁移链在 mobile_app.js 源件与 mobile.html 内联段双在位（三处同步纪律：
         APK 执行的是内联版，内联缺=修复没进包）。"""
         chain = "localStorage.setItem('xj3_mobile_base', legacy)"
         self.assertIn(chain, self.js)
@@ -101,7 +101,7 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_linkcheck_empty_base_guard(self):
@@ -176,12 +176,12 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
             self.assertIn(token, render)
 
     def test_probe_uses_core_single_impl(self):
-        """探活唯一实现锚：mobile.js 不再持有 probeBase 拷贝（防双端漂移
+        """探活唯一实现锚：mobile_app.js 不再持有 probeBase 拷贝（防双端漂移
         红线），改经 XJ3Net.probeBase 转发+诊断回调；核心不传 onDiag 时
         行为与旧版等价（2 参调用兼容）。"""
         self.assertIn("return XJ3Net.probeBase(base, 5000, diagRecord);", self.js)
         self.assertNotIn("var ctl = new AbortController();", self.js,
-                         "mobile.js 不得残留探活拷贝（唯一实现在核心）")
+                         "mobile_app.js 不得残留探活拷贝（唯一实现在核心）")
         core = _read("xj3_network_core.js")
         probe = _span(core, "XJ3Net.probeBase = function (base, timeoutMs, onDiag) {", "/* ---------- 流式对话编排")
         self.assertIn("typeof onDiag !== 'function'", probe)   # 可选回调=2参兼容
@@ -193,7 +193,7 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
         禁入移动端网络栈（真机自动发现是后续路线，本批不许接线）。"""
         low = self.js.lower()
         for banned in ("mdns", "zeroconf", "_xiaoju._tcp", "bonjour", "ssdp"):
-            self.assertNotIn(banned, low, "红线违例：%s 不得出现在 mobile.js" % banned)
+            self.assertNotIn(banned, low, "红线违例：%s 不得出现在 mobile_app.js" % banned)
         link = _span(self.js, "function linkCheck() {", "function startLinkCheck")
         self.assertIn("probeBase(BASE)", link)   # 探活链仍是 HTTP /api/health
 
@@ -203,7 +203,7 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 HARNESS = r'''
-// ==================== 最小 DOM 桩（仅覆盖 mobile.js 实际使用面） ====================
+// ==================== 最小 DOM 桩（仅覆盖 mobile_app.js 实际使用面） ====================
 function makeEl(tag) {
   var el = {
     tagName: String(tag || 'div').toUpperCase(),
@@ -222,7 +222,16 @@ function makeEl(tag) {
       return want;
     }
   };
-  el.appendChild = function (c) { c.parentNode = el; el.children.push(c); c.isConnected = true; return c; };
+  el.appendChild = function (c) {
+    // M2.11.5：DocumentFragment 语义——碎片挂到父节点时平铺其子节点
+    // （思考行+气泡行=真兄弟节点），node 桩按浏览器行为模拟。
+    if (c && c._isFragment) {
+      (c.children || []).slice().forEach(function (kid) { el.appendChild(kid); });
+      c.children = [];
+      return c;
+    }
+    c.parentNode = el; el.children.push(c); c.isConnected = true; return c;
+  };
   el.removeChild = function (c) {
     var i = el.children.indexOf(c);
     if (i >= 0) { el.children.splice(i, 1); }
@@ -275,6 +284,15 @@ function searchTree(root, pred) {
 var __body = makeEl('body');
 global.document = {
   createElement: function (t) { return makeEl(t); },
+  // M2.11.5 胶囊挤压案：botRowEl 返回 DocumentFragment；旧 DOM 桩缺此法
+  // → renderWelcomeIfEmpty 抛 TypeError、驱动 returncode!=0（运行时锚
+  // 集体假红）。补齐并按浏览器语义平铺子节点（见 makeEl.appendChild）。
+  createDocumentFragment: function () {
+    var frag = makeEl('#document-fragment');
+    frag.nodeType = 11;
+    frag._isFragment = true;
+    return frag;
+  },
   getElementById: function (id) {
     var hit = searchTree(__body, function (e) { return e.id === id; })[0];
     return hit || null;   // 严格查找，不惰性造节点（ensurePairGate 去重语义依赖 null）
@@ -299,7 +317,7 @@ global.document = {
   readyState: 'complete',
   body: __body
 };
-// 预置 mobile.js 启动捕获的静态节点（同真实 mobile.html body 树）
+// 预置 mobile_app.js 启动捕获的静态节点（同真实 mobile.html body 树）
 ['__mCssDiag_placeholder__'].forEach(function () {});
 ['mCssDiag', 'mConnBanner', 'mScrim', 'mDrawer', 'mMenuBtn', 'mStream',
  'mScrollBottomBtn', 'mInput', 'mSendBtn', 'mComposer', 'mMicBtn', 'mConnDot',
@@ -352,9 +370,9 @@ setTimeout(function () {
 
 
 def _run_node(scenario_prefix, extra_footer=""):
-    """组装 前缀+桩+核心+mobile.js(+可重复执行)+收尾 并跑 node。"""
+    """组装 前缀+桩+核心+mobile_app.js(+可重复执行)+收尾 并跑 node。"""
     core = _read("xj3_network_core.js")
-    mjs = _read("mobile.js")
+    mjs = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
     footer = FOOTER_TMPL % {"scenario": "run"} + extra_footer
     script = scenario_prefix + HARNESS + "\n" + core + "\n" + mjs + "\n" + footer
     proc = subprocess.run(["node"], input=script.encode("utf-8"),
@@ -370,7 +388,7 @@ def _parse_marker(proc):
 
 
 class MobileNetfixRuntimeSmokeTests(unittest.TestCase):
-    """真跑 core+mobile.js：空基址守卫/配对门/迁移幂等/失败类别透出。"""
+    """真跑 core+mobile_app.js：空基址守卫/配对门/迁移幂等/失败类别透出。"""
 
     def _skip_if_no_node(self):
         if not shutil.which("node"):
@@ -392,7 +410,10 @@ class MobileNetfixRuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(r["fetchCalls"], [],
                          "空基址+APK 环境发了请求（守卫失效）：%s" % r["fetchCalls"])
         self.assertTrue(r["gatePresent"], "配对门未出现（静默滑进离线=回归）")
-        self.assertFalse(r["bannerHidden"], "横幅未示警")
+        # M2.10.4 队长令：配对门弹出时隐藏两条横幅（黄"未连接"+蓝"中继等待"
+        # 打架）——示警由配对门承担，文案仍写入单一声源供门收起后显示。
+        self.assertTrue(r["bannerHidden"],
+                        "配对门已弹出仍叠连接横幅（M2.10.4 让位语义回归）")
         self.assertIn("未连接主机", r["bannerText"])
         self.assertEqual(r["caps"], "l0")
         self.assertIn("APK", r["diag"]["env"])
@@ -427,8 +448,8 @@ class MobileNetfixRuntimeSmokeTests(unittest.TestCase):
             "global.__CAP = { isNativePlatform: function () { return true; } };\n"
             "global.__SEED = { 'xj3_api_base': 'http://198.18.1.0:5003' };\n"
         )
-        # mobile.js 再执行两遍（二次/三次加载语义），第三遍前把新键改成用户手存值
-        mjs = _read("mobile.js")
+        # mobile_app.js 再执行两遍（二次/三次加载语义），第三遍前把新键改成用户手存值
+        mjs = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         core = _read("xj3_network_core.js")
         third = ("global.localStorage.setItem('xj3_mobile_base', 'http://user-saved:5003');\n")
         footer = FOOTER_TMPL % {"scenario": "migration"}

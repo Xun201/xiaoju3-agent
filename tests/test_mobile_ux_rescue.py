@@ -352,7 +352,7 @@ class BulletproofLayoutAnchors(unittest.TestCase):
         版本统一对齐 xiaoju3.py XIAOJU3_VERSION——build_apk.py
         _sync_front_version 自动同步，此锚防人工漂移回落旧号）。"""
         js = _read("mobile_app.js")
-        self.assertIn("var APP_VERSION = 'Mobile v2.3.1';", js)
+        self.assertIn("var APP_VERSION = 'Mobile v2.3.2';", js)
 
 
 if __name__ == "__main__":

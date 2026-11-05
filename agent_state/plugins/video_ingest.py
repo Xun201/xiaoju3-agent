@@ -82,6 +82,36 @@ _DEPS = None      # setup 注入：插件 deps 目录（sys.path 注入点）
 _DATA = None      # 插件数据目录（video_notes 落盘位）
 
 
+# ── 依赖 ABI 兼容闸（2026-11-05 老板令：环境零噪音）──────────────────
+# 事故：_deps/numpy 的 C 扩展按 cp314 编译，本机解释器 cp313 时
+# `import faster_whisper` 会打印整屏 numpy ImportError 说明 + traceback，
+# 污染仪表盘启动与测试输出，且 setup 抛错被装载器记成"拒载"。
+# 预检前纯文件扫描比对 ABI 标签：不匹配 = skip（不 import、不抛异常、
+# 不刷屏），插件照常装载，元数据/链接守卫能力不受影响。
+def _deps_dir():
+    return os.path.abspath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "_deps"))
+
+
+def numpy_abi_mismatch():
+    """返回 (mismatch, detail)。纯文件扫描，零 import、零副作用。"""
+    import glob
+    import re
+    import sys
+    tag = "%d%d" % sys.version_info[:2]          # 3.13 → "313"
+    core = os.path.join(_deps_dir(), "numpy", "_core")
+    if not os.path.isdir(core):
+        return False, "无内置 _deps/numpy（走系统 numpy）"
+    exts = glob.glob(os.path.join(core, "_multiarray_umath.cp*.pyd"))
+    built = sorted({m.group(1) for p in exts
+                    for m in [re.search(r"\.cp(\d+)-", os.path.basename(p))] if m})
+    if not built:
+        return False, "无 cp 标记 C 扩展（纯 Python 回退）"
+    if tag in built:
+        return False, "ABI cp%s 匹配" % tag
+    return True, "内置 numpy 编译 ABI cp%s，当前解释器 cp%s" % ("/".join(built), tag)
+
+
 def setup(ctx):
     """生命周期钩子：sys.path 注入依赖目录+数据目录就位（依赖自足关键）。"""
     global _DEPS, _DATA
@@ -93,6 +123,14 @@ def setup(ctx):
     os.makedirs(os.path.join(_DATA, "video_notes"), exist_ok=True)
     if os.path.isdir(_DEPS) and _DEPS not in sys.path:
         sys.path.insert(0, _DEPS)   # faster-whisper/ctranslate2 自带依赖加载
+    # skipif（2026-11-05）：ABI 不匹配时跳过整段 faster_whisper 预检——
+    # 不 import、不抛异常、不打印 numpy 长堆栈；插件仍正常装载，
+    # ext_transcribe_video 入口给出友好降级提示（见 start_transcribe）。
+    mismatch, detail = numpy_abi_mismatch()
+    if mismatch:
+        ctx.get("log")("video_ingest: %s —— 转写能力跳过，元数据能力正常" % detail)
+        ctx.get("log")(f"video_ingest setup：deps={_DEPS} data={_DATA}")
+        return
     # 预检 import（装载期暴露依赖问题+预热 sys.modules——转写线程 import
     # 必命中缓存，结构上消灭"线程内 No module"错位）：
     try:
@@ -188,6 +226,11 @@ def start_transcribe(url=""):
     url = str(url or "").strip()
     if not url.startswith(("http://", "https://")):
         return "❌ 请提供完整的视频链接（http/https 开头）。"
+    mismatch, detail = numpy_abi_mismatch()
+    if mismatch:
+        return ("⏭️ 深度转写暂不可用（%s）；视频元数据/链接解析功能正常。"
+                "修复：用匹配当前 Python 的版本重装 _deps（numpy/faster-whisper）。"
+                % detail)
     with _LOCK:
         if _JOB["state"] == "running":
             return ("⏳ 已有一个转写任务在进行（请用「查转写状态」查询），"

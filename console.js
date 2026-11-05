@@ -3117,12 +3117,33 @@ var qrcode = function() {
         if (listEl) listEl.innerHTML = '<li class="todos-empty">连接中…</li>';
     }
 
+    // P1 中继证书临期通告栏（2026-11-05 批）：微信式温和流式条，插在页面
+    // 最前自然推开内容，不 fixed 不遮挡；健康态（无告警文件）自动隐藏。
+    // 数据来自 /api/status.cert_alert（心跳 6h 探测落盘，<14 天才有值）。
+    function __renderCertAlert(alert) {
+        const bar = document.getElementById('cert-alert-bar');
+        if (!bar) return;   // 预置 DOM 缺席（旧版页面）静默旁路
+        if (!alert || typeof alert.days_left !== 'number') {
+            bar.hidden = true;
+            return;
+        }
+        const critical = alert.level === 'critical';
+        bar.style.background = critical ? '#ffecec' : '#fff6e5';
+        bar.style.color = critical ? '#b3261e' : '#8a5a00';
+        bar.textContent = (critical ? '🔴 ' : '🟡 ')
+            + '中继证书仅剩 ' + alert.days_left + ' 天（'
+            + (alert.host || '中继') + '）——到期后手机与香橙派将全部断联，请尽快续签';
+        bar.hidden = false;
+    }
+
     function fetchStatus() {
         fetch('/api/status')
             .then(res => res.json())
             .then(res => {
                 if (res.code === 200) {
                     const d = res.data;
+                    // P1 证书告警（健康态 cert_alert=null → 自动收起通告栏）
+                    __renderCertAlert(d.cert_alert);
                     // 版本源（#264 B2c 收尾：header 版本号已删，版本只进
                     // VERSION_STATE 供关于卡使用；/api/status 能力保留）
                     if (d.version) {

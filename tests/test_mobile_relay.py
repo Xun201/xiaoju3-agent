@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """M2 中继模式（2026-11-01 任务②）回归锚：手机端中继+JS 加密接入。
 
-锚定对象：mobile.js 源件 + mobile.html 内联段（三处同步纪律：APK 执行的是
+锚定对象：mobile_app.js 源件 + mobile.html 内联段（三处同步纪律：APK 执行的是
 内联版，内联缺=修复没进包）+ build.gradle 版本三件套。
 
 两类锚：
@@ -11,7 +11,7 @@
    时序（KEM-DEM 契约）/ 30s 降级（断网降级）/ 运输层接管+探活唯一实现
    不回退 / SSE 中继门 / 版本号三件套。
 2) node 运行时烟雾（test_mobile_netfix.py 同款模式）：最小 DOM 桩真跑
-   core+mobile.js——
+   core+mobile_app.js——
    a. sodium 缺席 → 中继停用不白屏（硬前置①红线回归）；
    b. 桩 sodium+桩 WebSocket+假 PC：register→wave→wave_ack→key_delivery→
       op:http 收发全链路契约闭环（id 关联+GET/POST body_b64）；
@@ -19,7 +19,7 @@
    环境无 node 跳过。
 
 🔴 红线守望：XJ3Net.probeBase 唯一实现不回退（中继经运输层包装接管全局
-   fetch，mobile.js 不得出现探活拷贝）；mobile.html 全内联零外链（libsodium
+   fetch，mobile_app.js 不得出现探活拷贝）；mobile.html 全内联零外链（libsodium
    必须内联，不得出现 <script src= 外链）。
 """
 import json
@@ -61,11 +61,11 @@ class RelayKeyGuardAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_relay_keys_in_source_and_inline(self):
-        """新键读写链在 mobile.js 源件与 mobile.html 内联段双在位。"""
+        """新键读写链在 mobile_app.js 源件与 mobile.html 内联段双在位。"""
         for stmt in ("localStorage.getItem('xj3_relay_on')",
                      "localStorage.getItem('xj3_relay_url')"):
             self.assertIn(stmt, self.js)
@@ -96,7 +96,7 @@ class TunnelFetchAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_tunnelfetch_exists_source_and_inline(self):
@@ -109,11 +109,16 @@ class TunnelFetchAnchorTests(unittest.TestCase):
         block = _span(self.js, "function tunnelFetch(path, init) {",
                       "function relayDirectFetch(path, init) {")
         code = _code_only(block)
+        # M2.11 分级超时：探活 3s / 普通 5s（旧恒定 10s 退役）
         for token in ("op: 'http'", "method: method", "path: path",
-                      "body_b64: bodyB64", "10000"):
+                      "body_b64: bodyB64",
+                      "var timeoutMs = isProbe ? 3000 : 5000;"):
             self.assertIn(token, code)
+        # M2.11.12 泄漏根治批：http_resp 结算改流式帧序列
+        # （slotReq.resolve(tunnelStreamResponse(...))），旧 slotReq.resolve(msg)
+        # 已退役——改用下一个函数边界切段，避免锚实现细节字面量。
         resp = _span(self.js, "msg.op === 'http_resp' && msg.id && RELAY.pending[msg.id]",
-                     "slotReq.resolve(msg);")
+                     "function tunnelFetch(path, init) {")
         self.assertIn("delete RELAY.pending[msg.id];", resp)
         self.assertIn("msg.stream", resp)  # v1.1.1 流式帧分支
 
@@ -144,7 +149,7 @@ class KemDemOrderAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
 
     def test_key_delivery_only_after_wave_ack(self):
         """key_delivery 只许出现在 wave_ack 分支内（发起方=手机）。"""
@@ -176,7 +181,7 @@ class SodiumFallbackAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_disable_branch_with_exact_copy(self):
@@ -217,7 +222,7 @@ class DegradeAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def test_relay_banner_element_single(self):
@@ -226,10 +231,15 @@ class DegradeAnchorTests(unittest.TestCase):
     def test_degrade_branch_and_retry(self):
         deg = _code_only(_span(self.js, "function relayDegrade(text) {",
                                "function relayConnect() {"))
-        self.assertIn("'中继不可达：已回退直连模式，恢复后自动重连'", deg)
+        # M2.11 双横幅案：降级文案只进 RELAY.degradeMsg → updateBannerText
+        # 单一声源；无局域网基址时改温和"正在重连"（没东西可回退）。
+        self.assertIn("RELAY.degradeMsg = text || (BASE", deg)
+        self.assertIn("'中继暂不可达：已回退局域网直连", deg)
+        self.assertIn("updateBannerText();", deg)
         retry = _code_only(_span(self.js, "function scheduleRelayRetry() {",
                                  "function relayConnect() {"))
-        self.assertIn("setTimeout(relayConnect, 30000)", retry)
+        # M2.11.4 回前台 15s 快梯窗口 3s 一试，窗口外维持 30s 省电周期
+        self.assertIn("setTimeout(relayConnect, fast ? 3000 : 30000)", retry)
 
     def test_wrapper_falls_back_to_direct(self):
         """运输层降级路径：隧道未就绪→原样透传原生 fetch（直连模式，
@@ -237,10 +247,13 @@ class DegradeAnchorTests(unittest.TestCase):
         wrapper = _code_only(_span(self.js, "window.fetch = function (input, init) {",
                                    "function apiPathOf(url) {"))
         self.assertIn("return nativeFetch(input, init);", wrapper)
-        self.assertIn("relayUsable()", wrapper)
+        # M2.10.3/V5：路由改 RELAY.on + LINK.lanAlive 直连优先，
+        # 隧道兜底走 tunnelFetch（旧 relayUsable() 判定已退役）
+        self.assertIn("if (LINK.lanAlive)", wrapper)
+        self.assertIn("return tunnelFetch(path, init);", wrapper)
 
     def test_probe_single_impl_untouched(self):
-        """红线守望：探活唯一实现不回退——mobile.js 仍转发 XJ3Net.probeBase，
+        """红线守望：探活唯一实现不回退——mobile_app.js 仍转发 XJ3Net.probeBase，
         不得出现探活拷贝。"""
         self.assertIn("return XJ3Net.probeBase(base, 5000, diagRecord);", self.js)
         self.assertNotIn("var ctl = new AbortController();", self.js)
@@ -305,7 +318,7 @@ class QrPairAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
     def _skip_if_no_node(self):
@@ -438,7 +451,16 @@ function makeEl(tag) {
       return want;
     }
   };
-  el.appendChild = function (c) { c.parentNode = el; el.children.push(c); c.isConnected = true; return c; };
+  el.appendChild = function (c) {
+    // M2.11.5：DocumentFragment 语义——碎片挂到父节点时平铺其子节点
+    // （思考行+气泡行=真兄弟节点），node 桩按浏览器行为模拟。
+    if (c && c._isFragment) {
+      (c.children || []).slice().forEach(function (kid) { el.appendChild(kid); });
+      c.children = [];
+      return c;
+    }
+    c.parentNode = el; el.children.push(c); c.isConnected = true; return c;
+  };
   el.removeChild = function (c) {
     var i = el.children.indexOf(c);
     if (i >= 0) { el.children.splice(i, 1); }
@@ -479,6 +501,15 @@ function searchTree(root, pred) {
 var __body = makeEl('body');
 global.document = {
   createElement: function (t) { return makeEl(t); },
+  // M2.11.5 胶囊挤压案：botRowEl 返回 DocumentFragment；旧 DOM 桩缺此法
+  // → renderWelcomeIfEmpty 抛 TypeError、驱动 returncode!=0（运行时锚
+  // 集体假红）。补齐并按浏览器语义平铺子节点（见 makeEl.appendChild）。
+  createDocumentFragment: function () {
+    var frag = makeEl('#document-fragment');
+    frag.nodeType = 11;
+    frag._isFragment = true;
+    return frag;
+  },
   getElementById: function (id) {
     return searchTree(__body, function (e) { return e.id === id; })[0] || null;
   },
@@ -561,6 +592,10 @@ setTimeout(function () {
       ? window.__xj3Mobile.relayState() : null,
     relayBannerHidden: !!(rb && rb.hidden),
     relayBannerText: __relaySpan.textContent,
+    // M2.11 双横幅案：降级文案改走 updateBannerText 单一声源（连接横幅），
+    // 独立中继横幅不再叠加——同时采集新落点，两代行为都可断言。
+    connBannerHidden: !!(document.getElementById('mConnBanner') || {}).hidden,
+    connBannerText: __bannerSpan.textContent,
     wsUrls: global.__wsLog.instances.map(function (w) { return w.url; }),
     wsSent: global.__wsLog.sent.slice(),
     fetchCalls: global.__result.fetchCalls.slice(),
@@ -657,7 +692,7 @@ setTimeout(function () { global.__driveHttp(); }, 120);
 
 def _run_node(prefix, extra_footer="", wait=400):
     core = _read("xj3_network_core.js")
-    mjs = _read("mobile.js")
+    mjs = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
     footer = FOOTER_TMPL % {"scenario": "run", "wait": wait} + extra_footer
     script = prefix + HARNESS + "\n" + core + "\n" + mjs + "\n" + footer
     return subprocess.run(["node"], input=script.encode("utf-8"),
@@ -672,7 +707,7 @@ def _parse_marker(proc):
 
 
 class RelayRuntimeSmokeTests(unittest.TestCase):
-    """真跑 core+mobile.js：sodium 缺席停用 / 契约闭环 / 连接失败降级。"""
+    """真跑 core+mobile_app.js：sodium 缺席停用 / 契约闭环 / 连接失败降级。"""
 
     def _skip_if_no_node(self):
         if not shutil.which("node"):
@@ -760,8 +795,13 @@ class RelayRuntimeSmokeTests(unittest.TestCase):
                          proc.stderr.decode("utf-8", "replace"))
         r = _parse_marker(proc)
         self.assertTrue(r["relay"]["degraded"], "未进入降级态")
-        self.assertFalse(r["relayBannerHidden"], "降级横幅未示警")
-        self.assertIn("中继不可达", r["relayBannerText"])
+        # M2.11 双横幅案：降级文案只进 updateBannerText 单一声源（连接横幅），
+        # 独立中继横幅不再叠加；宽限期内 hidden 可为真（M2.11.2 秒弹案），
+        # 故锚文案落点而非显隐，断言更强也更稳。
+        self.assertIn("中继暂不可达：已回退局域网直连", r["connBannerText"],
+                      "降级文案未落到单一声源：%s" % r["connBannerText"])
+        self.assertEqual(r["relayBannerText"], "",
+                         "M2.11 单一声源：独立中继横幅不得再叠降级文案")
         # 回退直连：探活经包装层落入原生 fetch 且带 BASE 前缀
         self.assertTrue(any(u == "http://lan-pc:5003/api/health" for u in r["fetchCalls"]),
                         "降级后未回退直连（未见 BASE 前缀请求）：%s" % r["fetchCalls"])

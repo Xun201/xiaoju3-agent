@@ -68,16 +68,24 @@ class ShellScriptTest(unittest.TestCase):
     """shell 启动脚本：语法、拉起顺序、日志口径、守护/stop.flag 逻辑保留。"""
 
     def test_bash_syntax(self):
-        if shutil.which("bash") is None:
+        bash = shutil.which("bash")
+        if bash is None:
             self.skipTest("bash 不可用，跳过语法检查")
         for path in (START_SH, RESTART_SH):
             with self.subTest(script=os.path.basename(path)):
                 # 路径参数对 bash 环境敏感：MSYS bash 吃反斜杠转义，WSL bash 看不见
-                # Windows 盘符路径——统一从 stdin 喂脚本（bash -n < file）对任何 bash 都成立
+                # Windows 盘符路径——统一从 stdin 喂脚本（bash -n < file）。
+                # 2026-11-05 环境隔离（全仓真绿批）：
+                # ① 裸 "bash" 会命中 WindowsApps 的 wsl 别名（输出 GBK 中文、
+                #    还触发本机安全策略拦截），改用 which 的绝对路径锁死
+                #    PortableGit 真 bash；
+                # ② capture bytes 自行解码，不依赖本机 locale——旧 text=True
+                #    按 utf-8 解 GBK 抛 UnicodeDecodeError，两个 subtest 假红。
                 with open(path, "rb") as fh:
-                    r = subprocess.run(["bash", "-n"], stdin=fh,
-                                       capture_output=True, text=True)
-                self.assertEqual(r.returncode, 0, r.stderr)
+                    r = subprocess.run([bash, "-n"], stdin=fh,
+                                       capture_output=True)
+                err = (r.stderr or b"").decode("utf-8", "replace")
+                self.assertEqual(r.returncode, 0, err)
 
     def test_start_sh_only_single_service(self):
         # 架构合并：唯一服务进程 xiaoju3_dashboard.py（5002 彻底废弃）

@@ -61,7 +61,6 @@ datas=[
     ('desktop-pet.js', '.'),
     ('mobile.html', '.'),              # 移动端三件套（MA1 骨架，/console/mobile.html）
     ('mobile.css', '.'),
-    ('mobile.js', '.'),
     ('.env.example', '.'),             # 首启配置模板（数据根引导用）
     ('mood_rules.json', '.'),          # #271① M1 规则表（缺它 frozen 静默回退最小词表——20261010 真机实锤）
     ('mood_tone.json', '.'),           # #271① M2 语气映射表（缺它 M2 静默失效）
@@ -170,6 +169,12 @@ datas=[
         'plugins.qq_send_image',
         'plugins.todo_extractor',
         'plugins.todo_aging',    # heartbeat 函数内 lazy import（modulegraph 可扫，显式列保险）
+        # ── 心跳链两个 lazy 监控模块（2026-11-05 补）：
+        #    deps_watchdog（本地依赖看门狗）+ cert_monitor（P1 中继证书监控）
+        #    都是 heartbeat() 函数内 import，静态分析可扫但不保证；显式列入
+        #    PYZ，防 frozen 态 ImportError 被 except 吞掉=监控静默失效。
+        'deps_watchdog',
+        'cert_monitor',
         'plugins.todo_text',     # #261：intent_router 字符串动态引用（importlib 对静态分析不可见，必须显式列）
         'plugins.todo_query',    # todo_query 意图（查待办直达）：intent_router 字符串动态引用，同上铁律
         # ── 桌面技能 DA1（2026-10-31）：desktop_tools 经 tool_registry

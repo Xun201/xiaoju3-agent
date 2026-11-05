@@ -1513,6 +1513,9 @@
     <link rel="icon" href="data:,">
 </head>
 <body>
+    <!-- P1 中继证书临期通告栏（2026-11-05 批）：默认 hidden，心跳探测证书
+         <14 天时由 console.js 填内容并显示；健康态自动收起。流式占位不遮挡。 -->
+    <div id="cert-alert-bar" role="status" hidden style="box-sizing:border-box;width:100%;padding:9px 16px;text-align:center;font-size:13px;line-height:1.5;border-bottom:1px solid rgba(0,0,0,.08);background:#fff6e5;color:#8a5a00;"></div>
     <!-- 首装引导覆盖层（步 A4b）：默认 hidden，仅 first_run 且未跳过时由 console.js 弹出 -->
     <div id="first-run-overlay" hidden>
         <div class="first-run-card">

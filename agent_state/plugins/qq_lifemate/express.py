@@ -167,6 +167,15 @@ def send_cq(cq_message, proactive=False):
     if (os.environ.get("XIAOJU3_TEST_MODE", "0") or "0").strip() == "1":
         print("🧪 [express] TEST_MODE=1 物理断发（不触生产 NapCat）")
         return False
+    # 🚨 紧急熔断总闸（第一期 P2，2026-11-04 老板令）：熔断中一切
+    # QQ 出站（主动+被动）物理断发——紧急场景宁可全静默。
+    try:
+        import emergency_fuse as _fuse
+        if _fuse.tripped():
+            print("🚨 [express] 紧急熔断中：消息出站全断（emergency_fuse）")
+            return False
+    except Exception:
+        pass   # 熔断模块自身故障绝不阻断原链路
     # 🔴 终极灭绝令：全局禁止主动推送
     if (os.environ.get("XIAOJU3_ALLOW_PROACTIVE", "1") or "1").strip() == "0":
         import traceback

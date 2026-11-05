@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """M2.1 真机补丁（2026-11-01 队长两截图实锤）回归锚：扫码全屏 + 配对门中继直连入口。
 
-锚定对象：mobile.js / mobile.css 源件 + mobile.html 内联段（三处同步纪律：
+锚定对象：mobile_app.js / mobile.css 源件 + mobile.html 内联段（三处同步纪律：
 APK 执行的是内联版，内联缺=修复没进包）+ build.gradle 版本三件套。
 
 四组锚（全部语句形态 + 区域提取，_code_only 剥注释防 docstring 误触）：
@@ -58,7 +58,7 @@ class GateRelayEntryAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
         cls.gate = _span(cls.js, "function showPairGate() {", "var pairGateDismissed = false;")
 
@@ -127,7 +127,7 @@ class ScanFullscreenStyleAnchorTests(unittest.TestCase):
     def setUpClass(cls):
         cls.css = _read("mobile.css")
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
 
     def test_fullscreen_rules_in_css(self):
         """全屏三件：position:fixed + inset:0 + z-index:99999（覆盖一切）。"""
@@ -190,7 +190,7 @@ class RecognitionLayerContractTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
 
     def test_recognition_contract_statements(self):
         """契约语句形态锚：后摄高清约束/playsinline 静音/QR 格式/双引擎/

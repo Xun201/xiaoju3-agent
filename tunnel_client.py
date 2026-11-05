@@ -67,7 +67,7 @@ from relay_crypto import CryptoError, fingerprint, frame_decrypt, frame_encrypt
 TAG = "[tunnel]"
 
 # ---- M2.7（2026-11-01 队长裁决）：协议版本 + 中继来源打标 ----
-# PROTOCOL_VERSION 进 register 帧（三端同批：server.py / 本端 / mobile.js）；
+# PROTOCOL_VERSION 进 register 帧（三端同批：server.py / 本端 / mobile_app.js（mobile.js 死件已归档））；
 # 不匹配时服务器回 PROTOCOL_MISMATCH 错误帧 + 显式文案，绝不静默。
 PROTOCOL_VERSION = 1
 # 桥接注入的唯一新增头：X-XJ3-Via: relay（手机不可伪造——密文隧道内层

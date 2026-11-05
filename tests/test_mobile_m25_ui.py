@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """M2.5 双特性回归锚（2026-11-01 队长令：思维链三态 + 待办三组抽屉）。
 
-锚定对象：mobile.js / mobile.css 源件 + mobile.html 内联段（三处同步纪律：
+锚定对象：mobile_app.js / mobile.css 源件 + mobile.html 内联段（三处同步纪律：
 APK 执行的是内联版，内联缺=修复没进包）。全部语句形态锚（_span 区域提取），
-分组函数两组为"纯逻辑锚"——抽出 mobile.js 真函数体交给 node 执行断言
+分组函数两组为"纯逻辑锚"——抽出 mobile_app.js 真函数体交给 node 执行断言
 （不复制逻辑重写，杜绝锚与实现两张皮）。
 
 思维链（特性一，DeepSeek 风格三态）：
@@ -63,17 +63,18 @@ class ThinkChainStreamAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.live = _span(cls.js, "function ensureLiveThink() {",
                          "/* ==================== 8.5 离线草稿箱")
 
     def test_streaming_incremental_append(self):
-        """锚 1（M2.7⑧ 更新）：流式=appendChild(createTextNode) 增量追加；
-        旧 40 行截断循环（整块重排跳动源）绝迹；无 innerHTML 整块重写。"""
-        self.assertIn("live.appendChild(document.createTextNode(s));",
-                      self.live)
+        """锚 1（M2.11.3 队长令改写）：思考期=Loading 胶囊，流式文本只
+        累积进 api.buf 不外显；fold 时一次性 renderRich 渲染。旧
+        createTextNode 逐字直出 / 40 行截断 / 流式期整块重排绝迹。"""
+        self.assertIn("api.buf += s;", self.live)
+        self.assertIn("c.stream.innerHTML = renderRich(api.buf", self.live)
+        self.assertNotIn("createTextNode", self.live)
         self.assertNotIn("while (ol.children.length > 40)", self.js)
-        self.assertNotIn("stream.innerHTML =", self.live)
 
     def test_stick_condition_40px(self):
         """锚 3：THINK_FOLLOW_THRESHOLD=40；nearBottom(px) 参数化；addText
@@ -81,19 +82,24 @@ class ThinkChainStreamAnchorTests(unittest.TestCase):
         self.assertIn("var THINK_FOLLOW_THRESHOLD = 40;", self.js)
         self.assertIn("var th = (px === undefined) ? FOLLOW_THRESHOLD : px;",
                       self.js)
-        self.assertIn("if (nearBottom(THINK_FOLLOW_THRESHOLD)) { scrollToBottom(false); }",
-                      self.live)
+        # M2.11.3 后思考卡走统一 followIfPinned() 出口（仅跟随态吸底），
+        # 流式期不再逐字判 40px；贴底门槛常量与 nearBottom(px) 参数化仍在。
+        self.assertIn("followIfPinned();", self.live)
+        self.assertIn("if (following) { scrollToBottom(false); }", self.js)
 
     def test_three_state_timing(self):
-        """锚 4（M2.7⑧ 更新）：流式期无任何头行/占位（'思考中'绝迹于流式段）；
-        done 后 '已深度思考 · 用时 X.X 秒'（toFixed(1)）+THINK_COLLAPSE_MS=800
-        自动收起（旧 1500ms 绝迹）。"""
+        """锚 4（M2.11.3/11.4 队长令改写）：思考期 Loading 胶囊
+        '正在深度思考…' → 首 answer 帧/done 立即 fold 成
+        '已深度思考·用时 N 秒' 胶囊（整数秒 Math.round），默认收起可展开。
+        旧骨架/占位与定时自动折叠（800/1500ms）绝迹。"""
         self.assertNotIn("思考中", self.live)
         self.assertNotIn("think-skeleton", self.js)
-        self.assertIn("var THINK_COLLAPSE_MS = 800;", self.js)
-        self.assertIn("'已深度思考 · 用时 ' + secs.toFixed(1) + ' 秒'",
-                      self.js)
-        self.assertIn("}, THINK_COLLAPSE_MS);", self.live)
+        self.assertIn("c.label.textContent = '正在深度思考…';", self.live)
+        self.assertIn("c.label.textContent = thinkElapsedLabel(api.startedAt);",
+                      self.live)
+        self.assertIn("c.setOpen(false);", self.live)
+        self.assertIn("'已深度思考·用时 ' + n + ' 秒'", self.js)
+        self.assertNotIn("THINK_COLLAPSE_MS", self.js)
         self.assertNotIn("}, 1500);", self.live)
 
 
@@ -141,12 +147,12 @@ class ThinkAccordionLayoutAnchorTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TodoGroupPureLogicTests(unittest.TestCase):
-    """分组函数纯逻辑锚×2：抽出 mobile.js 真函数体（localYmd/todoGroupKey/
+    """分组函数纯逻辑锚×2：抽出 mobile_app.js 真函数体（localYmd/todoGroupKey/
     groupTodos）交 node 执行——不复制逻辑重写。"""
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.span = _span(cls.js, GROUP_FN_SPAN_START, GROUP_FN_SPAN_END)
 
     def _run_node(self, payload_js):
@@ -227,7 +233,7 @@ class TodoGroupUiAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.css = _read("mobile.css")
 
     def test_badge_count_sync_and_colors(self):

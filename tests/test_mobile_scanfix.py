@@ -2,14 +2,14 @@
 """M2.3 扫码修复（2026-11-01 队长真机两码全灭实锤）回归锚。
 
 根因（行号级）：
-  ① mobile.js 旧识别层只挂 BarcodeDetector 单引擎——国产无 GMS WebView
+  ① mobile_app.js 旧识别层只挂 BarcodeDetector 单引擎——国产无 GMS WebView
      window.BarcodeDetector 缺席即整链死（jsQR 兜底在 M2 换壳时未回迁，
      旧注释自认"jsQR 逐帧兜底未回迁"）；
   ② getUserMedia 无分辨率请求（{ facingMode:'environment' } 裸约束）→
      WebView 默认 640x480 级低清流，密集中继 JSON 码模块糊；
   ③ console.js renderPairQr 纠错 M+静区 2+盒 240px，密度与容错双低。
 
-锚定对象：mobile.js 源件 + mobile.html 内联段（APK 执行内联版，内联缺=
+锚定对象：mobile_app.js 源件（mobile.js 死件 2026-11-05 已归档） + mobile.html 内联段（APK 执行内联版，内联缺=
 修复没进包）+ console.js + mobile.css——全部语句形态锚，不锚注释文本
 （_code_only 剥注释防 docstring 误触）。
 """
@@ -51,7 +51,7 @@ class CameraConstraintAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")
         cls.scan = _span(cls.js, "function openPairScanner() {",
                          "function showPairGate() {")
 
@@ -71,7 +71,7 @@ class CameraConstraintAnchorTests(unittest.TestCase):
 
     @unittest.skip("M2.8 拆外件重构：源件 vs 内联比对改为源件 vs 外件")
     def test_source_and_inline_equal_scan_region(self):
-        """识别层改动进包判据：mobile.js 源件与 mobile.html 内联段同区域
+        """识别层改动进包判据：mobile_app.js 源件与 mobile.html 内联段同区域
         逐字节全等（三处同步纪律，APK 执行的是内联版）。"""
         html = _read("mobile.html")
         src_scan = _span(self.js, "function openPairScanner() {",
@@ -89,7 +89,7 @@ class DecodePipelineAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")
         cls.scan = _span(cls.js, "function openPairScanner() {",
                          "function showPairGate() {")
 
@@ -163,7 +163,7 @@ class AlbumFallbackAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")
         cls.css = _read("mobile.css")
         cls.scan = _span(cls.js, "function openPairScanner() {",
                          "function showPairGate() {")

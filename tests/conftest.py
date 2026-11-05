@@ -108,3 +108,31 @@ def _reset_search_rate_limit():
     except (ImportError, AttributeError):
         pass   # search_tools 不在测试路径时静默跳过
     yield
+
+
+# ---------------------------------------------------------------------------
+# 5. pytest 临时目录归位（2026-11-05 老板令：safe-delete 钩子拦截根治）
+#    根因：系统 Temp 下 pytest-of-Xun/garbage-* 累积了 285 个文件，pytest
+#    每轮启动会批量 rmtree 清理历史 garbage，触发本机 safe-delete 钩子
+#    （单轮 >50 文件阈值）→ session 收尾崩、汇总行写不出、退出码 1，
+#    用例本身全绿也被误判成"跑挂了"。
+#    做法：每轮分配项目内唯一 basetemp（_dev/ 已 gitignore），pytest 只
+#    mkdir 不删历史，彻底绕开系统 Temp 的 garbage 清理；汇总行与退出码
+#    恢复正常。目录带时间戳+pid 保证唯一——显式 basetemp 若已存在会被
+#    pytest 先 rmtree，唯一路径才不会重新踩同一个钩子。
+# ---------------------------------------------------------------------------
+def pytest_configure(config):
+    import os as _os
+    import time as _time
+    if config.getoption("basetemp", default=None) is not None:
+        return   # 调用方显式指定（调试/CI）时不越权改写
+    root = _os.path.join(
+        _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
+        "_dev", "tmp", "pytest")
+    # pytest 对显式 basetemp 只调用 basetemp.mkdir()（不建父目录）——父目录
+    # 缺失时每个 tmp_path 用例都抛 FileNotFoundError(WinError 3)，实测 177
+    # 连坐。必须在此预建父级；唯一子目录仍由 pytest 自己创建，避免它
+    # 反过来 rmtree 已存在的目录。
+    _os.makedirs(root, exist_ok=True)
+    config.option.basetemp = _os.path.join(
+        root, "%s-%d" % (_time.strftime("%Y%m%d-%H%M%S"), _os.getpid()))

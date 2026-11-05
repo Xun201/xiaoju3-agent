@@ -1333,6 +1333,19 @@ def api_history_delete():
     return jsonify({"code": 200, "data": {"messages": []}})
 
 
+def _read_cert_alert():
+    """P1 证书告警轻读（不触发探测）：读不到/模块缺席一律 None。
+
+    状态接口 2s 轮询——这里绝不做 TLS 握手（网络探测归心跳节流 6h），
+    只读心跳已落的结果文件；任何异常都吞掉，不让监控拖垮 dashboard。
+    """
+    try:
+        import cert_monitor
+        return cert_monitor.get_status()
+    except Exception:
+        return None
+
+
 @app.route("/api/status")
 def api_status():
     """系统状态 API：{code, data:{cpu, memory, temperature, timestamp, tts_voice,
@@ -1408,6 +1421,10 @@ def api_status():
             "version": XIAOJU3_VERSION,      # 程序版本（步 A1，前端标题徽标）
             "test_build": paths.is_test_build(),   # #222 测试版标志（前端横幅）
             "creator": system_handler.get_creator_name() or None,   # 创作者署名（批次②）
+            # P1 中继证书临期告警（2026-11-05 批）：心跳 6h 探测写
+            # agent_state/cert_alert.json，此处轻读下发；健康态/无文件为 None
+            # ——证书到期=手机+香橙派全断联，必须让人在控制台看得见。
+            "cert_alert": _read_cert_alert(),
         }
     })
 

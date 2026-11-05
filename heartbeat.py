@@ -609,6 +609,17 @@ def heartbeat_loop(interval=None, sense_fn=None, ask_fn=None, execute_fn=None,
             pass
         except Exception as e:
             print(f"⚠️ [看门狗] 探活异常（跳过）: {e}")
+        # 🔐 中继证书监控（P1，2026-11-05 批）：TLS 握手读 notAfter，
+        # <14 天告警+落 cert_alert.json（dashboard 可读）；节流 6 小时。
+        try:
+            import cert_monitor as _cm
+            _cm_note = _cm.heartbeat_tick()
+            if _cm_note:
+                print(f"🔐 [证书] {_cm_note}")
+        except ImportError:
+            pass
+        except Exception as e:
+            print(f"⚠️ [证书] 监控异常（跳过）: {e}")
         heartbeat_once(sense_fn=sense_fn, ask_fn=ask_fn, execute_fn=execute_fn,
                        sense_states_fn=sense_states_fn)
         rounds += 1

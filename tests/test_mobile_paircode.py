@@ -8,7 +8,7 @@
 300s 一次性；404 {'error':'PAIR_NOT_FOUND'}；中继地址未配置缺省
 198.18.6.73:8443；HTTPS+内嵌证书信任（networkSecurityConfig，M2.2 就位）。
 
-锚定对象：mobile.js 源件 + mobile.html 内联段（三处同步纪律：APK 执行的是
+锚定对象：mobile_app.js 源件 + mobile.html 内联段（三处同步纪律：APK 执行的是
 内联版，内联缺=修复没进包）。
 
 锚四组（任务书点名≥4）：
@@ -61,7 +61,7 @@ class PairCodeStaticAnchorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
         cls.section = _span(cls.js, "function renderRelaySection(inGate) {",
                             "installTransportFetch();")
@@ -173,7 +173,16 @@ function makeEl(tag) {
       return want;
     }
   };
-  el.appendChild = function (c) { c.parentNode = el; el.children.push(c); c.isConnected = true; return c; };
+  el.appendChild = function (c) {
+    // M2.11.5：DocumentFragment 语义——碎片挂到父节点时平铺其子节点
+    // （思考行+气泡行=真兄弟节点），node 桩按浏览器行为模拟。
+    if (c && c._isFragment) {
+      (c.children || []).slice().forEach(function (kid) { el.appendChild(kid); });
+      c.children = [];
+      return c;
+    }
+    c.parentNode = el; el.children.push(c); c.isConnected = true; return c;
+  };
   el.removeChild = function (c) {
     var i = el.children.indexOf(c);
     if (i >= 0) { el.children.splice(i, 1); }
@@ -214,6 +223,15 @@ function searchTree(root, pred) {
 var __body = makeEl('body');
 global.document = {
   createElement: function (t) { return makeEl(t); },
+  // M2.11.5 胶囊挤压案：botRowEl 返回 DocumentFragment；旧 DOM 桩缺此法
+  // → renderWelcomeIfEmpty 抛 TypeError、驱动 returncode!=0（运行时锚
+  // 集体假红）。补齐并按浏览器语义平铺子节点（见 makeEl.appendChild）。
+  createDocumentFragment: function () {
+    var frag = makeEl('#document-fragment');
+    frag.nodeType = 11;
+    frag._isFragment = true;
+    return frag;
+  },
   getElementById: function (id) {
     return searchTree(__body, function (e) { return e.id === id; })[0] || null;
   },
@@ -323,7 +341,7 @@ setTimeout(function () {
 
 def _run_node(resp, wait=1500):
     core = _read("xj3_network_core.js")
-    mjs = _read("mobile.js")
+    mjs = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
     footer = FOOTER_TMPL % {"scenario": resp, "wait": wait}
     script = (PAIR_FETCH_STUB % {"resp": resp}) + "\n" + HARNESS + "\n" + core \
         + "\n" + mjs + "\n" + footer + "\n" + DRIVER
@@ -339,7 +357,7 @@ def _parse_marker(proc):
 
 
 class PairCodeRuntimeSmokeTests(unittest.TestCase):
-    """node 真跑 core+mobile.js：URL 构造 / 404+网络失败分流 / adopt 领养链。"""
+    """node 真跑 core+mobile_app.js：URL 构造 / 404+网络失败分流 / adopt 领养链。"""
 
     def _skip_if_no_node(self):
         if not shutil.which("node"):

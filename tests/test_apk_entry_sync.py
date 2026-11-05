@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """APK 入口件同步铁律锚（2026-11-01 假打包事故根治）。
 
-事故：M2/M2.1 两批同步链更新了源件与 assets/mobile.js，唯独没重建
+事故：M2/M2.1 两批同步链更新了源件与 assets/mobile_app.js，唯独没重建
 真正入口 assets/public/index.html（Capacitor 默认加载它）——APK 跑旧
 代码、IAB 验仓库 mobile.html 全绿=双源漂移假打包（队长真机实锤）。
 

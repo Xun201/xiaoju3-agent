@@ -29,6 +29,15 @@ if not defined XJ3_VER (
 )
 echo     版本 %XJ3_VER%
 
+rem [2026-11-05 老板令] 打包脚本自动同步前端版本号，杜绝"PC 升了前端没升"
+echo [2.2/5] 前端版本号自动同步（xiaoju3.py → mobile_app.js 三源）...
+python sync_front_version.py
+if errorlevel 1 (
+    echo [FAIL] 前端版本同步失败——不带错版本出包。
+    endlocal
+    exit /b 1
+)
+
 echo [2.5/5] playwright driver windowsHide 补丁（防冻结抓取闪黑框）...
 python _dev\patch_playwright_windows_hide.py
 if errorlevel 1 (

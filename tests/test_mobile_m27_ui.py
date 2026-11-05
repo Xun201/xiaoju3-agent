@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """M2.7 移动批回归锚（Mobile v1.1.2，2026-11-01）：九特性语句形态锚 +
-内联段同步锚。锚定对象：mobile.js / mobile.css 源件 + mobile.html 内联段
+内联段同步锚。锚定对象：mobile_app.js / mobile.css 源件 + mobile.html 内联段
 （三处同步纪律：APK 执行内联版，内联缺=修复没进包）。
 
 特性对照（ask 口径）：
@@ -44,7 +44,7 @@ LIVE_THINK_END = "/* ==================== 8.5 离线草稿箱"
 class M27SourceBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.js = _read("mobile.js")
+        cls.js = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
         cls.css = _read("mobile.css")
         cls.html = _read("mobile.html") + "\n" + _read("mobile_app.js")
 
@@ -94,10 +94,10 @@ class V5LanFirstAnchorTests(M27SourceBase):
     def test_routing_lan_before_tunnel(self):
         """锚②-2：运输层路由顺序=lanAlive 直连优先于 relayUsable 隧道
         （省电省流量；到家自动切换——每轮 15s 探活重探局域网）。"""
-        route = _span(self.js, "var path = apiPathOf(url);",
-                      "return nativeFetch(input, init);\n            }")
+        route = _span(self.js, "window.fetch = function (input, init) {",
+                      "function apiPathOf(url) {")
         self.assertLess(route.index("if (LINK.lanAlive)"),
-                        route.index("if (relayUsable())"))
+                        route.index("return tunnelFetch(path, init);"))
 
     def test_linkcheck_v5_branch(self):
         """锚②-3：linkCheck V5 分支——中继开且有基址先探局域网，通=直连
@@ -168,8 +168,10 @@ class HistoryPagingAnchorTests(M27SourceBase):
         """锚⑤-3：行构建与流挂载拆分（userRowEl/botRowEl）——分页建行
         不入流、插入点自定；追加路径行为不变。"""
         self.assertIn("function userRowEl(text) {", self.js)
-        self.assertIn("function botRowEl(text, source) {", self.js)
-        self.assertIn("return row.querySelector('.bubble');", self.js)
+        # M2.11.4/11.5：botRowEl 增 thinkInfo 双字段，返回 DocumentFragment
+        # （思考行+气泡行=真兄弟节点，胶囊挤压案修复）。
+        self.assertIn("function botRowEl(text, source, thinkInfo) {", self.js)
+        self.assertIn("return frag;", self.js)
 
     def test_history_css(self):
         """锚⑤-4：加载更早按钮样式（胶囊虚线，居中行）。"""
@@ -245,30 +247,33 @@ class TodoSwipeAnchorTests(M27SourceBase):
 
 class ThinkLiveAnchorTests(M27SourceBase):
     def test_streaming_has_no_card_or_placeholder(self):
-        """锚⑧-1：流式期=纯 .think-live 灰字直出——挂载段（函数体到 api
-        对象前）零 buildThinkCard/零 think-toggle/零 think-acc（占位结构
-        绝迹）；buildThinkCard 只在 collapse()（done 后 0.8s）出现。"""
+        """锚⑧-1（M2.11.3 队长令改写）：思考期=Loading 胶囊直出
+        （buildThinkCard + is-loading + '正在深度思考…'），文本只内部
+        累积、流式期零逐字 DOM 追加；旧骨架/脉冲占位绝迹。"""
         mount = _span(self.js, "function ensureLiveThink() {", "var api = {")
-        self.assertIn("var live = el('div', 'think-live');", mount)
-        self.assertNotIn("buildThinkCard", mount)
-        self.assertNotIn("think-toggle", mount)
-        self.assertNotIn("think-acc", mount)
+        self.assertIn("var c = buildThinkCard();", mount)
+        self.assertIn("c.btn.classList.add('is-loading');", mount)
+        self.assertIn("c.label.textContent = '正在深度思考…';", mount)
+        self.assertNotIn("createTextNode", mount)
         live = _span(self.js, "function ensureLiveThink() {", LIVE_THINK_END)
-        self.assertNotIn("think-toggle", live)
-        self.assertNotIn("think-acc", live)
+        self.assertIn("api.buf += s;", live)
         self.assertNotIn("think-skeleton", self.js)
         self.assertNotIn("think-card--live", self.js)
         self.assertNotIn("think-skeleton", self.css)
         self.assertNotIn("think-pulse", self.css)
 
     def test_collapse_replaces_with_accordion(self):
-        """锚⑧-2：done 后 0.8s 收起=原位 replaceChild 换手风琴卡（头行
-        '已深度思考 · 用时 X.X 秒'，默认收起，可展开回看）。"""
+        """锚⑧-2（M2.11.3 改写）：首 answer 帧/done 立即 fold——原位胶囊
+        去 Loading、头行'已深度思考·用时 N 秒'、setOpen(false) 默认收起
+        可展开回看；旧 replaceChild 换卡 + 定时折叠绝迹。"""
         live = _span(self.js, "function ensureLiveThink() {", LIVE_THINK_END)
         self.assertIn("var c = buildThinkCard();", live)
+        self.assertIn("fold: function () {", live)
+        self.assertIn("c.label.textContent = thinkElapsedLabel(api.startedAt);",
+                      live)
         self.assertIn("c.setOpen(false);", live)
-        self.assertIn("api.row.parentNode.replaceChild(c.row, api.row);", live)
-        self.assertIn("setTimeout(function () { self.collapse(); }, THINK_COLLAPSE_MS);", live)
+        self.assertNotIn("THINK_COLLAPSE_MS", live)
+        self.assertIn("think.fold();", self.js)   # 首 answer 帧触发
 
     def test_think_pill_deepseek_style(self):
         """锚⑧-3（M2.11.3 DeepSeek 对标）：胶囊 999px+spinner+展开块左竖线。"""
@@ -298,9 +303,12 @@ class PairRowAndVersionAnchorTests(M27SourceBase):
         self.assertNotIn("'flex:none;font-weight:600;'", self.js)
 
     def test_app_version_display(self):
-        """锚⑩：APP_VERSION='Mobile v1.1.2'（UI 只展示清晰大版本）关于页
-        双路径展示（在线/离线兜底）。"""
-        self.assertIn("var APP_VERSION = 'Mobile v1.1.2';", self.js)
+        """锚⑩（版本无关化）：APP_VERSION 必须与 PC 单一版本源 xiaoju3.py
+        对齐（发版不再打断本锚）；关于页在线/离线双路径都展示本地常量。"""
+        import re
+        core = _read("xiaoju3.py")
+        ver = re.search(r'XIAOJU3_VERSION\s*=\s*["\']([^"\']+)', core).group(1)
+        self.assertIn("var APP_VERSION = 'Mobile v%s';" % ver, self.js)
         about = _span(self.js, "function renderAboutPanel(body) {", "/* ==================== 6.6")
         self.assertEqual(about.count("'App 版本：' + APP_VERSION"), 2)
 
