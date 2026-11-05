@@ -88,6 +88,35 @@ from xiaoju3 import (AGENT_STATE_DIR, CLOUD_BALANCE_URL, CLOUD_KEY,
                      DASHBOARD_PORT, MAX_MESSAGES, TTS_VOICE,
                      XIAOJU3_VERSION)
 
+
+def _pick_free_port(preferred=None, probes=(5004, 5005, 5006, 5007, 5008)):
+    """P1 端口冲突自愈（2026-11-05 老板令）：preferred 被占时顺延探测。
+
+    返回 (port, shifted)：preferred 可用 → (preferred, False)；被外部
+    程序占 → probes 首个可用口 → (port, True)。全占 → 回退 preferred
+    （app.run 报错走既有失败路径，不静默漂移）。纯 socket bind 试占。
+    """
+    import socket
+    preferred = preferred or DASHBOARD_PORT
+
+    def _free(p):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s.bind(("0.0.0.0", p))
+                return True
+            finally:
+                s.close()
+        except OSError:
+            return False
+
+    if _free(preferred):
+        return preferred, False
+    for p in probes:
+        if _free(p):
+            return p, True
+    return preferred, False
+
 # 🐛 排障观测（2026-10-27）：stdout 行缓冲——live 日志实时落盘（此前块
 # 缓冲+多进程交错，意图路由 print 迟迟不现=观测盲区假象）。
 # windowed frozen 下 sys.stdout 可能为 None，守卫跳过（2026-10-27 崩启实锤）
@@ -336,6 +365,32 @@ def _local_lan_ips():
 def api_fuse_status():
     import emergency_fuse
     return jsonify({"code": 200, "data": emergency_fuse.status()})
+
+
+# ==================== 托盘退出全链闭环（2026-11-05 老板令：假死修复）====================
+# 病根：托盘在 launcher 层，退出只杀 5003——desktop 窗口进程（父进程）
+# 的监督线程发现"后端死了"自动 respawn 5003（60s 内 3 次）→ 用户看到
+# "退出后后台还活着"的假死。修复：托盘退出先打本端点 → desktop 收到
+# 置位 quitting 走既有 quit_app 全退链（关窗+停监督+杀后端+NapCat）。
+_QUIT_FLAG_FILE = os.path.join(AGENT_STATE_DIR, ".desktop_quit_requested")
+
+
+@app.route('/api/desktop/quit', methods=['POST'])
+def api_desktop_quit():
+    """托盘退出信号转发（launcher→5003→desktop 三进程链）。
+
+    机制：落 flag 文件（desktop 监督线程 2s 轮询消费）——不走 HTTP 直
+    推 desktop（desktop 无监听端口，它是 webview 客户端）。desktop 收到
+    后=quit_app(full_exit) 等价语义：关窗→finally 链全清（含 NapCat）。
+    端点只落文件立即 202（托盘不等 desktop——launcher 随后自杀即达）。
+    """
+    try:
+        os.makedirs(AGENT_STATE_DIR, exist_ok=True)
+        with open(_QUIT_FLAG_FILE, "w", encoding="utf-8") as f:
+            f.write(__import__("time").strftime("%Y-%m-%d %H:%M:%S"))
+        return jsonify({"code": 202, "data": {"queued": True}}), 202
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)[:80]}), 500
 
 
 @app.route('/api/fuse', methods=['POST'])
@@ -3541,8 +3596,12 @@ def serve():
     spawn-self 分流（方案 §2）的 dashboard 角色入口：exe 以
     --xj3-role=dashboard 拉起自身时由 desktop_launcher 调用本函数。
     """
+    global DASHBOARD_PORT   # P1 端口自愈在 serve 内重绑（global 先声明）
     # 🔒 #222 双版本互斥（2026-11-05 老板批复）：启动最早期——先于任何
     # 库加载/数据触碰。另一版本在跑（含未接锁老版）→ 弹窗+退出。
+    # （顺序铁律：互斥在前、端口自愈在后——互斥判定"5003 上是不是另一
+    # 个小橘"，是则退出而非换口；只有互斥过了才轮到"外部程序占口→自愈
+    # 顺延"的分支，语义不串台。）
     try:
         import single_instance
         _ver = __import__("xiaoju3").XIAOJU3_VERSION
@@ -3563,6 +3622,16 @@ def serve():
         raise
     except Exception as _si_e:
         print(f"⚠️ [互斥] 锁异常（放行启动，文件锁/端口层兜底）: {_si_e}")
+
+    # 🧯 P1 端口冲突自愈（2026-11-05 老板令）：互斥过了、5003 仍被占
+    # （=外部程序占用，非小橘实例）→ 自动顺延 5004-5008；换口显著提示
+    # （前端经同源相对路径请求零改动；NapCat webhook 打印新地址指引）。
+    _orig_port = DASHBOARD_PORT
+    DASHBOARD_PORT, _shifted = _pick_free_port(DASHBOARD_PORT)
+    if _shifted:
+        print(f"⚠️ [端口自愈] {_orig_port} 被外部程序占用 → 改用 "
+              f"{DASHBOARD_PORT}（NapCat webhook 请同步改为 "
+              f"http://127.0.0.1:{DASHBOARD_PORT}/onebot）")
 
     from xiaoju3_launcher import _redirect_stdio  # 延迟导入：保持现依赖面
     _redirect_stdio("dashboard")  # frozen 入口重定向（步 3）；非 frozen 空操作

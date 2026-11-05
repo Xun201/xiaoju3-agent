@@ -692,9 +692,31 @@ class XiaojuLauncher:
             print(f"⚠️ [tray] 打开控制台异常: {e}")
 
     def _tray_quit(self):
-        """托盘"退出小橘3号"：置位守护循环停止位→走既有优雅收尾。"""
+        """托盘"退出小橘3号"（2026-11-05 全链闭环升级：假死修复）。
+
+        旧病根：只置 _stop 杀自己孩子（5003）——desktop 窗口进程（父）
+        的监督线程会 respawn 5003，用户看到"退出后后台还活着"。
+
+        新链路（学微信全链退出）：
+        ① POST 5003 /api/desktop/quit → 落 .desktop_quit_requested 旗标
+        → desktop 监督线程 2s 内消费 → destroy 主窗走 full_exit 全清链
+        （杀后端+NapCat+释放单实例锁）；
+        ② 置位 _stop → 本进程（launcher）shutdown 整树自尽。
+        双通道并发（HTTP 通知 + launcher 死亡被 desktop 感知），先到先退。
+        """
         try:
-            self.out("🛑 [tray] 托盘退出指令——优雅停止全部模块...")
+            self.out("🛑 [tray] 托盘退出指令——全链退出（desktop+后端+NapCat）...")
+            # ① 通知 desktop 全退（旗标文件通道；失败静默——②兜底）
+            try:
+                import urllib.request
+                req = urllib.request.Request(
+                    "http://127.0.0.1:5003/api/desktop/quit",
+                    data=b"{}", method="POST",
+                    headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=2).read()
+            except Exception:
+                pass   # 5003 不在线（早已死）→ ② 死亡感知通道兜底
+            # ② 置位守护循环停止位 → shutdown 整树自尽
             self._stop = True
         except Exception as e:
             print(f"⚠️ [tray] 退出动作异常: {e}")

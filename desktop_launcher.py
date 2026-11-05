@@ -189,6 +189,47 @@ def _is_main_running(port=DASHBOARD_APP_PORT, timeout=1.0):
     return _is_port_listening(port, timeout=timeout)
 
 
+# 🧯 托盘退出全链闭环（2026-11-05）：与 xiaoju3_dashboard._QUIT_FLAG_FILE 同款
+_DESKTOP_QUIT_FLAG = os.path.join(
+    os.environ.get("AGENT_STATE_DIR")
+    or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "agent_state"),
+    ".desktop_quit_requested")
+
+
+def _launcher_process_dead():
+    """launcher 进程是否已死（托盘退出的伴生信号）。
+
+    判据：本进程（desktop 入口）的子进程树中已无 'xiaoju3'（exe 形态
+    launcher/dashboard 同名）或 'python' 跑 xiaoju3_launcher（源码形态）。
+    psutil 缺席 → False（不误判，全靠 flag 文件通道兜底）。
+    """
+    try:
+        import psutil
+        me = psutil.Process(os.getpid())
+        for child in me.children(recursive=True):
+            try:
+                name = (child.name() or "").lower()
+                cmd = " ".join(child.cmdline() or []).lower()
+                if "xiaoju3" in name or "xiaoju3_launcher" in cmd:
+                    return False   # 树里还有小橘进程=launcher 链未死
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        return True
+    except Exception:
+        return False   # 探测失败=不判死（flag 文件通道兜底）
+
+
+def _request_window_close(state):
+    """请求关闭主窗（托盘退出链：走 closing handler→full_exit 清理）。"""
+    win = state.get("window")
+    if win is not None:
+        try:
+            win.destroy()   # 直接 destroy（state["quitting"] 已置位，
+        except Exception:    # closing handler 会放行）
+            pass
+
+
 def _another_instance_serving(port=DASHBOARD_APP_PORT, timeout=1.0):
     """跨版本双开探测（#263 L1，2026-10-07）：5003 已被监听 = 已有实例在
     跑——**不分正式/测试通道**（真机双开实锤：桌面快捷方式历史上指向测试
@@ -402,12 +443,44 @@ def _supervise_backend(state, stop_event, respawn_fn, out=None,
     2 秒自尽）→ 自动 respawn；60 秒窗口内最多 max_restarts 次防循环；
     stop_event 置位（正常关窗清理路径最先置位）即退出，绝不与手动关闭
     竞争。state 为 {"proc": Popen|None} 共享字典，respawn 后回写。
+
+    🧯 托盘退出全链闭环（2026-11-05 老板令：假死修复）：
+    - 退出旗标消费：.desktop_quit_requested 存在（托盘退出经 5003 落的
+      文件）→ 置 state["quitting"]="full_exit" + destroy 主窗（走既有
+      finally 全清链：杀后端+NapCat）——托盘退出从此直达全退；
+    - respawn 前置闸：launcher 已死（托盘退出的另一信号——launcher 整
+      树自尽）→ 不复活、同样全退（堵死"杀 5003→复活 5003"的假死循环）。
     """
     out = out or (lambda msg: None)
     restarts = []
     while not stop_event.is_set():
+        # 🧯 退出旗标轮询（托盘→5003→flag 文件→本线程消费）
+        try:
+            if os.path.isfile(_DESKTOP_QUIT_FLAG):
+                try:
+                    os.remove(_DESKTOP_QUIT_FLAG)
+                except OSError:
+                    pass
+                out("🛑 [托盘退出] 收到全退指令——关闭窗口走全清链")
+                state["quitting"] = "full_exit"
+                try:
+                    _request_window_close(state)
+                except Exception:
+                    pass
+                return   # 线程退（窗口关闭链接管清理）
+        except Exception:
+            pass
         proc = state.get("proc")
         if proc is not None and proc.poll() is not None:
+            # 🧯 respawn 前置闸：launcher 进程已死=托盘退出链，不复活
+            if _launcher_process_dead():
+                out("🛑 [托盘退出] launcher 已终止——不再复活后端，全退")
+                state["quitting"] = "full_exit"
+                try:
+                    _request_window_close(state)
+                except Exception:
+                    pass
+                return
             now = time.time()
             restarts = [t for t in restarts if now - t < window]
             if len(restarts) >= max_restarts:

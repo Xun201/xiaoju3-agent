@@ -83,6 +83,12 @@ for %%I in (dist\xiaoju3-*-setup.exe) do (
     echo 安装包路径: %%~fI
     echo 安装包大小: %%~zI 字节
 )
+
+rem [2026-11-05] 产物自动归位交付中心（老板令：目录规范）
+if not exist "交付中心\安装包\电脑\正式版" mkdir "交付中心\安装包\电脑\正式版"
+copy /y dist\xiaoju3-%XJ3_VER%-setup.exe "交付中心\安装包\电脑\正式版\" >nul
+if errorlevel 1 (echo [WARN] 交付中心归位失败（不阻塞）.) else (echo [OK] 已归位: 交付中心\安装包\电脑\正式版\xiaoju3-%XJ3_VER%-setup.exe)
+
 echo [OK] build done (exe + setup, or exe only if Inno absent).
 endlocal
 exit /b 0

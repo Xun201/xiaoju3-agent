@@ -200,6 +200,10 @@ def do_build(args):
     if src2 != src:
         open(gradle, "w", encoding="utf-8", newline="\n").write(src2)
         print("[build] 版本三件套 → %d / %s" % (args.version_code, args.version_name))
+    # 🧯 版本自动同步（2026-11-05 老板令：闸二曾拦版本漂移）：
+    # --version-name 自动写入 mobile_app.js APP_VERSION（三源），闸二
+    # 特征码从此不依赖人工记着改前端版本——根治"PC 版本升了前端没升"。
+    _sync_front_version(args.version_name)
     gate1_sync(overwrite=True)
     gate4_three_source()
     r = subprocess.run([GRADLEW, "assembleDebug"], cwd=os.path.dirname(GRADLEW),
@@ -212,10 +216,41 @@ def do_build(args):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(out, dst)
     print("[build] APK → " + dst + " (" + str(os.path.getsize(dst)) + "B)")
+    # 📦 产物自动归位（2026-11-05 老板令：交付中心目录规范）
+    deliver = os.path.join(ROOT, "交付中心", "安装包", "手机")
+    try:
+        os.makedirs(deliver, exist_ok=True)
+        shutil.copyfile(dst, os.path.join(deliver, os.path.basename(dst)))
+        print("[build] 已归位 → " + deliver)
+    except Exception as e:
+        print("[build] ⚠️ 交付中心归位失败（不阻塞）: %s" % e)
     # 指纹存根（2026-11-04 老板令：每次发版顺手生成 SHA256 指纹文件）
     import gen_fingerprint
     gen_fingerprint.generate(dst)
     return dst
+
+
+def _sync_front_version(version_name):
+    """前端 APP_VERSION 自动对齐 --version-name（三源同步）。
+
+    mobile_app.js 的 APP_VERSION 是闸二特征码的载体（'v2.3.1' 命中即
+    靠它）——人工忘改就闸二拦截假打包。此处 --build 自动改写+三源
+    SHA 对齐，闸四校验在后。version_name 无 v 前缀时补 v。
+    """
+    import re as _re
+    tag = "v%s" % version_name.lstrip("vV")
+    js = os.path.join(ROOT, "mobile_app.js")
+    src = open(js, encoding="utf-8").read()
+    new = _re.sub(r"var APP_VERSION = '[^']*';",
+                  "var APP_VERSION = 'Mobile %s';" % tag, src, count=1)
+    if new != src:
+        open(js, "w", encoding="utf-8", newline="\n").write(new)
+        print("[build] 前端 APP_VERSION 已同步 → Mobile %s" % tag)
+    for copy_path in (
+            os.path.join(ROOT, "android_app", "www", "mobile_app.js"),
+            os.path.join(ROOT, "android_app", "android", "app", "src",
+                         "main", "assets", "public", "mobile_app.js")):
+        shutil.copyfile(js, copy_path)
 
 
 def main():
