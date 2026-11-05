@@ -8397,14 +8397,14 @@ var qrcode = function() {
         if (menuEl && menuEl.parentNode) menuEl.parentNode.removeChild(menuEl);
         menuEl = null;
     }
-    function buildMenu(x, y, hasSel, inEditable) {
+    function buildMenu(x, y, hasSel, ctx, selText) {
         destroyMenu();
         menuEl = document.createElement('div');
         menuEl.className = 'xj3-ctx-menu';
         menuEl.style.cssText =
             'position:fixed;z-index:999998;background:#fff;border:1px solid #e0e4ec;' +
             'border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.14);padding:4px 0;' +
-            'min-width:132px;font-size:13px;color:#1f2937;';
+            'min-width:148px;font-size:13px;color:#1f2937;';
         function addItem(label, fn, disabled) {
             var it = document.createElement('div');
             it.textContent = label;
@@ -8415,47 +8415,89 @@ var qrcode = function() {
                 it.addEventListener('mouseleave', function () { it.style.background = ''; });
                 it.addEventListener('click', function (e) {
                     e.stopPropagation();
-                    try { fn(); } catch (err) { /* 剪贴板权限等异常静默 */ }
+                    try { fn(); } catch (err) { /* 异常静默 */ }
                     destroyMenu();
                 });
             }
             menuEl.appendChild(it);
         }
-        // 复制：有选区才可用（execCommand 兜底 + 新 API 双通道）
-        addItem('复制', function () {
-            var sel = window.getSelection();
-            var text = sel ? String(sel) : '';
-            if (text && navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text);
-            } else {
-                document.execCommand('copy');
+        function addSep() {
+            var s = document.createElement('div');
+            s.style.cssText = 'height:1px;margin:4px 12px;background:#eef0f4;';
+            menuEl.appendChild(s);
+        }
+        // ── 链接场景（electron-context-menu 范式）：地址复制+外部打开 ──
+        if (ctx.link) {
+            var href = ctx.link.getAttribute('href') || '';
+            addItem('复制链接地址', function () { clipWrite(href); });
+            addItem('在浏览器中打开', function () {
+                // 经桥或 window.open（壳内经系统默认浏览器）
+                var api = window.pywebview && window.pywebview.api;
+                if (api && api.open_external) { api.open_external(href); }
+                else { window.open(href, '_blank'); }
+            });
+            addSep();
+        }
+        // ── 文本场景：选中文本的复制/搜索/全选 ──
+        if (hasSel) {
+            addItem('复制', function () { clipWrite(selText); });
+            var q = selText.trim().slice(0, 80);
+            if (q) {
+                addItem('搜索“' + (q.length > 12 ? q.slice(0, 12) + '…' : q) + '”', function () {
+                    var url = 'https://www.bing.com/search?q=' + encodeURIComponent(q);
+                    var api = window.pywebview && window.pywebview.api;
+                    if (api && api.open_external) { api.open_external(url); }
+                    else { window.open(url, '_blank'); }
+                });
             }
-        }, !hasSel);
-        // 全选：在可选文本区（消息区）全选整个聊天记录
-        addItem('全选', function () {
-            var range = document.createRange();
-            range.selectNodeContents(document.getElementById('chat-history'));
-            var sel = window.getSelection();
-            sel.removeAllRanges();
-            sel.addRange(range);
-        }, !document.getElementById('chat-history'));
-        // 粘贴：仅输入框右键时提供（读剪贴板需权限，失败静默）
-        if (inEditable) {
-            addItem('粘贴', function () {
+        } else if (!ctx.inEditable) {
+            // 无选区非输入框：只有全选可用（复制置灰）
+            addItem('复制', function () {}, true);
+        }
+        // ── 输入框场景：撤销/重做/剪切/粘贴/全选 ──
+        if (ctx.inEditable) {
+            if (!hasSel) addItem('复制', function () {}, true);
+            addItem('剪切', function () {
                 var ta = document.getElementById('chat-input');
-                if (navigator.clipboard && navigator.clipboard.readText) {
-                    navigator.clipboard.readText().then(function (t) {
-                        if (t && ta) {
-                            var s = ta.selectionStart || ta.value.length;
-                            var e = ta.selectionEnd || ta.value.length;
-                            ta.value = ta.value.slice(0, s) + t + ta.value.slice(e);
-                            ta.selectionStart = ta.selectionEnd = s + t.length;
-                        }
-                    }).catch(function () { document.execCommand('paste'); });
-                } else {
-                    document.execCommand('paste');
+                if (ta && ta.selectionStart !== ta.selectionEnd) {
+                    clipWrite(ta.value.slice(ta.selectionStart, ta.selectionEnd));
+                    var s = ta.selectionStart, e2 = ta.selectionEnd;
+                    ta.value = ta.value.slice(0, s) + ta.value.slice(e2);
+                    ta.selectionStart = ta.selectionEnd = s;
                 }
+            }, !hasSel);
+            addItem('粘贴', function () {
+                // v2.3.8 批27：走 Python 剪贴板桥（WebView2 生产态
+                // navigator.clipboard.readText 无权限=按钮假死根因）
+                clipRead().then(function (t) {
+                    var ta = document.getElementById('chat-input');
+                    if (t && ta) {
+                        var s = ta.selectionStart || ta.value.length;
+                        var e2 = ta.selectionEnd || ta.value.length;
+                        ta.value = ta.value.slice(0, s) + t + ta.value.slice(e2);
+                        ta.selectionStart = ta.selectionEnd = s + t.length;
+                        ta.focus();
+                    }
+                });
             }, false);
+        }
+        // ── 全选：消息区选整记录 / 输入框选全部文本 ──
+        addItem('全选', function () {
+            if (ctx.inEditable) {
+                var ta = document.getElementById('chat-input');
+                if (ta) { ta.focus(); ta.select(); }
+            } else {
+                var range = document.createRange();
+                range.selectNodeContents(document.getElementById('chat-history'));
+                var sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+            }
+        }, !document.getElementById('chat-history') && !ctx.inEditable);
+        // ── 对话正文场景：复制当前消息 ──
+        if (ctx.bubble && !ctx.inEditable) {
+            addSep();
+            addItem('复制本条消息', function () { clipWrite(ctx.bubble.innerText || ctx.bubble.textContent || ''); });
         }
         document.body.appendChild(menuEl);
         // 视口边缘防溢出（贴边翻转）
@@ -8465,15 +8507,56 @@ var qrcode = function() {
         menuEl.style.left = Math.max(4, finalX) + 'px';
         menuEl.style.top = Math.max(4, finalY) + 'px';
     }
-    document.addEventListener('contextmenu', function (e) {
-        // 输入框/文本域原生行为保留判断：自定义菜单统一接管（原生菜单
-        // 在 WebView2 生产态本就不可用，接管=唯一反馈通道）
-        var t = e.target;
+    // ---- 剪贴板双通道（v2.3.8 批27：粘贴按钮假死根治）----
+    // 首选 pywebview js_api 桥（Python Tkinter 有系统权限，生产态唯一
+    // 可靠）；桥缺席（浏览器调试态）回落 navigator.clipboard。
+    function clipWrite(text) {
+        var api = window.pywebview && window.pywebview.api;
+        if (api && api.write_clipboard) {
+            return api.write_clipboard(text);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            return navigator.clipboard.writeText(text);
+        }
+        return Promise.resolve(false);
+    }
+    function clipRead() {
+        var api = window.pywebview && window.pywebview.api;
+        if (api && api.read_clipboard) {
+            return api.read_clipboard().then(function (t) { return t || ''; });
+        }
+        if (navigator.clipboard && navigator.clipboard.readText) {
+            return navigator.clipboard.readText();
+        }
+        return Promise.resolve('');
+    }
+
+    // ---- 场景探测（批27：菜单项按右击对象动态出）----
+    function detectContext(t) {
         var inEditable = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+        // 链接探测：向上爬 3 层找 A[href]
+        var link = null, node = t, hops = 0;
+        while (node && node.nodeType === 1 && hops < 3) {
+            if (node.tagName === 'A' && node.getAttribute('href')) { link = node; break; }
+            node = node.parentNode; hops++;
+        }
+        // 消息气泡探测：向上找 .message（复制当前消息场景）
+        var bubble = null, node2 = t;
+        while (node2 && node2.nodeType === 1) {
+            if (node2.classList && node2.classList.contains('bubble-content')) { bubble = node2; break; }
+            node2 = node2.parentNode;
+        }
+        return { inEditable: inEditable, link: link, bubble: bubble };
+    }
+
+    document.addEventListener('contextmenu', function (e) {
+        var t = e.target;
+        var ctx = detectContext(t);
         var sel = window.getSelection();
-        var hasSel = !!(sel && String(sel));
+        var selText = sel ? String(sel) : '';
+        var hasSel = !!selText;
         e.preventDefault();
-        buildMenu(e.clientX, e.clientY, hasSel, inEditable);
+        buildMenu(e.clientX, e.clientY, hasSel, ctx, selText);
     });
     // 关闭通道：左键/滚轮/ESC/窗口滚动
     document.addEventListener('mousedown', function (e) {

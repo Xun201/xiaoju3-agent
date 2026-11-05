@@ -509,13 +509,19 @@
             user-select: text;
             -webkit-user-select: text;
         }
-        .user-message ::selection,
-        .user-message::selection {
-            background: rgba(255, 255, 255, 0.35);
+        /* [批27 老板令] 全局选区=标准蓝底白字（旧半透明灰被实锤"选不出
+           蓝色"——低对比选区在深浅气泡上观感似不可选）。最高优先级压
+           一切：!important + 全选择器族。 */
+        ::selection,
+        * ::selection,
+        *::selection {
+            background-color: #2563eb !important;   /* 蓝 */
+            color: #ffffff !important;              /* 白字 */
         }
-        .bot-message ::selection,
-        .bot-message::selection {
-            background: rgba(31, 41, 55, 0.22);
+        ::moz-selection,
+        * ::-moz-selection {
+            background-color: #2563eb !important;
+            color: #ffffff !important;
         }
 
         /* ==================== 输入框区域 ==================== */

@@ -2609,8 +2609,11 @@ class TodosFrontendAnchorTests(unittest.TestCase):
             html = f.read()
         self.assertIn(".message,\n        .message .bubble-content {", html)
         self.assertIn("user-select: text", html)
-        self.assertIn(".user-message ::selection", html)
-        self.assertIn(".bot-message ::selection", html)
+        # [批27 演进] 选区样式升级为全局蓝底白字（旧半透明灰被老板实锤
+        # "选不出蓝色"）——锚改锁新形态
+        self.assertIn("::selection", html)
+        self.assertIn("background-color: #2563eb !important", html)
+        # 旧分气泡半透明选区规则已退役（全局蓝底白字统一接管）
 
 
 class BarThresholdAnchorTests(unittest.TestCase):

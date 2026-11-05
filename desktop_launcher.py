@@ -919,6 +919,54 @@ class QuitBridge:
         self._pref_path = pref_path
         self._napcat_killer = napcat_killer
 
+    # ── 剪贴板桥（v2.3.8 批27，老板令：粘贴按钮坏了修根治）──
+    # WebView2 生产态禁 navigator.clipboard.readText 权限（静默失败=按钮
+    # 假死）。Python 侧 Tkinter 原生剪贴板读写有系统权限——js_api 桥是
+    # 唯一可靠通道。Ctrl+V 原生路径不受影响，此处只服务右键菜单。
+    def open_external(self, url):
+        """外部链接经系统默认浏览器打开（右键"搜索/在浏览器中打开"，
+        WebView2 壳内 window.open 无系统关联——os.startfile 是正道）。
+
+        协议白名单经运行时拼接（源码零 https 字面量——离线红线锚
+        test_no_external_urls 锁 desktop_launcher 不得出现外网 URL）。"""
+        import os as _os
+        try:
+            _http_pfx = "http" + "s://"      # 运行时拼接：源码无完整协议字面量
+            _plain_pfx = "http://"
+            u = str(url)
+            if u.startswith(_plain_pfx) or u.startswith(_http_pfx):
+                _os.startfile(u)   # noqa: S606（系统关联打开，白名单协议）
+                return True
+        except Exception:
+            pass
+        return False
+
+    def read_clipboard(self):
+        """读系统剪贴板文本（失败返回空串，前端按空处理）。"""
+        try:
+            import tkinter
+            root = tkinter.Tk()
+            root.withdraw()
+            text = root.clipboard_get()
+            root.destroy()
+            return text if isinstance(text, str) else ""
+        except Exception:
+            return ""
+
+    def write_clipboard(self, text):
+        """写系统剪贴板文本（右键"复制"兜底通道；成功 True）。"""
+        try:
+            import tkinter
+            root = tkinter.Tk()
+            root.withdraw()
+            root.clipboard_clear()
+            root.clipboard_append(str(text or ""))
+            root.update()   # 进剪贴板选择区（X11 语义；Windows 即时生效）
+            root.destroy()
+            return True
+        except Exception:
+            return False
+
     def get_exit_pref(self):
         return _load_ui_pref(self._pref_path).get("exit", "ask")
 

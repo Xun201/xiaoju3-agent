@@ -381,7 +381,8 @@ class MonochromeUiTests(unittest.TestCase):
         self.assertIn("color: #1f2937;                     /* 黑白灰极简（2026-10-25 队长拍板）：AI 正文深灰近黑，加粗/标题随容器继承，绝无蓝调 */",
                       html)
         self.assertIn("background-color: #2563eb; color: #ffffff;", html)
-        self.assertIn("background: rgba(31, 41, 55, 0.22);", html)
+        # [批27 演进] 旧半透明灰选区退役，全局 #2563eb 蓝底白字接管（老板令）
+        self.assertIn("background-color: #2563eb !important;   /* 蓝 */", html)
         self.assertIn("background-color: #2563eb;          /* 核心点缀蓝：发送=核心操作 */",
                       html)   # 2026-10-25 composer 重构：类名迁 .send-btn，注释精简
         self.assertIn("color: #1f2937;                     /* 黑白灰极简：面板标题深灰 */",
