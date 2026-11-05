@@ -502,3 +502,14 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 新锚 tests/test_file_tools_migration.py：18 用例四层契约（A manifest 契约/B 行为黄金样本端到端含 TOTP 硬门与审计落库/C 兼容 re-export 同一对象断言/D dispatch 边界——_ctx 伪造剥离、插件名单排除、异常冒泡）。
 - 排雷战果（迁移中真修三雷）：①test_exception_wrapped 抓到域包异常被内层 except 吞掉改文案 → 改为冒泡设计；②tools._DENY_OUTSIDE 旧定义遮蔽 re-export（同串不同对象）→ 删旧定义；③兼容 helper 直调看不到 patch → workspace 解析链加 tools 模块全局层。
 - 回归：七文件 204 绿 + dashboard 224 绿；全仓 3563 基线回归跑批中（结果见战报）。
+
+## 批 19【21:52】Squircle 苹果圆角预研（老板令：调研 cornerkit/Lisse + WebView 查证，零代码改动）
+
+- 触发：老板发来 G3 曲率连续圆角视频，指定调研 @cornerkit/core 与 Lisse 两库，先预研后动手。
+- 查证战果：
+  1. **决定性发现**：本机 WebView2 实测 156.0.4314.58（注册表 winreg 实抓）≥139 门槛——**PC 端原生支持 CSS corner-shape: squircle**（Chrome 139 2025-08 上线；caniuse/web-platform-dx 双源交叉），零库零 JS 零阴影破坏，降级内建（不支持环境自动忽略回落 border-radius）。
+  2. CornerKit v1.3.0（5.9KB/零依赖/412 单测/Chrome 139+ 内部也走原生 CSS）与 Lisse 0.6.2（pre-1.0/Figma 算法/clothoid G2/autoEffects）均查证在案；共同命门=clip-path 砍 box-shadow+ResizeObserver 常驻，对高频聊天气泡是持续成本。
+  3. 自家底盘盘点：PC index.html 80 处 border-radius + 5 token（含既有同心规则 --radius-inner）；console.js 21 处内联硬编码；mobile.css 36 处 + 4 token（缺 --radius-inner）。
+- 结论：**方案 A 原生 CSS 一步到位**（一行通配 corner-shape: squircle + 嵌套同心规则补齐），CornerKit 列为 Android WebView<139 备选，Lisse 不推荐（组件形态与 vanilla 架构不合）。预估 1.5 天。
+- 产出：_dev/docs/research_squircle_20261105.md + 交付中心/汇报资料/Squircle苹果圆角预研与集成方案_20261105.md（呈报待审）。
+- 未做：零代码改动（预研令）；移动端 WebView 版本待真机验证（adb 一条命令）；等老板拍板后进编码批。
