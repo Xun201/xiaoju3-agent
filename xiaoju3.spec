@@ -146,6 +146,10 @@ datas=[
         'android_ui_tools',
         'adb_tools',
         'auth_lv4',
+        'file_tools',                      # file 域包（插件乐高化 P0，2026-11-05）：
+                                          # tool_registry handler 字符串动态引用
+                                          # "file_tools:tool_*"，静态分析不可见，
+                                          # 必须显式列（desktop_tools 同款铁律）
         'intent_router',
         'web_sanitize',
         'hardware_profiler',

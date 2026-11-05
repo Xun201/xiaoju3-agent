@@ -2357,7 +2357,12 @@ def api_plugins():
         import tool_registry
         data["skills"] = [t["name"] for t in tool_registry.TOOL_MANIFEST
                           if t.get("in_protocol", True)]
-        data["skills"] += tool_registry.plugin_tool_names()
+        # 去重（2026-11-05 顺手修）：desktop_* 等既在登记表又带 handler 的
+        # 条目会双计；域包条目（dispatch=domain）已在 plugin_tool_names
+        # 内部过滤，此处再兜一道并集去重
+        seen = set(data["skills"])
+        data["skills"] += [n for n in tool_registry.plugin_tool_names()
+                           if n not in seen]
     except Exception:
         pass
     try:

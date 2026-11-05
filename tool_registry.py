@@ -34,22 +34,35 @@ manifest 参数（默认 TOOL_MANIFEST），测试可传扩展副本验证"一�
 """
 import importlib
 
+# 域包 ctx 保留键（插件乐高化 P0，2026-11-05）：execute_tool 调用 dispatch
+# 时注入的上下文通道（权限管理器/凭据/工作区/状态目录），下划线开头——
+# 绝不进模型可见的 args。域包 handler 统一签名：
+#     func(args, permission_manager=None, credentials=None, ctx=None) -> str
+CTX_PM = "_ctx_pm"
+CTX_CRED = "_ctx_cred"
+CTX_WORKSPACE = "_ctx_workspace"
+CTX_STATE_DIR = "_ctx_state_dir"
+
 # 外部插件工具条目（#312 插件总线汇聚容器）：plugin_loader 写入，_entries
 # 合并消费——派生函数（白名单/权限组/协议行）自动覆盖插件工具，一处生效三处。
 # 本模块不 import plugin_loader（单向依赖：loader → registry）。
 external_tools = []
 
 TOOL_MANIFEST = [
-    # ── 工作区文件（Lv.2/Lv.3）──
+    # ── 工作区文件（Lv.2/Lv.3；P0 试点批 2026-11-05 起执行体迁 file_tools
+    #    域包，dispatch="domain" 走 ctx 传参协议；tools.py if/elif 分支退役）──
     {"name": "list_files", "desc": "列出工作区内的所有文件", "params": "无",
-     "level": 2},
+     "level": 2, "module": "file_tools",
+     "handler": "file_tools:tool_list_files", "dispatch": "domain"},
     {"name": "read_file", "desc": "读取工作区内指定文件的内容",
-     "params": "filename", "level": 2},
+     "params": "filename", "level": 2, "module": "file_tools",
+     "handler": "file_tools:tool_read_file", "dispatch": "domain"},
     {"name": "write_file", "desc": "在工作区内创建一个新文件并写入内容",
      "params": "filename, content", "level": 3, "dangerous": True,
-     "is_action": True},   # is_action=True（2026-11-05 补：写文件=改盘副作用，
+     "is_action": True, "module": "file_tools",   # is_action=True（2026-11-05 补：写文件=改盘副作用，
      # 熔断语义"切断一切副作用"必须覆盖（P2 安全测试集挖出 ACTION_TOOLS
      # 漏拦 write_file——熔断态下写文件不该被放行）
+     "handler": "file_tools:tool_write_file", "dispatch": "domain"},
     # ── 智能家居（感知 Lv.1 / 控制 Lv.3+高危）──
     {"name": "get_ha_devices", "desc": "获取所有智能家居设备及其当前状态",
      "params": "无"},
@@ -178,14 +191,27 @@ def find_entry(name, manifest=None):
 
 
 def plugin_tool_names(manifest=None):
-    """插件模型工具名单（handler 字符串条目，execute_tool 尾部统一分派）。"""
-    return [t["name"] for t in _entries(manifest) if "handler" in t]
+    """插件模型工具名单（handler 字符串条目，execute_tool 尾部统一分派）。
+
+    口径（P0 试点批 2026-11-05 起）：仅收 dispatch 缺省（外部插件协议，
+    func(**args)）的条目；dispatch="domain" 的内置域包条目（file_tools 等，
+    走 ctx 传参协议）不计入——dashboard 技能卡消费本函数做内置工具名
+    并集，若混入域包条目会同表双计。"""
+    return [t["name"] for t in _entries(manifest)
+            if "handler" in t and t.get("dispatch") != "domain"]
 
 
-def dispatch_plugin_tool(name, args, manifest=None):
-    """插件模型工具统一执行（execute_tool 尾部调用）：importlib 解析
-    "模块:函数"，形参 = args 键；加载失败/执行异常一律返回中文 ❌ 串，
-    绝不让插件拖垮工具主链。核心工具不走此路径（既有 if/elif 分支）。"""
+def dispatch_plugin_tool(name, args, manifest=None, ctx=None):
+    """插件/域包模型工具统一执行（execute_tool 尾部调用）：importlib 解析
+    "模块:函数"；加载失败/执行异常一律返回中文 ❌ 串，绝不让插件拖垮工具
+    主链。核心工具不走此路径（既有 if/elif 分支）。
+
+    两种 handler 协议（P0 试点批 2026-11-05 起）：
+    - dispatch 缺省（外部插件协议）：func(**args)——历史行为不变；
+    - dispatch="domain"（内置域包协议，老板拍板显式传参）：func(args,
+      permission_manager, credentials, ctx)，ctx 三件由调用方（tools.
+      execute_tool）注入本模块导出的 CTX_* 保留键，从 args 剥离后传参。
+    """
     entry = find_entry(name, manifest)
     if entry is None or "handler" not in entry:
         return f"❌ 工具 {name} 未在登记表注册处理器。"
@@ -196,6 +222,23 @@ def dispatch_plugin_tool(name, args, manifest=None):
     except (ValueError, ImportError, AttributeError):
         return (f"❌ 插件工具 {name} 不可用（处理器加载失败，"
                 "请检查依赖安装与打包收录）。")
+    if entry.get("dispatch") == "domain":
+        # 域包协议：ctx 里 CTX_PM/CTX_CRED 升位为显式形参，其余键
+        # （CTX_WORKSPACE/CTX_STATE_DIR）原样留在 ctx 传给域包——由
+        # 调用方（tools.execute_tool）在调用时读模块全局注入（tests
+        # patch tools.WORKSPACE 的生效口）。args 里任何 _ctx 前缀键
+        # 一律剥离（防模型伪造注入保留通道）。
+        # 异常语义（与旧 if/elif 分支逐字节等价）：域包异常**不做**本地
+        # 包装、直接冒泡——由 tools.execute_tool 外层 except 统一包成
+        # "工具执行失败: ..."（锚：test_tools.py test_exception_wrapped）。
+        # 外部插件协议分支的本地 try/except（隔离设计）不受影响。
+        ctx = dict(ctx or {})
+        pm = ctx.pop(CTX_PM, None)
+        cred = ctx.pop(CTX_CRED, None)
+        clean_args = {k: v for k, v in (args or {}).items()
+                      if not str(k).startswith("_ctx")}
+        return func(clean_args, permission_manager=pm, credentials=cred,
+                    ctx=ctx)
     try:
         return func(**args)
     except Exception as e:   # 插件崩了给模型一句 ❌，主链照常

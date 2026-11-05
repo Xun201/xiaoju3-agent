@@ -458,3 +458,47 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 老规矩=AGENTS.md 会话收官纪律两件：①开发者日志（批 14 上框已完成）②BOOT.md 状态快照——**发现快照停在 11-03，11-04/11-05 主线全缺** → 顶部插入「2026-11-05 20:57 终局快照」（S2 收官/三包/植物人热修/门禁/收敛/后台验收 16PASS/真机第 1 条老板过/源码领先于包/下一步），11-03 历史条目原样保留。
 - 新框启动验收：门禁 `[PASS]`（v2.3.4 全机唯一）、Hindsight healthy/database connected、git 本地=远端 `2e3c786` 已追踪文件干净、生产进程 0 个。
 - 备忘：本通道收不到图像时用项目自家 `ocr_local.extract_text()`（Ollama xiaomi-ocr-0，本地零费用）读截图成功（本批实证）。
+
+## 批 16【21:10】插件乐高化（统一 manifest v2）前置侦察令（零代码改动，纯侦察）
+
+- 触发：老板指令「插件乐高化：前置侦察令」——主线任务开工前全量只读侦察，出报告待审。
+- 侦察范围：tools.py（672 行）/ tool_registry.py（202 行）全量精读；消费方 grep 全量（brain×2/prompts/main/heartbeat/CLI/dashboard/plugin_loader/emergency_fuse）；测试依赖面 19 文件实查；xiaoju3.spec hiddenimports；plugin_loader 契约；desktop_tools handler 先例。
+- 核心发现：
+  1. **manifest v1 已就位**：tool_registry 19 条声明表 + 8 派生函数，四处消费全派生；desktop 三件已走通 handler 分发（目标形态参照系）。
+  2. **真实差距**：12 个核心工具执行体仍 if/elif 内联在 tools.py，未迁域包。
+  3. **测试零破坏结论**：存量 3563 条测试对 tools 内部结构硬依赖锚 ≈ 0 处必改——test_tools 117 用例 99% 行为黑盒；manifest 条目只加字段不动位置 → 协议行/派生集合零漂移。
+  4. **勘误昨日设计稿两处**：①"elif 大链 3213 行"实为 672 行（笔误）；②域包选址 agent_state/tools_domains/ 违反机箱原则（运行时数据目录，不进 exe）→ 正解仓库根目录（desktop 先例）。
+  5. **侥幸红利**：dispatch_plugin_tool 经 importlib+sys.modules 解析——test_tools 的"先注入 mock 再 import"形态天然兼容 handler 迁移。
+- 产出：`_dev/docs/recon_plugin_lego_20261105.md`（工作副本）+ `交付中心/汇报资料/插件乐高化前置侦察与搬迁排期报告_20261105.md`（呈报件）。
+- 排期结论：试点 file 域 → search/todo/HA 读 → adb+vision → HA 控制+memory → system 域（最后） → 终态纯化，共 6 批 4.5 天（+缓冲 ≈6 天），每批独立交付可暂停。
+- 待拍板三件：①试点域（file 推荐）②域包选址（仓库根目录推荐）③handler 传参形态（显式传参推荐）。
+- 未做：零代码改动（侦察令要求）；方案 B（SKILL.md 知识技能层）不在本报告范围待单独拍板。
+
+## 批 17【21:15】交接机制搭建（老板插令：固定交接文件夹 + 一键汇总，零产品代码）
+
+- 触发：老板指令「建立固定交接文件夹与一键汇总机制」——P0 动工前插单，搭完即回主线。
+- 落地三件：
+  1. `_dev/handover/` 目录建立，git check-ignore 实证被 `_dev/`（.gitignore:87）整体忽略，本地留存不入库；.gitignore 补显式注释防误删（备份 .bak-20261105-handover）。
+  2. `_dev/make_handover.py`（~250 行纯标准库）：四源抓取（BOOT 状态快照第一条 '- **' 条目 / TASK_BUS [指令]节+最近 48h 老板拍板 / 汇报资料 mtime 最新报告标题导语总纲 / 今日 changelog 批次索引+最新一批详情）→ 合并覆盖重建 `_dev/handover/LATEST_HANDOVER.md`；任一源缺失降级占位不崩；临时文件+os.replace 原子写。实测两轮：9,800 字节四源正确，二次运行覆盖重建，目录内唯一文件。
+  3. AGENTS.md 会话收官纪律新增第三件必做：换框前必跑 `python _dev/make_handover.py` 并把 LATEST_HANDOVER.md 直接喂给新开窗口（备份 AGENTS.md.bak-20261105-handover）。
+- 边界说明：TASK_BUS「待执行 [指令]」节抓取含三行历史销账记录（10-30/10-31 遗留），非新增指令——交接单如实呈现不裁剪。
+- 未做：无（本批按令完整闭环）；随后立即回 P0 file 域搬迁主线。
+
+## 批 17 续【21:20】交接单双通用改造（老板追令：WorkBuddy 能用，DeepSeek 也能用）
+
+- 触发：老板「换对话框文件要通用，你 WorkBuddy 能用，DeepSeek 也能用」。
+- 改造：make_handover.py 四源→**五源**——新增源 5「SYNC_DEEPSEEK 最新状态节」（秘书侧上下文）；文首新增「使用说明」段（WorkBuddy=全文喂入新窗口按 AGENTS 开工；DeepSeek=重点读第二节待办+第五节秘书总线）；产出纯 Markdown 通用格式任何 AI 可直接读。4 处锚定编辑+2 处瑕疵修正，重跑验证 11,773 字节五源齐。
+- 同步修正：AGENTS.md 收官纪律已含此机制（批 17），无需再改；.gitignore 不变。
+
+## 批 18【21:35】P0 试点批动工：file 域三工具迁移 file_tools 域包（老板批复三拍板落地）
+
+- 拍板执行：①试点=file 域 ②选址=仓库根目录 file_tools.py ③dispatch 显式传参 (args, pm, cred, ctx)。
+- 改动五文件：
+  1. **file_tools.py 新建**（~210 行）：tool_list_files/tool_read_file/tool_write_file + 安全三件套逐行随迁（#297 TOTP 硬门/R2 覆盖备份/门禁审计 trace.db）+ 沙箱/私有路径校验（ctx 三级晚绑定：ctx 注入→tools 模块全局→xiaoju3 常量，兼容 tests patch 全形态）。
+  2. **tool_registry.py**：file 三条目加 module/handler/dispatch="domain" 字段（位置不动=协议行零漂移）；新增 CTX_* 保留键常量；dispatch_plugin_tool 加域包协议分支（ctx 键升位显式形参、_ctx 前缀剥离防伪造注入、**异常冒泡到 execute_tool 外层**保持"工具执行失败: "口径）；plugin_tool_names 过滤域包条目（dashboard 防双计）。
+  3. **tools.py**（672→~600 行）：file 三分支删除；尾部分派注入 ctx 四键；兼容 re-export（file_tools helper 九件）；死代码清理（memory_context 解析移域包）。
+  4. **xiaoju3.spec**：hiddenimports 加 file_tools（动态引用铁律）。
+  5. **xiaoju3_dashboard.py**：技能卡并集去重（顺手修存量双计 bug：desktop 三件既在登记表又进 plugin_tool_names 并集，修复后 21→18 项无重复）。
+- 新锚 tests/test_file_tools_migration.py：18 用例四层契约（A manifest 契约/B 行为黄金样本端到端含 TOTP 硬门与审计落库/C 兼容 re-export 同一对象断言/D dispatch 边界——_ctx 伪造剥离、插件名单排除、异常冒泡）。
+- 排雷战果（迁移中真修三雷）：①test_exception_wrapped 抓到域包异常被内层 except 吞掉改文案 → 改为冒泡设计；②tools._DENY_OUTSIDE 旧定义遮蔽 re-export（同串不同对象）→ 删旧定义；③兼容 helper 直调看不到 patch → workspace 解析链加 tools 模块全局层。
+- 回归：七文件 204 绿 + dashboard 224 绿；全仓 3563 基线回归跑批中（结果见战报）。

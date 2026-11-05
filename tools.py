@@ -68,6 +68,19 @@ from vision_tools import vision_tap_element
 from android_ui_tools import ui_tap_element
 from search_tools import web_search
 
+# ── file 域兼容 re-export（P0 试点批 2026-11-05；P5 收官批拆除）──
+# 迁移说明：list_files/read_file/write_file 执行体已迁 file_tools 域包，
+# 下方 helper 同步随迁；此处 re-export 保持一个版本周期的兼容（防漏网
+# 白盒锚/外部引用炸），行为完全等价——_is_in_workspace 等沙箱校验现在
+# 经 file_tools 同名函数对 ctx 注入的 WORKSPACE/AGENT_STATE_DIR 求值
+# （tests patch tools.WORKSPACE 的 7 处白盒锚经 dispatch ctx 通道生效）。
+import file_tools as _file_tools
+from file_tools import (  # noqa: F401（兼容 re-export）
+    tool_list_files, tool_read_file, tool_write_file,
+    _is_in_workspace, _is_private_state_path, _deny_private,
+    _DENY_OUTSIDE, _extract_totp_candidates, _audit_tool_gate,
+)
+
 # 工具白名单（15 项）：唯一真相 = tool_registry.TOOL_MANIFEST（2026-10-04
 # model_tool 合并钩子，docs/ARCHITECTURE_BOUNDARY.md §3.3）——白名单/权限组/
 # prompts 工具协议段三处全部由登记表派生，brain 侧直接引用本清单（双清单
@@ -84,8 +97,8 @@ _LV2_TOOLS = tool_registry.level_set(2)
 _LV3_TOOLS = tool_registry.level_set(3)
 _LV4_TOOLS = tool_registry.level_set(4)
 
-# 沙箱越界拒绝文案
-_DENY_OUTSIDE = "❌ 安全拒绝：不允许访问工作区以外的文件！"
+# （_DENY_OUTSIDE / 沙箱文案已随 file 域迁 file_tools，经顶部 re-export
+#  提供——此处不再重复定义，保证 tools._DENY_OUTSIDE 与 file_tools 同一对象）
 
 
 def _deny_high_risk(tool_name, args):
@@ -262,11 +275,7 @@ def get_recent_actions(filepath=None, limit=RECENT_ACTIONS_LIMIT):
         return []
 
 
-def _is_in_workspace(filepath):
-    """realpath 前缀校验：目标必须落在工作区目录之内（含子目录边界）。"""
-    base = os.path.realpath(WORKSPACE)
-    target = os.path.realpath(filepath)
-    return target.startswith(base + os.sep)
+# （_is_in_workspace 已迁 file_tools 域包并经顶部 re-export 兼容——P0）
 
 
 def _run_extract_job(url):
@@ -284,17 +293,9 @@ def _run_extract_job(url):
         print(f"⚠️ [待办提取] 后台报错: {e}")
 
 
-def _is_private_state_path(filepath):
-    """纵深防御：目标落在隔离状态目录（agent_state/，记忆/身份/对话）之内
-    即属私有数据，仅 Lv.4（read_private_memory）可访问——即便工作区被误配置
-    到状态目录附近，该门也兜底生效。"""
-    base = os.path.realpath(AGENT_STATE_DIR)
-    target = os.path.realpath(filepath)
-    return target == base or target.startswith(base + os.sep)
-
-
-def _deny_private():
-    return "❌ 安全拒绝：记忆、身份与对话等私有数据仅主人级（Lv.4）可访问。"
+# （_is_private_state_path / _deny_private 已迁 file_tools 域包并经顶部
+#  re-export 兼容——P0；write_file 的 #297 硬门辅助 _extract_totp_candidates
+#  / _audit_tool_gate 同随域包，文件尾部旧定义已删）
 
 
 def _is_valid_component(component):
@@ -373,8 +374,8 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
         return ("🚨 紧急熔断中：工具执行已被老板一键切断（只留本地对话）。"
                 "请老板在网页控制台点「解除熔断」后重试。")
 
-    memory_context = bool(credentials.get("memory_context"))
-    user_message = credentials.get("user_message")
+    # （memory_context / user_message 的解析已随 write_file 迁 file_tools
+    #  域包——域包 handler 经 ctx 收到完整 credentials 自行解析，P0）
     try:
         # ---- Lv.2 门槛：read_file / list_files（§7 新口径） ----
         # 等级数值门禁（level >= 2 即通过），不受权限表能力键覆盖度影响。
@@ -414,35 +415,15 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
                  permission_manager.has_permission("system_manage")):
             return _deny_high_risk(tool_name, args)
 
-        if tool_name == "list_files":
-            if _is_private_state_path(WORKSPACE) and \
-                    not permission_manager.has_permission("read_private_memory"):
-                return _deny_private()
-            try:
-                names = sorted(os.listdir(WORKSPACE))
-            except OSError:
-                names = []
-            if not names:
-                return "（工作区为空）"
-            lines = []
-            for name in names:
-                full = os.path.join(WORKSPACE, name)
-                lines.append(("[目录] " if os.path.isdir(full) else "") + name)
-            return "\n".join(lines)
+        # === file 域三分支（list_files / read_file / write_file）已迁
+        #     file_tools 域包（插件乐高化 P0 试点批，2026-11-05 老板拍板：
+        #     试点=file / 选址=仓库根目录 / 传参=dispatch 显式 ctx）。
+        #     等级集合门（Lv.2/Lv.3）仍在入口上方；沙箱/私有路径门/#297
+        #     TOTP 硬门/R2 备份/门禁审计随域包走（门禁分层标准）。
+        #     行为与文案逐字节等价；锚：tests/test_file_tools_migration.py
+        #     + 既有 test_tools/test_injection_defense 全量回归。===
 
-        elif tool_name == "read_file":
-            filepath = os.path.join(WORKSPACE, args["filename"])
-            if not _is_in_workspace(filepath):
-                return _DENY_OUTSIDE
-            if _is_private_state_path(filepath) and \
-                    not permission_manager.has_permission("read_private_memory"):
-                return _deny_private()
-            if os.path.exists(filepath):
-                with open(filepath, "r", encoding="utf-8") as f:
-                    return f.read()[:1000]
-            return f"文件 {args['filename']} 不存在。"
-
-        elif tool_name == "read_core_memory":
+        if tool_name == "read_core_memory":
             # 核心记忆库读取：Lv.4 主人独家（定稿权限表）
             if not permission_manager.has_permission("read_private_memory"):
                 return "❌ 安全拒绝：核心记忆库仅主人级（Lv.4）可读取。"
@@ -457,38 +438,7 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
             lines = [f"- [{cat}] {content}" for cat, content in rows]
             return f"🧠 核心记忆（最近 {len(lines)} 条）：\n" + "\n".join(lines)
 
-        elif tool_name == "write_file":
-            filepath = os.path.join(WORKSPACE, args["filename"])
-            if not _is_in_workspace(filepath):
-                return _DENY_OUTSIDE
-            # ==== 注入缓解硬门（#297，2026-10-13 拍板）：覆盖写 × 记忆上下文 ====
-            # 危害链：记忆/外部数据里的注入文本诱导模型覆盖用户已有文件
-            # ——等级门是持久等级（Lv.3+ 常开）对此无效。新建文件不拦
-            # （误伤面控制），仅覆盖已存在文件时要求 TOTP。
-            if memory_context and os.path.exists(filepath):
-                secret = os.environ.get("XIAOJU3_TOTP_SECRET", "")
-                ok = False
-                for code in _extract_totp_candidates(user_message):
-                    if secret and auth_lv4.verify_totp(secret, code):
-                        ok = True
-                        break
-                if not ok:
-                    _audit_tool_gate(tool_name, args, "totp_required")
-                    return ("🔐 安全门：本轮对话包含记忆/外部数据，覆盖已有"
-                            "文件需要主人 TOTP 确认——请在消息中附带 2FAS "
-                            "当前 6 位动态码后重试（新建文件不受限）。")
-                _audit_tool_gate(tool_name, args, "totp_pass")
-            os.makedirs(os.path.dirname(filepath), exist_ok=True)
-            if os.path.exists(filepath):
-                # R2 覆盖保护（2026-10-08 挂机批，安全侦察报告项 2）：覆盖
-                # 已有文件前自动落带时间戳的 .bak 副本——模型一句话覆盖
-                # 用户工作文件的损失可恢复（无交互场景静默备份，不加确认门）
-                bak = filepath + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
-                shutil.copy2(filepath, bak)
-                print(f"💾 [write_file] 已备份原文件: {bak}")
-            with open(filepath, "w", encoding="utf-8") as f:
-                f.write(args["content"])
-            return f"✅ 文件 {args['filename']} 写入成功！"
+        # === write_file 分支亦已迁 file_tools 域包（同上，P0 试点批）===
 
         # === 智能家居工具 ===
         elif tool_name == "get_ha_devices":
@@ -632,41 +582,24 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
         #     ARCHITECTURE_BOUNDARY.md §3.3）：handler 字符串登记在
         #     tool_registry.TOOL_MANIFEST，importlib 动态解析，加载/执行
         #     失败返回中文 ❌ 串（绝不拖垮主链）——新增插件工具只登记、
-        #     不改本链；spec hiddenimports 按登记表 module 字段补录 ===
+        #     不改本链；spec hiddenimports 按登记表 module 字段补录。
+        #     P0 试点批（2026-11-05）起 dispatch="domain" 条目（file 域
+        #     三件先行）走显式 ctx 传参协议：权限管理器/凭据/工作区/
+        #     状态目录经 ctx 注入域包 handler，等级集合门已在上方通过。 ===
         entry = tool_registry.find_entry(tool_name)
         if entry is not None and "handler" in entry:
-            return tool_registry.dispatch_plugin_tool(tool_name, args)
+            ctx = {
+                tool_registry.CTX_PM: permission_manager,
+                tool_registry.CTX_CRED: credentials,
+                tool_registry.CTX_WORKSPACE: WORKSPACE,
+                tool_registry.CTX_STATE_DIR: AGENT_STATE_DIR,
+            }
+            return tool_registry.dispatch_plugin_tool(tool_name, args, ctx=ctx)
 
         return "未知工具"
     except Exception as e:
         return f"工具执行失败: {e}"
 
 
-# ==================== 注入缓解硬门辅助（#297，2026-10-13） ====================
-
-def _extract_totp_candidates(user_message):
-    """用户消息中的 6 位数字候选码（逐个交 verify_totp 校验——时钟
-    偏移容错由 verify 内建）。非字符串/无候选返回空列表。"""
-    if not user_message:
-        return []
-    return re.findall(r"(?<!\d)\d{6}(?!\d)", str(user_message))
-
-
-def _audit_tool_gate(tool_name, args, verdict):
-    """工具硬门审计（settings_log 同表，只记参数键名不记值——静默）。"""
-    try:
-        conn = sqlite3.connect(os.path.join(AGENT_STATE_DIR, "trace.db"))
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS settings_log ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,"
-            " actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT)")
-        conn.execute(
-            "INSERT INTO settings_log (ts, actor, action, detail)"
-            " VALUES (?, ?, ?, ?)",
-            (time.strftime("%Y-%m-%d %H:%M:%S"), "tool_gate",
-             verdict + ":" + tool_name,
-             str(sorted((args or {}).keys()))))
-        conn.commit()
-        conn.close()
-    except Exception:
-        pass
+# （#297 注入缓解硬门辅助 _extract_totp_candidates / _audit_tool_gate 已迁
+#  file_tools 域包并经顶部 re-export 兼容——P0 试点批 2026-11-05）
