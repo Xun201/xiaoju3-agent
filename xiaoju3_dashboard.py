@@ -3640,6 +3640,18 @@ def serve():
     except Exception as _si_e:
         print(f"⚠️ [互斥] 锁异常（放行启动，文件锁/端口层兜底）: {_si_e}")
 
+    # 📸 #222 后悔药：测试版每日首启自动快照 Hindsight（2026-11-05 老板令
+    # 「接通快照钩子」）。只测试版触发、watermark 节流；快照失败只告警，
+    # 绝不阻断启动。位置在互斥之后——被拦下的实例根本不该碰任何数据。
+    if paths.is_test_build():
+        try:
+            import test_build_tools
+            _snap_msg = test_build_tools.lazy_daily_snapshot()
+            if _snap_msg:
+                print(_snap_msg)
+        except Exception as _snap_e:
+            print(f"⚠️ [后悔药] 快照钩子异常（不阻断启动）: {_snap_e}")
+
     # 🧯 P1 端口冲突自愈（2026-11-05 老板令）：互斥过了、5003 仍被占
     # （=外部程序占用，非小橘实例）→ 自动顺延 5004-5008；换口显著提示
     # （前端经同源相对路径请求零改动；NapCat webhook 打印新地址指引）。

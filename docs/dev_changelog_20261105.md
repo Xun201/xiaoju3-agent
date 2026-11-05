@@ -421,3 +421,34 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 全仓零排除复跑：**3543 passed / 18 skipped / 183 subtests / 0 failed / EXIT=0**（287.63s，与批 12 数值完全一致 = 纯文档改动零漂移；3 warnings 为既有 `ResourceWarning` / `utcnow` 噪音）。
 - 本批零代码改动、零重打包、零生产变更；`docs/dev_changelog_20261105.md` 是**入库文件**，本批追加随独立文档提交落地；交付中心 / `_dev/` / `.workbuddy/` 按纪律不入库，不产生提交号自引用。
 - **挂账（交卷集中请老板拍板，不擅自改）**：① `mobile_app.js:3480` 的 `APP_VERSION` 行尾注释仍写「对齐 v1.2.2.7…旧版 v1.2.2 是缺补丁号的错版」，属历史说明而非活版本声明，但改它会让源码与已构建三包 SHA 不一致、需重打三包，本批不动；② 门禁 `CANDIDATE_DIRS` 未含 `F:\归档`；③ APK 构建日志 1 行 `UnicodeDecodeError`；④ `lazy_daily_snapshot()` 未接线；⑤ 打包体积策略待拍板；⑥ 真机复测第 1 条 + 真实重启（清单第 5 条）由老板接手。
+
+---
+
+## 批 14【20:22-20:5x】剩余真机项后台自动化验收 + 历史挂账清空（老板令）
+
+老板真机实测**第 1 条托盘退出完美通过**；剩余 2/3/4/5/6/7 条转后台自动化，要求清空 4 项历史挂账、全仓回归全绿、推送、静默待命。
+
+### 14.1 历史挂账 4/4 清空
+- **① 门禁归档扫描（`install_gate.py`）**：字面把 `F:\归档` 塞进 `CANDIDATE_DIRS` 会让 `judge()` 把归档里已隔离的 v1.0.4 判成「非期望版本」→ **门禁永久 FAIL**。故新增 `QUARANTINE_DIRS` / `is_quarantined()` / `_ACTIVE_SOURCE_PREFIXES`：隔离区内且无活动指向的退役副本标 `quarantined`，单列报告、豁免版本互斥；一旦自启/快捷方式/卸载记录/运行中进程指向隔离区，立即恢复普通身份并 FAIL。递归限深 4 层只读。实跑 `--check` 仍 `[PASS]`，新输出「隔离区副本」实扫出 3 份（v1.0.4 / v2.3.0 / v2.3.3）。`plan()` 的隔离动作跳过 quarantined 项，不让人把归档再搬一次。
+- **② 构建噪音（`build_apk.py`）**：`do_build` 跑 gradle 的 `subprocess.run` 加 `errors="replace"`（中文控制台 GBK/UTF-8 混排），与 gate3 的 Chrome 调用同款防御；不影响退出码/产物。
+- **③ 历史注释（`mobile_app.js`）**：行尾「对齐 v1.2.2.7…」改「版本由 xiaoju3.py 的 XIAOJU3_VERSION 单一事实源控制」；`sync_front_version.py` 幂等实跑（输出「本已一致」），三源 SHA 全等 `770457f0…`。**按老板令未重打包**。
+- **④ 快照钩子（`test_build_tools.lazy_daily_snapshot`）**：接进 `xiaoju3_dashboard.py::serve()` 的 `if paths.is_test_build():` 守卫内、位于互斥之后。两处根治才真生效：`SNAP_DIR`/`_WMARK` 原为相对路径（冻结 exe cwd 漂移）→ 锚 `paths.DATA_ROOT`；主解释器与冻结包都无 psycopg2 → 复用本文件 CLI 借 `F:\Hindsight\venv\Scripts\python.exe`（psycopg2 2.9.13）子进程跑同一段 SQL，输出 JSON，不复制逻辑；`xiaoju3.spec` hiddenimports 显式收 `test_build_tools`。失败不写 watermark（否则当天不再重试）、异常不阻断启动。**端到端实证**：主解释器缺 psycopg2 → venv 兜底 → 导出 321 条到快照 JSON、watermark 写 `2026-11-05`、同日二次调用 `None`。
+
+### 14.2 后台自动化验收（`_dev/auto_acceptance_20261105.py`）
+安全边界写死在脚本：不启 GUI/5003、不调云端 LLM（零按量计费）、不碰雷电实例、不写生产数据目录（历史/锁/快照全 temp）、不重启、注册表只读。结果 JSON `_dev/auto_acceptance_result_20261105.json`。
+- **总览 16 PASS / 0 FAIL / 5 SKIP / 3 INFO / exit 0**。
+- 第 2 条：9077 health PASS；中文改写 top-1 语义召回 3/3 过 0.35 地板（0.84 / 0.51 / 0.52）；未录入事实召回 0 条（不硬编）；`<memory_data>` 围栏注入 PASS；`/api/chat` 三轮契约 `[200,200,200]` + 历史落盘 PASS（test_client + mock `smart_ask`）。INFO：服务端未按 `limit=3` 截断（实返 35/37/39 条），产品侧 `[:3]` 兜底无影响。**诚实观察**：改写 top-1 会漂移到同主题其它条目，不等于「精确命中原事实」。
+- 第 4 条：三源一致 4 真工具、幽灵名零残留 PASS；双查询真并发最大并行 2 / 0.151s（串行 0.300s）、无未知工具 PASS；同词去重实际召回 1 次 PASS。
+- 第 5 条：HKCU Run 两项、自启目标 PE v2.3.4、`start.bat` 注释勘误、9077 health 全 PASS；主控 0 进程 INFO。
+- 第 6 条：**真实 `Global\xiaoju3_single_instance` 命名互斥体双进程对撞**（父正式持锁 True → 子测试被拦 False + 人话提示）PASS；测试版三键重定向 `_test` PASS；测试 zip 启动器注入 `XIAOJU3_TEST_BUILD=1` PASS。
+- 第 7 条：APK 解包实抓 `Mobile v2.3.4` / vc49 / versionName 2.3.4 / 499 entries PASS；雷电 `ldconsole list2` 只读枚举 3 实例、1 运行（默认名）INFO。
+- **5 项 SKIP 如实留人工**：真实 LLM 端到端（工具循环强制云端按量计费 + Hindsight 只读 autoRetain 关）、真实 LLM 双工具、真实重启（不重启老板机器）、双 GUI 弹窗（会干扰生产，真锁已验）、雷电 APK 启动/CDP/配对（运行实例身份不明，禁触铁律）。**第 3 条群聊整条留人工**（需多人真实 QQ 群、不在本次指令列举内），未宣称覆盖。
+- 首轮曾 1 FAIL，系验收脚本正则未匹配 `prompts.py`「数组只允许**这 4 个**查询类工具」新文案，解析成 0 个工具造成假红；改宽容匹配 + 把语义判据从「几十条里任意沾边」收紧到 top-1 + 语义分数后归零。**产品代码未因该 FAIL 改动**。
+
+### 14.3 终验、提交与挂账
+- 新增 `tests/test_sweep_hardening_20261105.py` **20 个离线锚**（门禁隔离区双向语义 / gradle errors / 三源 SHA 与注释 / 快照路径·venv 兜底·节流·接线·spec 收录）。
+- 全仓零排除终验：**3563 passed / 18 skipped / 183 subtests / 0 failed / EXIT=0**（295.34s，较 3543 基线恰 **+20**，数量吻合；3 warnings 为既有噪音）。
+- 改后门禁复核 `[PASS]`，生产 `xiaoju3.exe` **0 个**，Hindsight healthy；验收未动生产环境。
+- **重要边界：源码领先于已装包**。本批 `xiaoju3_dashboard.py` / `test_build_tools.py` / `xiaoju3.spec` / `mobile_app.js` 三源均未重打包（老板「先别重打包」令、本批未发版）；当前 `F:\XUNandxiaoju3\xiaoju3.exe` 仍是 v2.3.4 原包，功能未受影响，改动**下次发版才进 exe**。不进包的 `install_gate.py` / `build_apk.py` 即刻生效。
+- 交付 `交付中心/汇报资料/v2.3.4后台自动化验收报告_20261105.md`（逐项结果 + 5 项人工清单 + 边界挂账）。
+- 仍待老板拍板：打包体积策略（py314 全量 130MB vs 精简 41MB）。本批已清：归档扫描 / gradle 解码噪音 / 前端历史注释 / 快照钩子接线。

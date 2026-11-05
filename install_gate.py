@@ -11,6 +11,11 @@
 
 纪律：本脚本**全程只读**——不杀进程、不写注册表、不删文件、不安装、不重打包。
       升级动作由 --plan 列出，须老板确认后由人执行，脚本不擅自改动生产环境。
+
+隔离区语义（2026-11-05 老板令「门禁归档扫描」）：F:\\归档 里允许躺退役旧副本，
+它们**不参与版本互斥判定**（否则归档有一份 v1.0.4 就永久 FAIL，等于逼人删归档）；
+但任何活动指向（自启/快捷方式/卸载记录/运行中进程）一旦指到隔离区，该副本立刻
+恢复普通身份并判 FAIL —— 防的正是「未来有人误把快捷方式指回旧副本」。
 """
 from __future__ import annotations
 
@@ -33,7 +38,18 @@ CANDIDATE_DIRS = [
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "小橘3号"),
     os.path.join(os.environ.get("ProgramFiles", ""), "小橘3号"),
     os.path.join(os.environ.get("ProgramFiles(x86)", ""), "小橘3号"),
+    r"F:\归档",   # 隔离区根：真正的处理走下方 QUARANTINE_DIRS 递归扫描
 ]
+
+# 隔离区：退役旧副本的存放地（只监控、不参与版本互斥，见模块 docstring）。
+QUARANTINE_DIRS = [r"F:\归档"]
+QUARANTINE_SCAN_MAX_DEPTH = 4
+# 这些来源代表「活动指向」；命中即不再视作纯隔离副本。
+_ACTIVE_SOURCE_PREFIXES = (
+    "HKCU Run:", "HKLM Run:", "快捷方式:",
+    "HKCU 卸载记录:", "HKLM 卸载记录:", "HKLM32 卸载记录:",
+    "运行中进程",
+)
 LNK_DIRS = [
     os.path.join(os.environ.get("USERPROFILE", ""), "Desktop"),
     os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs"),
@@ -48,6 +64,21 @@ UNINSTALL_KEYS = [
     (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "HKLM"),
     (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", "HKLM32"),
 ]
+
+
+def is_quarantined(path: str) -> bool:
+    """纯函数：路径是否落在隔离区（归档）目录内。可单测，不碰真实机器。"""
+    try:
+        p = os.path.normcase(os.path.normpath(path))
+        for d in QUARANTINE_DIRS:
+            if not d:
+                continue
+            q = os.path.normcase(os.path.normpath(d))
+            if p == q or p.startswith(q + os.sep):
+                return True
+    except (ValueError, OSError):
+        pass
+    return False
 
 
 def norm_version(v: str | None) -> str:
@@ -174,23 +205,45 @@ def running_exes() -> list[str]:
 
 
 def scan():
-    """只读盘点。返回 (points, active_roots, running, run_rows, lnk_rows, uninstall_rows)。"""
+    """只读盘点。返回 (points, active_roots, running, run_rows, lnk_rows, uninstall_rows)。
+
+    points 每项额外带 quarantined 标记：落在隔离区且**没有任何活动指向**的
+    退役副本。这类副本只报告、不参与版本互斥判定。
+    """
     points: dict[str, dict] = {}
 
-    def add(path: str, source: str):
+    def add(path: str, source: str, allow_renamed: bool = False):
         if not path:
             return
         try:
             p = os.path.normpath(path)
         except (ValueError, OSError):
             return
-        key = p.lower()
-        if os.path.isfile(p) and os.path.basename(p).lower() == EXE_NAME:
-            points.setdefault(key, {"path": p, "sources": set()})["sources"].add(source)
+        fn = os.path.basename(p).lower()
+        # 隔离区里的备份副本常叫 xiaoju3.exe.v2.3.3，一并纳入监控
+        named_ok = (fn == EXE_NAME or
+                    (allow_renamed and fn.startswith(EXE_NAME + ".")))
+        if os.path.isfile(p) and named_ok:
+            points.setdefault(p.lower(), {"path": p, "sources": set()})["sources"].add(source)
 
     for d in CANDIDATE_DIRS:
         if d:
             add(os.path.join(d, EXE_NAME), "候选安装点")
+
+    # 隔离区递归扫描（限深 + 只读，绝不改动归档内容）
+    for qdir in QUARANTINE_DIRS:
+        if not qdir or not os.path.isdir(qdir):
+            continue
+        base = qdir.rstrip("\\/").count(os.sep)
+        for root, dirs, files in os.walk(qdir):
+            if root.count(os.sep) - base >= QUARANTINE_SCAN_MAX_DEPTH:
+                dirs[:] = []
+                continue
+            dirs[:] = [x for x in dirs if not x.startswith(".")]
+            for fn in files:
+                low = fn.lower()
+                if low == EXE_NAME or low.startswith(EXE_NAME + "."):
+                    add(os.path.join(root, fn), "隔离区副本", allow_renamed=True)
 
     run_rows = run_entries()
     for name, exe, label in run_rows:
@@ -218,6 +271,9 @@ def scan():
 
     for e in points.values():
         e["version"] = pe_file_version(e["path"])
+        has_active = any(s.startswith(_ACTIVE_SOURCE_PREFIXES)
+                         for s in e["sources"])
+        e["quarantined"] = is_quarantined(e["path"]) and not has_active
 
     active_roots = set()
     for _name, exe, _label in run_rows:
@@ -237,12 +293,16 @@ def judge(points: dict, active_roots: set, expect: str, running: list) -> tuple[
         reasons.append("全机没找到任何已安装的 xiaoju3.exe（等于没装）")
     for e in points.values():
         v = e.get("version")
-        if v != expect:
+        # 隔离区退役副本豁免；一旦被活动指向，scan() 已清掉该标记
+        if v != expect and not e.get("quarantined", False):
             reasons.append("存在非期望版本：%s → %s（期望 %s，违反版本互斥）"
                            % (e["path"], v or "读不到版本资源", expect))
     roots = {r.lower() for r in active_roots} | {
         os.path.dirname(os.path.normpath(p)).lower() for p in running
     }
+    for r in sorted(roots):
+        if is_quarantined(r):
+            reasons.append("活动指向落在隔离区：%s（旧副本不得被自启/快捷方式/进程指向）" % r)
     if len(roots) > 1:
         reasons.append("活动指向分散到 %d 个目录：%s" % (len(roots), "、".join(sorted(roots))))
     if not active_roots and points:
@@ -262,6 +322,15 @@ def report(expect: str) -> bool:
     if not points:
         print("  （无）")
     for e in sorted(points.values(), key=lambda x: x["path"]):
+        if not e.get("quarantined"):
+            print("  %-46s v%-10s [%s]" % (e["path"], e["version"] or "?",
+                                           ", ".join(sorted(e["sources"]))))
+    q = sorted((e for e in points.values() if e.get("quarantined")),
+               key=lambda x: x["path"])
+    print("--- 隔离区副本（只监控，不参与版本互斥）---")
+    if not q:
+        print("  （无）")
+    for e in q:
         print("  %-46s v%-10s [%s]" % (e["path"], e["version"] or "?",
                                        ", ".join(sorted(e["sources"]))))
     print("--- 活动指向 ---")
@@ -307,7 +376,8 @@ def plan(expect: str) -> None:
           % (expected_setup(expect), root))
     print("4) 隔离其它版本的残留副本（移入归档，不删除）：")
     for e in sorted(points.values(), key=lambda x: x["path"]):
-        if os.path.dirname(e["path"]).lower() != root.lower():
+        if (not e.get("quarantined")
+                and os.path.dirname(e["path"]).lower() != root.lower()):
             print('   move "%s" "F:\\归档\\小橘3号旧版\\%s-v%s"'
                   % (os.path.dirname(e["path"]),
                      os.path.basename(os.path.dirname(e["path"])),

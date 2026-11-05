@@ -91,6 +91,10 @@ datas=[
         # ── pypdf（UI 三期上传/知识摄取 PDF 解析：doc_ingest._extract_text
         #    函数内动态 import，静态分析不可见——2026-10-26 实补）──
         'pypdf',
+        # ── #222 后悔药快照钩子（2026-11-05 老板令「接通快照钩子」）：
+        #    dashboard serve() 在测试版分支延迟 import，静态分析可能漏，
+        #    显式收进 PYZ；模块自身缺 psycopg2 时借 Hindsight venv 跑快照 ──
+        'test_build_tools',
         # ── tkinter（UI 三期截图划选遮罩，screenshot_ask 消费；曾进 excludes
         #    致 frozen No module named 'tkinter'——移出排除+显式声明双保险，
         #    hook 自动收 tcl/tk 支持树）──

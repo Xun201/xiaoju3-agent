@@ -18,32 +18,73 @@
 设计取舍：快照存本地文件（非 Hindsight 内部机制）——保留"服务挂了也能
 恢复"的独立性；恢复脚本独立于服务运行（直连 PG），Hindsight 服务不在线
 也能执行。
+
+2026-11-05 老板令「接通快照钩子」两处根治：
+- 路径绝对化：SNAP_DIR / _WMARK 原为相对路径，冻结 exe 的 cwd 不是仓库根
+  时会把快照和 watermark 写到别处（钩子形同虚设）→ 统一锚 paths.DATA_ROOT；
+- 依赖兜底：主解释器与冻结 exe 都没有 psycopg2，但 Hindsight 服务端 venv
+  有 → 缺席时复用本文件 CLI 借 venv 子进程跑同一段 SQL，不复制逻辑。
 """
 
 import json
 import os
+import subprocess
 import time
 
 try:
     import psycopg2
 except ImportError:
-    psycopg2 = None   # 恢复操作走 Hindsight venv 才有；快照侧只读可无
+    psycopg2 = None   # 恢复操作走 Hindsight venv 才有；快照侧有 venv 兜底
+
+import paths   # 双根路径锚：冻结态 DATA_ROOT = exe 所在目录
 
 HINDSIGHT_DSN = dict(host="127.0.0.1", port=5432, dbname="hindsight",
                      user="hindsight", password="hindsight")
-SNAP_DIR = os.path.join("backups", "hindsight_snap")
-_WMARK = os.path.join("agent_state", ".hs_snap_watermark")
+SNAP_DIR = os.path.join(paths.DATA_ROOT, "backups", "hindsight_snap")
+_WMARK = os.path.join(paths.DATA_ROOT, "agent_state", ".hs_snap_watermark")
+HINDSIGHT_VENV_PY = os.environ.get(
+    "HINDSIGHT_VENV_PY", r"F:\Hindsight\venv\Scripts\python.exe")
+
+
+def _snapshot_via_hindsight_venv(snap_dir):
+    """主解释器（含冻结 exe）缺 psycopg2 时，借 Hindsight 自带 venv 跑快照。
+
+    venv 是 Hindsight 服务端环境，必带 psycopg2；子进程复用本文件 CLI
+    （snap --dir），不复制 SQL 逻辑，输出 JSON 供主进程解析。
+    任何失败都返回 {"ok": False}，由 lazy_daily_snapshot 静默告警、不阻断启动。
+    """
+    if not os.path.isfile(HINDSIGHT_VENV_PY):
+        return {"ok": False,
+                "error": "psycopg2 不可用且 Hindsight venv 不存在: %s"
+                         % HINDSIGHT_VENV_PY}
+    try:
+        r = subprocess.run(
+            [HINDSIGHT_VENV_PY, os.path.abspath(__file__),
+             "snap", "--dir", snap_dir],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=180)
+    except Exception as e:
+        return {"ok": False, "error": "venv 快照子进程异常: %s" % str(e)[:80]}
+    out = (r.stdout or "").strip().splitlines()
+    if r.returncode != 0 or not out:
+        return {"ok": False,
+                "error": "venv 快照失败 rc=%s %s"
+                         % (r.returncode, (r.stderr or "")[-80:])}
+    try:
+        return json.loads(out[-1])
+    except Exception:
+        return {"ok": False, "error": "venv 快照输出无法解析"}
 
 
 def hindsight_snapshot(snap_dir=None):
     """① 快照：memory_units 全表（text+元数据+原始向量）→ JSON 文件。
 
-    返回 {"ok", "path", "count"}；Hindsight 不在线/psycopg2 缺席 →
-    {"ok": False, "error"}（快照失败不阻断启动）。
+    返回 {"ok", "path", "count"}；psycopg2 缺席自动借 Hindsight venv；
+    全通道失败 → {"ok": False, "error"}（快照失败不阻断启动）。
     """
-    if psycopg2 is None:
-        return {"ok": False, "error": "psycopg2 不可用"}
     snap_dir = snap_dir or SNAP_DIR
+    if psycopg2 is None:
+        return _snapshot_via_hindsight_venv(snap_dir)
     try:
         conn = psycopg2.connect(**HINDSIGHT_DSN)
         cur = conn.cursor()
@@ -160,7 +201,6 @@ def reset_test_data():
     {"ok", "note"}。⚠️ 破坏性：测试数据全清（这正是按钮语义）。
     """
     import shutil
-    import paths
     if not paths.is_test_build():
         return {"ok": False, "error": "仅测试版可重置（正式版数据拒绝触碰）"}
     tdir = paths.test_data_dir()
@@ -175,15 +215,22 @@ def reset_test_data():
 
 
 if __name__ == "__main__":
-    # CLI：python test_build_tools.py snap|restore|reset
+    # CLI：python test_build_tools.py snap|restore|reset [--dir <快照目录>]
+    # 输出统一 JSON（末行），供 _snapshot_via_hindsight_venv 解析。
     import sys
-    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    argv = sys.argv[1:]
+    cmd = argv[0] if argv else ""
+    snap_dir = None
+    if "--dir" in argv:
+        i = argv.index("--dir")
+        if i + 1 < len(argv):
+            snap_dir = argv[i + 1]
     if cmd == "snap":
-        r = hindsight_snapshot()
-        print(r)
+        print(json.dumps(hindsight_snapshot(snap_dir), ensure_ascii=False))
     elif cmd == "restore":
-        print(restore_from_latest())
+        print(json.dumps(restore_from_latest(snap_dir), ensure_ascii=False))
     elif cmd == "reset":
-        print(reset_test_data())
+        print(json.dumps(reset_test_data(), ensure_ascii=False))
     else:
-        print("用法: snap（快照）/ restore（恢复最新快照）/ reset（重置测试数据）")
+        print("用法: snap（快照）/ restore（恢复最新快照）/ reset（重置测试数据）"
+              " [--dir <快照目录>]")

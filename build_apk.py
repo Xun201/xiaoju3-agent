@@ -206,8 +206,13 @@ def do_build(args):
     _sync_front_version(args.version_name)
     gate1_sync(overwrite=True)
     gate4_three_source()
+    # gradle 在中文 Windows 控制台会吐 GBK/UTF-8 混排，个别字节按默认严格
+    # 解码会抛 UnicodeDecodeError，把一次成功构建记成日志噪音（2026-11-05
+    # 老板令「修复构建噪音」）。errors="replace" 只影响日志文本，不改退出码、
+    # 不改产物；与 gate3_render_check 里 Chrome dump-dom 同款防御。
     r = subprocess.run([GRADLEW, "assembleDebug"], cwd=os.path.dirname(GRADLEW),
-                       shell=True, capture_output=True, text=True, timeout=900)
+                       shell=True, capture_output=True, text=True,
+                       errors="replace", timeout=900)
     if r.returncode != 0:
         die("gradle 构建失败：\n" + (r.stdout or "")[-1500:] + (r.stderr or "")[-1500:])
     out = os.path.join(os.path.dirname(GRADLEW), "app", "build", "outputs", "apk", "debug", "app-debug.apk")
