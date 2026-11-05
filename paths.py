@@ -39,3 +39,59 @@ def _resolve(frozen, meipass, executable):
 RESOURCE_ROOT, DATA_ROOT = _resolve(
     FROZEN, getattr(sys, "_MEIPASS", None), sys.executable
 )
+
+
+# ==================== #222 双版本数据隔离（2026-11-05 老板批复）====================
+# 测试版身份判定：env XIAOJU3_TEST_BUILD=1（打包脚本 --test 变体注入）。
+# 判定结果在 import 本模块时固化（TEST_BUILD 常量），后续各模块统一消费。
+# import 副作用（apply_test_build）在 Python 直跑/冻结形态下都先于
+# xiaoju3.py 读 AGENT_STATE_DIR 等键执行（dashboard import paths 在
+# import xiaoju3 前），确保 env 覆盖生效。
+TEST_BUILD = str(os.environ.get("XIAOJU3_TEST_BUILD", "0")).strip().lower() \
+    in ("1", "true", "on")
+
+
+def is_test_build():
+    """#222 测试版判定（paths.py 单一事实源）。"""
+    return TEST_BUILD
+
+
+def test_data_dir(base=None):
+    """测试版数据目录名：数据根下 xiaoju3_data_test（正式版 xiaoju3_data）。"""
+    base = base or DATA_ROOT
+    return os.path.join(base, "xiaoju3_data_test")
+
+
+def apply_test_build():
+    """#222 测试版 env 预注入（import 副作用，幂等）：
+    - AGENT_STATE_DIR / XIAOJU3_BREAKER_DB_PATH 等数据路径键 → _test 目录；
+    - .env.test 隔离：不存在则自动从正式 .env 复制一份（老板令：测试版
+      只读 .env.test，折腾 Key 不伤正式配置）。
+    仅 TEST_BUILD=True 时有动作；正式版零行为变化。
+    """
+    if not TEST_BUILD:
+        return
+    tdir = test_data_dir()
+    os.makedirs(tdir, exist_ok=True)
+    # 数据路径键重定向（setdefault 语义：用户显式设的不覆盖）
+    overrides = {
+        "AGENT_STATE_DIR": os.path.join(tdir, "agent_state"),
+        "XIAOJU3_BREAKER_DB_PATH": os.path.join(tdir, "agent_state",
+                                                "breaker_memory.db"),
+        "WORKSPACE": os.path.join(tdir, "workspace"),
+    }
+    for k, v in overrides.items():
+        os.environ.setdefault(k, v)
+    # .env.test 隔离复制（首次）
+    prod_env = os.path.join(DATA_ROOT, ".env")
+    test_env = os.path.join(DATA_ROOT, ".env.test")
+    if not os.path.isfile(test_env) and os.path.isfile(prod_env):
+        try:
+            import shutil
+            shutil.copy2(prod_env, test_env)
+            print(f"🧪 [#222] 已生成 .env.test（测试版专用，正式 .env 不受影响）")
+        except OSError as e:
+            print(f"⚠️ [#222] .env.test 复制失败（测试版将无配置）: {e}")
+
+
+apply_test_build()   # import 副作用：读到 TEST_BUILD 即生效

@@ -49,8 +49,12 @@ class TranslateCqTests(unittest.TestCase):
         # 图片类型=剥离（#322 硬门拍板：QQ 无视觉能力，模型知道有图
         # 也只会编造图片内容）；其余类型照旧翻译
         self.assertNotIn("用户发了一张图片", t)
+        # #BUG-1112 D1 契约升级（2026-11-05）：@提及带人名——无 self_qq
+        # 语境时 @他人 → （@了QQ123）（比旧"用户@了你"准确：模型知道
+        # 说的是谁）；@机器人 → （用户@了你）保原口径（见
+        # test_group_identity.py 双形态锚）
         for kw in ("用户发了个表情", "用户发了一段语音",
-                   "用户发了一个视频", "用户发了一个文件", "用户@了你"):
+                   "用户发了一个视频", "用户发了一个文件", "（@了QQ123）"):
             self.assertIn(kw, t)
 
     def test_plain_text_passthrough(self):
@@ -107,7 +111,7 @@ class ImageHardGateTests(unittest.TestCase):
         self.assertIsNone(main._image_gate_reply("你好呀", "你好呀"))
         src = open(os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "main.py"), encoding="utf-8").read()
-        i_t = src.index("message = _translate_cq_for_brain(raw_message)")
+        i_t = src.index("message = _translate_cq_for_brain(raw_message, self_qq)")
         i_g = src.index("gate_reply = _image_gate_reply(raw_message, message)",
                         i_t)
         i_a = src.index("messages_qq.append", i_g)
@@ -123,9 +127,11 @@ class IntegrationHooksTests(unittest.TestCase):
         src = open(os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "main.py"), encoding="utf-8").read()
         self.assertIn("reply = _sanitize_qq_reply(reply, user_msg=", src)
+        # #BUG-1112 D2 接线锚（2026-11-05）：昵称透传在 sanitize 之前
+        self.assertIn("sender_nick=_nick or None", src)
         self.assertNotIn("reply = _strip_llm_pollution(reply)", src)
         # 翻译发生在 QQ 进 brain 前（messages_qq.append 之前）
-        i_translate = src.index("message = _translate_cq_for_brain(raw_message)")
+        i_translate = src.index("message = _translate_cq_for_brain(raw_message, self_qq)")
         i_append = src.index("messages_qq.append", i_translate)
         self.assertLess(i_translate, i_append)
 

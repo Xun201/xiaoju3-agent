@@ -263,8 +263,79 @@ _CQ_TRANSLATE_RE = [
     (re.compile(r'\[CQ:record[^\]]*\]'), '（用户发了一段语音）'),
     (re.compile(r'\[CQ:video[^\]]*\]'), '（用户发了一个视频）'),
     (re.compile(r'\[CQ:file[^\]]*\]'), '（用户发了一个文件）'),
-    (re.compile(r'\[CQ:at[^\]]*\]'), '（用户@了你）'),
+    # 🧯 #BUG-1112 D1 修复（2026-11-05 群聊身份混淆复盘）：@提及不再吞
+    # 人名！原翻译"（用户@了你）"把被@者 QQ 号丢了——群友说"@清影 是
+    # 个坏蛋"，模型看到的是"（用户@了你） 是个坏蛋"，只能瞎猜说的是谁
+    # （真机实锤：猜成了刚聊过的"赵哥"）。现在 @机器人 保留原口径，
+    # @他人 → "（@了清影）"带名字；查不到昵称兜底 QQ 号——人名永不丢。
+    # _CQ_AT_SELF_RE / _CQ_AT_OTHER_RE 见下方定义（顺序：先判@机器人）。
+    (re.compile(r'\[CQ:face,[^\]]*id=39[^\]]*\]'), '（用户发了个表情）'),
 ]
+
+
+# 🧯 #BUG-1112 D1：@提及双形态正则（先试 @机器人，再试 @他人）
+_CQ_AT_SELF_RE = re.compile(r'\[CQ:at[^\]]*qq=(\d+)[^\]]*\]')
+_CQ_AT_OTHER_RE = re.compile(r'\[CQ:at[^\]]*\]')
+
+
+def _qq_nick_cache_lookup(qq):
+    """QQ 号 → 昵称（群成员缓存查询，查不到返回 None）。
+
+    数据源：agent_state/qq_nick_cache.json（{qq: nickname}，入站事件
+    顺带更新）。独立小文件不碰 memory.db——纯加速缓存，丢了自动重建。
+    """
+    try:
+        cache = getattr(_qq_nick_cache_lookup, "_cache", None)
+        if cache is None:
+            import json as _json
+            p = os.path.join(AGENT_STATE_DIR, "qq_nick_cache.json")
+            try:
+                with open(p, encoding="utf-8") as f:
+                    cache = _json.load(f)
+            except Exception:
+                cache = {}
+            _qq_nick_cache_lookup._cache = cache
+        return cache.get(str(qq))
+    except Exception:
+        return None
+
+
+def _remember_nick(qq, nickname):
+    """入站顺手更新昵称缓存（永不抛出）。"""
+    try:
+        import json as _json
+        if not nickname:
+            return
+        cache = getattr(_qq_nick_cache_lookup, "_cache", None)
+        if cache is None:
+            _qq_nick_cache_lookup._cache = cache = {}
+        if cache.get(str(qq)) == nickname:
+            return   # 未变不写盘
+        cache[str(qq)] = nickname
+        p = os.path.join(AGENT_STATE_DIR, "qq_nick_cache.json")
+        os.makedirs(AGENT_STATE_DIR, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            _json.dump(cache, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _translate_at_tokens(text, self_qq=None):
+    """#BUG-1112 D1 核心：@提及逐个翻译。
+
+    - @机器人（qq==self_qq）→ "（用户@了你）"（原口径，指令语义不变）；
+    - @他人 → "（@了<昵称或QQ号>）"——人名永不丢。
+    """
+    def _one(m):
+        qq = m.group(1)
+        if self_qq and qq == str(self_qq):
+            return "（用户@了你）"
+        nick = _qq_nick_cache_lookup(qq) or f"QQ{qq}"
+        return f"（@了{nick}）"
+    text = _CQ_AT_SELF_RE.sub(_one, text)
+    # 无 qq= 参数的 at 码（形态异常）兜底
+    text = _CQ_AT_OTHER_RE.sub("（用户@了你）", text)
+    return text
 
 
 # 指代图词（#322 v2 扩门拍板 2026-10-12）：图剥离后这些词必语义断裂
@@ -294,13 +365,16 @@ def _image_gate_reply(raw_message, translated_text):
     return None   # 图文无关文字：正常放行 LLM
 
 
-def _translate_cq_for_brain(raw_text):
+def _translate_cq_for_brain(raw_text, self_qq=None):
     """CQ 码全类型 → 人类可读描述（模型能懂，防幻觉）；未识别类型走
     _strip_cq 兜底剥除。只用于进 brain 的文本（意图门仍用 raw_message
-    的 CQ 码形态，不影响既有门禁）。"""
+    的 CQ 码形态，不影响既有门禁）。
+    #BUG-1112 D1：@提及走 _translate_at_tokens（带人名，self_qq 判定
+    @机器人 vs @他人）。"""
     text = str(raw_text or "")
     for rex, desc in _CQ_TRANSLATE_RE:
         text = rex.sub(desc, text)
+    text = _translate_at_tokens(text, self_qq)
     return _strip_cq(text)
 
 
@@ -1418,22 +1492,37 @@ def try_memory_disclosure_hook(message):
         return None
 
 
-def handle_message(source, user_id, group_id, message, self_qq=None):
+def handle_message(source, user_id, group_id, message, self_qq=None,
+                   sender_nick=None):
     """所有消息（QQ/网页）都统一交给这个函数处理。
 
     self_qq: 本机机器人的 QQ 号（OneBot 事件自带 self_id），用于群聊 @ 判定；
     缺省时退化为"消息含任意 CQ:at 即视为 @"（无法识别被@对象时的宽容口径）。
+    sender_nick: 发送者昵称（#BUG-1112 D2——群聊历史带 [昵称]: 前缀防身份
+    混淆；私聊/Web 不用）。
     """
     if isinstance(message, list):
         message = "".join([seg.get("data", {}).get("text", "") for seg in message if seg.get("type") == "text"])
 
     raw_message = message or ""
 
+    # 🧡 #BUG-1112 D1：入站顺手记昵称缓存（@他人翻译要用，永不抛出）
+    if sender_nick and user_id:
+        try:
+            _remember_nick(user_id, sender_nick)
+        except Exception:
+            pass
+
     # 🛡️ 输入标准化清洗：去除首尾空格、中文/英文标点，防止大模型过度思考
     message = re.sub(r'[，。！？、；：""《》【】\[\],.?!;:"\'<>]', '', raw_message).strip()
 
     # 如果清洗后为空，直接返回
+    # 🧯 #BUG-1112 D3（2026-11-05）：空消息兜底文案曾被发进群里（真机
+    # 实锤"(你发了一条空消息)"）——群聊改为静默丢弃（return None，
+    # 调用方判 None 不发送）；私聊保留原提示（用户体验不变）。
     if not message:
+        if group_id:
+            return None
         return "（你发了一条空消息）"
 
     # 🎯 指令匹配文本（2026-10-02 紧急修复）：去 CQ 码 + 去开头 @机器人
@@ -1718,13 +1807,18 @@ def handle_message(source, user_id, group_id, message, self_qq=None):
         # F2（#322）：CQ 码→人类可读描述再进 brain——裸 CQ 码是幻觉触发源
         # （坑库 #20：模型看不懂就编 show_image）。history 存可读文本更优。
         # 图片类型已从翻译表剥离（#322 硬门：无视觉能力，禁评论图片）。
-        message = _translate_cq_for_brain(raw_message)
+        message = _translate_cq_for_brain(raw_message, self_qq)
         # 硬门（#322 收尾拍板）：纯图=确定性诚实回应（不走 LLM）；
         # 图文=文字正常回应（图已剥离）
         gate_reply = _image_gate_reply(raw_message, message)
         if gate_reply:
             return gate_reply
         is_new_session = len(messages_qq) <= 1
+        # 🧯 #BUG-1112 D2（2026-11-05 群聊身份混淆复盘）：群聊消息带发送者
+        # 标签——多人发言裸 user 角色让模型分不清谁是谁（真机实锤：清影/
+        # 赵哥混淆）。私聊零变化（不加前缀，既有行为锚）。
+        if group_id and sender_nick:
+            message = f"[{sender_nick}]: {message}"
         messages_qq.append({"role": "user", "content": message})
 
         # === 🎮 游戏模式（智能算力调度 2026-10-27）：游戏运行时本地模型
@@ -2547,7 +2641,15 @@ def onebot_event(data):
         if _chat_rhythm_enabled() and _is_chat_like(raw_message or "", _nc_text):
             _enqueue_chat_burst(user_id, group_id, _nc_text)
             return {"status": "ok", "retcode": 0}
-        reply = handle_message('qq', user_id, group_id, raw_message or "", self_qq=self_qq)
+        # 🧯 #BUG-1112 D2：透传发送者昵称（群聊历史 [昵称]: 前缀防混淆）
+        _sender = data.get('sender') or {}
+        _nick = _sender.get('nickname') or _sender.get('card') or ""
+        reply = handle_message('qq', user_id, group_id, raw_message or "",
+                               self_qq=self_qq, sender_nick=_nick or None)
+        if reply is None:
+            # D3：空消息群聊静默（模型层已判空，这里保险不再发送）
+            print("🤫 [空消息] 群聊空/纯标点消息已静默丢弃")
+            return {"status": "ok", "retcode": 0}
         # 🧠 QQ 消息保持干净（#322 F1）：消毒 <think> XML + 方括号 [think]/
         # [plan] 变体 + 幻觉 action JSON（全剥）；修 B v2 修 3：全剥后为空
         # 不再静默，补诚实兜底文案（沉默≠诚实）

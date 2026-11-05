@@ -823,6 +823,18 @@ def console():
     html = re.sub(r'src="/console/xj3_network_core\.js(?:\?v=[^"]*)?"',
                   'src="/console/xj3_network_core.js?v=' + _mtime_ver("xj3_network_core.js") + '"',
                   html)
+    # 🧪 #222 测试版显性标识（2026-11-05）：标题带 [测试版] + 顶部暗红横幅
+    # （一眼可辨，防止启动错版本）。正式版零改动。
+    if paths.is_test_build():
+        html = html.replace(
+            "<title>", "<title>[测试版] ", 1)
+        html = html.replace(
+            "<body>",
+            '<body><div style="background:#7f1d1d;color:#fff;text-align:center;'
+            'padding:6px 0;font-size:13px;font-weight:600;'
+            'position:sticky;top:0;z-index:99999;">'
+            "⚠️ 测试版运行中 —— 数据目录 xiaoju3_data_test（与正式版隔离）"
+            "</div>", 1)
     return html
 
 
@@ -1339,6 +1351,7 @@ def api_status():
             "timestamp": int(time.time()),
             "tts_voice": TTS_VOICE,          # 前端 TTS 音色（组 B 前端消费）
             "version": XIAOJU3_VERSION,      # 程序版本（步 A1，前端标题徽标）
+            "test_build": paths.is_test_build(),   # #222 测试版标志（前端横幅）
             "creator": system_handler.get_creator_name() or None,   # 创作者署名（批次②）
         }
     })
@@ -3528,6 +3541,29 @@ def serve():
     spawn-self 分流（方案 §2）的 dashboard 角色入口：exe 以
     --xj3-role=dashboard 拉起自身时由 desktop_launcher 调用本函数。
     """
+    # 🔒 #222 双版本互斥（2026-11-05 老板批复）：启动最早期——先于任何
+    # 库加载/数据触碰。另一版本在跑（含未接锁老版）→ 弹窗+退出。
+    try:
+        import single_instance
+        _ver = __import__("xiaoju3").XIAOJU3_VERSION
+        _test_build = paths.is_test_build()
+        _ok, _why = single_instance.acquire(
+            test_build=_test_build, version=_ver, port=DASHBOARD_PORT)
+        if not _ok:
+            print(f"⛔ [互斥] {_why}")
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    0, _why + "\n\n本程序即将退出。", "小橘3号 启动拦截", 0x30)
+            except Exception:
+                pass
+            import sys
+            sys.exit(2)   # 退出码 2=被互斥拦截（非崩溃，监控可区分）
+    except SystemExit:
+        raise
+    except Exception as _si_e:
+        print(f"⚠️ [互斥] 锁异常（放行启动，文件锁/端口层兜底）: {_si_e}")
+
     from xiaoju3_launcher import _redirect_stdio  # 延迟导入：保持现依赖面
     _redirect_stdio("dashboard")  # frozen 入口重定向（步 3）；非 frozen 空操作
     print(f"🍊 小橘3号监控仪表盘已启动（端口 {DASHBOARD_PORT}）")
