@@ -3137,15 +3137,51 @@ def _smart_ask_impl(message, history=None, session_key="default",
 # 消费器逐块回调，smart_ask_stream 复刻工具环状态机。C1 纯后端不接线，
 # C2 由 dashboard /api/chat/stream（SSE）消费。
 
-def _ask_local_stream(msgs, on_event, model=None, event_type="think"):
+# ReAct 裸协议标记（v2.3.7 修 B，2026-11-05 老板真机实锤"思考链裸奔"）：
+# 首轮流式直出时本地小模型边生成边吐 [思考]/[计划]/[行动]/{json——增量
+# 全走 answer 事件直接上屏。缓冲策略：正文累计文本一旦命中任一标记，
+# 之后所有增量转 think 事件（进折叠卡），不再落 answer；命中点之前的
+# 尾部残留（标记被切块截断的前缀，如 "[思"）一并回吸进 think。
+_REACT_MARKERS = ("[思考]", "[计划]", "[行动]", "[期待]", '{"tool"')
+
+
+def _react_leak_scan(acc, delta):
+    """ReAct 泄漏扫描：返回 (answer_delta, think_delta)。
+
+    acc=本调用前的正文累计；delta=本块增量。命中规则：
+    ①acc 已含任一完整标记 → 全转 think；
+    ②acc+delta 拼接后出现标记 → 标记前是 answer、标记起（含跨块截断
+      前缀回吸）转 think；跨块截断（标记被切块劈开）经尾部前缀探测回吸。
+    纯闲聊（无标记）零开销直通。"""
+    joined = acc + delta
+    for m in _REACT_MARKERS:
+        i = joined.find(m)
+        if i >= 0:
+            return joined[:i][len(acc):], joined[i:]
+    # 跨块截断探测：acc 尾部是某标记的真前缀（且非空）→ 回吸
+    for m in _REACT_MARKERS:
+        for k in range(1, len(m)):
+            if acc.endswith(m[:k]) and joined.endswith(m[:k]):
+                cut = len(acc) - k
+                return joined[:cut][len(acc):] if False else "", joined[max(cut, len(acc)):]
+    return delta, ""
+
+
+def _ask_local_stream(msgs, on_event, model=None, event_type="think",
+                      react_guard=False):
     """Ollama NDJSON 流式消费器（stream:true 逐行 JSON）。逐块回调
     on_event({"type": event_type, "delta": 增量})，返回完整文本；任何
-    网络异常向上抛（由 smart_ask_stream 热切换云端）。"""
+    网络异常向上抛（由 smart_ask_stream 热切换云端）。
+
+    react_guard=True（首轮工具判定调用方）：正文增量过 ReAct 泄漏缓冲
+    ——协议标记后内容转 think 事件，绝不裸奔上屏（v2.3.7 修 B）。"""
     payload = {"model": model or LOCAL_MODEL, "messages": msgs,
                "stream": True, "keep_alive": -1,
                "options": {"temperature": LLM_TEMPERATURE}}
     chunks = []
     th_chunks = []
+    _body_acc = ""     # react_guard 正文累计（泄漏扫描用）
+    _react_hit = False   # 命中后锁定：后续正文全走 think
     _t0 = time.perf_counter()
     _eval_count = None
     with requests.post(LOCAL_URL, json=payload, stream=True,
@@ -3168,8 +3204,19 @@ def _ask_local_stream(msgs, on_event, model=None, event_type="think"):
                     on_event({"type": "think", "delta": th})
             if delta:
                 chunks.append(delta)
-                if on_event is not None:
+                if on_event is not None and not react_guard:
                     on_event({"type": event_type, "delta": delta})
+                elif on_event is not None:
+                    if _react_hit:
+                        on_event({"type": "think", "delta": delta})
+                    else:
+                        a_d, t_d = _react_leak_scan(_body_acc, delta)
+                        if a_d:
+                            on_event({"type": event_type, "delta": a_d})
+                        if t_d:
+                            _react_hit = True
+                            on_event({"type": "think", "delta": t_d})
+                    _body_acc += delta
             if obj.get("done"):
                 _eval_count = obj.get("eval_count")
                 break
@@ -3216,16 +3263,22 @@ def _ask_local_stream(msgs, on_event, model=None, event_type="think"):
     return body
 
 
-def _ask_cloud_stream(messages, on_event, event_type="answer"):
+def _ask_cloud_stream(messages, on_event, event_type="answer",
+                      react_guard=False):
     """DeepSeek SSE 流式消费器（stream:true，data: {...delta...} 逐行，
     data: [DONE] 结束）。逐块回调同上；API 报错/连接异常时返回 ⚠️ 文案
-    （与同步版 ask_cloud 失败口径一致，由调用方判定双脑全挂）。"""
+    （与同步版 ask_cloud 失败口径一致，由调用方判定双脑全挂）。
+
+    react_guard=True：正文增量过 ReAct 泄漏缓冲（v2.3.7 修 B，同
+    _ask_local_stream——本地转云端的回退路径防线对称）。"""
     headers = {"Authorization": f"Bearer {CLOUD_KEY}",
                "Content-Type": "application/json"}
     payload = {"model": CLOUD_MODEL, "messages": messages, "stream": True,
                "temperature": LLM_TEMPERATURE}
     chunks = []
     r_chunks = []
+    _body_acc = ""
+    _react_hit = False
     _t0 = time.perf_counter()
     try:
         with requests.post(CLOUD_URL, headers=headers, json=payload,
@@ -3254,8 +3307,19 @@ def _ask_cloud_stream(messages, on_event, event_type="answer"):
                 delta = ch_delta.get("content") or ""
                 if delta:
                     chunks.append(delta)
-                    if on_event is not None:
+                    if on_event is not None and not react_guard:
                         on_event({"type": event_type, "delta": delta})
+                    elif on_event is not None:
+                        if _react_hit:
+                            on_event({"type": "think", "delta": delta})
+                        else:
+                            a_d, t_d = _react_leak_scan(_body_acc, delta)
+                            if a_d:
+                                on_event({"type": event_type, "delta": a_d})
+                            if t_d:
+                                _react_hit = True
+                                on_event({"type": "think", "delta": t_d})
+                        _body_acc += delta
     except Exception as e:
         if not chunks:
             return f"⚠️ 云端连接异常: {e}"
@@ -3397,14 +3461,19 @@ def _smart_ask_stream_impl(message, history=None, session_key="default",
     used_local = False
     if local_online:
         try:
-            raw_reply = _ask_local_stream(messages, _emit,
-                                          model=_local_model_for(tier))
+            raw_reply = _ask_local_stream(
+                messages, _emit, model=_local_model_for(tier),
+                event_type="answer", react_guard=True)   # v2.3.7 修 B：
+            # 首轮=工具判定轮，ReAct 协议缓冲开——[思考]/[计划]/[行动]/
+            # {"tool" 后增量转 think 折叠卡，绝不裸奔 answer 上屏
             used_local = True
         except Exception as e:
             print(f"⚠️ [流式] 本地大脑连接不稳定（{e}），自动切换云端...")
             raw_reply = ""
     if not raw_reply:
-        raw_reply = _ask_cloud_stream(messages, _emit)
+        # v2.3.7 修 B：云端首轮同开缓冲——reasoning 走 think、content 过
+        # ReAct 泄漏扫描（云端一般干净，防线对称零成本）
+        raw_reply = _ask_cloud_stream(messages, _emit, react_guard=True)
     raw_reply = raw_reply if isinstance(raw_reply, str) else str(raw_reply)
     if raw_reply.startswith("⚠️ 云端连接异常") or not raw_reply.strip():
         reply = _force_chat_think(

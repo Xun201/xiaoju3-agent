@@ -8384,3 +8384,103 @@ var qrcode = function() {
     // 顶部 🧰 → 全屏 overlay 卡片墙（三分类）；主动性监控卡=首批实装
     // （从设置页迁入：折叠摘要+展开审计列表，跃迁日志后端复用）。
     // 终端记录/记忆查看/家电列表=批 2；插件管理=批 3（#312）。
+
+
+// ==================== 🖱️ 自建右键菜单（v2.3.7 修 A，2026-11-05）====================
+// 背景：pywebview/WebView2 的原生右键菜单绑在 debug 开关上（生产关死），
+// text_select=True 只放行文本选择不放行菜单。自建轻量菜单三件套：
+// 复制（有选区）/ 全选（可选区）/ 粘贴（输入框）——中文界面、ESC/左键
+// 点击外部关闭、最多一条菜单常驻。移动端长按原生选择不受影响（无 contextmenu）。
+(function () {
+    var menuEl = null;
+    function destroyMenu() {
+        if (menuEl && menuEl.parentNode) menuEl.parentNode.removeChild(menuEl);
+        menuEl = null;
+    }
+    function buildMenu(x, y, hasSel, inEditable) {
+        destroyMenu();
+        menuEl = document.createElement('div');
+        menuEl.className = 'xj3-ctx-menu';
+        menuEl.style.cssText =
+            'position:fixed;z-index:999998;background:#fff;border:1px solid #e0e4ec;' +
+            'border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.14);padding:4px 0;' +
+            'min-width:132px;font-size:13px;color:#1f2937;';
+        function addItem(label, fn, disabled) {
+            var it = document.createElement('div');
+            it.textContent = label;
+            it.style.cssText = 'padding:7px 16px;cursor:' + (disabled ? 'default' : 'pointer') +
+                ';opacity:' + (disabled ? '.4' : '1') + ';user-select:none;';
+            if (!disabled) {
+                it.addEventListener('mouseenter', function () { it.style.background = '#eef2fb'; });
+                it.addEventListener('mouseleave', function () { it.style.background = ''; });
+                it.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    try { fn(); } catch (err) { /* 剪贴板权限等异常静默 */ }
+                    destroyMenu();
+                });
+            }
+            menuEl.appendChild(it);
+        }
+        // 复制：有选区才可用（execCommand 兜底 + 新 API 双通道）
+        addItem('复制', function () {
+            var sel = window.getSelection();
+            var text = sel ? String(sel) : '';
+            if (text && navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text);
+            } else {
+                document.execCommand('copy');
+            }
+        }, !hasSel);
+        // 全选：在可选文本区（消息区）全选整个聊天记录
+        addItem('全选', function () {
+            var range = document.createRange();
+            range.selectNodeContents(document.getElementById('chat-history'));
+            var sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+        }, !document.getElementById('chat-history'));
+        // 粘贴：仅输入框右键时提供（读剪贴板需权限，失败静默）
+        if (inEditable) {
+            addItem('粘贴', function () {
+                var ta = document.getElementById('chat-input');
+                if (navigator.clipboard && navigator.clipboard.readText) {
+                    navigator.clipboard.readText().then(function (t) {
+                        if (t && ta) {
+                            var s = ta.selectionStart || ta.value.length;
+                            var e = ta.selectionEnd || ta.value.length;
+                            ta.value = ta.value.slice(0, s) + t + ta.value.slice(e);
+                            ta.selectionStart = ta.selectionEnd = s + t.length;
+                        }
+                    }).catch(function () { document.execCommand('paste'); });
+                } else {
+                    document.execCommand('paste');
+                }
+            }, false);
+        }
+        document.body.appendChild(menuEl);
+        // 视口边缘防溢出（贴边翻转）
+        var r = menuEl.getBoundingClientRect();
+        var finalX = x + r.width > window.innerWidth ? x - r.width : x;
+        var finalY = y + r.height > window.innerHeight ? y - r.height : y;
+        menuEl.style.left = Math.max(4, finalX) + 'px';
+        menuEl.style.top = Math.max(4, finalY) + 'px';
+    }
+    document.addEventListener('contextmenu', function (e) {
+        // 输入框/文本域原生行为保留判断：自定义菜单统一接管（原生菜单
+        // 在 WebView2 生产态本就不可用，接管=唯一反馈通道）
+        var t = e.target;
+        var inEditable = !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+        var sel = window.getSelection();
+        var hasSel = !!(sel && String(sel));
+        e.preventDefault();
+        buildMenu(e.clientX, e.clientY, hasSel, inEditable);
+    });
+    // 关闭通道：左键/滚轮/ESC/窗口滚动
+    document.addEventListener('mousedown', function (e) {
+        if (menuEl && !(menuEl.contains && menuEl.contains(e.target))) destroyMenu();
+    }, true);
+    document.addEventListener('wheel', destroyMenu, true);
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') destroyMenu();
+    }, true);
+})();
