@@ -17,9 +17,12 @@ import brain
 
 class ParallelStressTests(unittest.TestCase):
     def _batch(self, n=6):
-        names = list(brain._PARALLEL_OK_TOOLS)[:n]
-        return [{"tool": nm, "args": {"query": "查询%d" % i}}
-                for i, nm in enumerate(names)]
+        # 2026-11-05 S2 收尾：白名单收敛为 4 个真工具（删 4 个幽灵名）。
+        # 压测仍要造 6/8 路并发 → 用真工具名循环补齐（工具名可重复，
+        # 线程池按「调用个数」并发，与工具种类无关），绝不引入幽灵名。
+        pool = sorted(brain._PARALLEL_OK_TOOLS)
+        return [{"tool": pool[i % len(pool)], "args": {"query": "查询%d" % i}}
+                for i in range(n)]
 
     def test_six_way_tools_plus_recall_no_error_order_kept(self):
         """6 工具并发 + 6 路并行召回同时跑：零异常、顺序、条数硬门。"""
@@ -104,12 +107,10 @@ class ParallelStressTests(unittest.TestCase):
 
     def test_duplicate_queries_are_deduped_to_save_cpu(self):
         """压测副产物：6 个工具派生同一查询词 → 只发 1 次召回（省 CPU）。"""
-        calls = [{"tool": "list_files", "args": {}},
-                 {"tool": "read_file", "args": {}},
-                 {"tool": "get_ha_devices", "args": {}},
-                 {"tool": "web_search", "args": {}},
-                 {"tool": "get_weather", "args": {}},
-                 {"tool": "get_todo_list", "args": {}}]
+        # 6 个调用全用 4 个真工具名循环（幽灵名已删，见白名单防漂移锚）
+        pool = sorted(brain._PARALLEL_OK_TOOLS)
+        calls = [{"tool": pool[i % len(pool)], "args": {}}
+                 for i in range(6)]
         hits = []
         with mock.patch.object(brain, "_hindsight_rag_enabled",
                                return_value=True), \

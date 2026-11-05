@@ -97,10 +97,12 @@ class ParallelRecallTests(unittest.TestCase):
                 {"tool": "read_file", "args": {"q": "  TTL 口径 "}},
                 {"user_message": "兜底"}),
             "TTL 口径")
+        # 2026-11-05 S2 收尾：示例工具名改用真实工具（幽灵名已删），
+        # 本锚只验 city 拼接逻辑，与白名单判定无关。
         self.assertEqual(
             brain._recall_query_for_call(
-                {"tool": "get_weather", "args": {"city": "长沙"}}, {}),
-            "长沙 get_weather")
+                {"tool": "web_search", "args": {"city": "长沙"}}, {}),
+            "长沙 web_search")
         self.assertEqual(
             brain._recall_query_for_call({"tool": "list_files", "args": {}},
                                         {"user_message": "老板原话"}),

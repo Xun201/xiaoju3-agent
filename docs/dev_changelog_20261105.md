@@ -1,0 +1,149 @@
+# 开发者日志 2026-11-05
+
+> **补写声明（最高纪律三·漏写补齐）**：本档于 **【补写时间 2026-11-05 17:4x】** 一次性全量补建。
+> 今日各批的**真实发生时间**逐节标注，全部低于补写时间；此前批次未即时落 `dev_changelog`
+> 属漏写，现按「触发即写 + 双时间戳」补齐。细节载体：`.workbuddy/memory/2026-11-05.md`
+> 与 `交付中心/汇报资料/` 下各战报，本档负责串起全天决策链，做到只看本档即可掌握全貌。
+
+---
+
+## 批 1【真实发生时间 08:23-10:50】阶段二启动 + Hindsight 中文引擎
+
+- 老板批复：P2 快速止血（工具结果隔离 + 安全测试集）→ 阶段二（Hindsight 整合 + 并发提升）。
+- P2-1 工具结果围栏 `brain._fence_tool_output`（`<tool_output>` 包裹 + 不可信声明 + 指令忽略条款），三处喂回点全接（同步单工具/流式单工具/批 digest 双路）；交大 ch10 环境侧注入防御。
+- P2-2 安全测试集 `tests/test_security_battery.py` 12 锚（R-Judge 思路：围栏四态/Case2 kill 进程镜像/args 伪造 confirmed 无效/熔断话术穿透/TOTP 话术三连）。
+- **挖出真缺口**：`ACTION_TOOLS` 只含 4 物理工具——`write_file`/`system_manage`/`ui_tap`/`vision_tap` 熔断全拦不住！`tool_registry` 补 `is_action=True`（4→8），`test_tool_registry` 快照锚同步。
+- 并发提升（老板拍板动态两档制）：`_PARALLEL_QUERY_WORKERS=6`（`min(6, 批大小)`），三步对抗论证 + 业界查证（OpenAI Agents SDK `max_concurrent_subagents=6` 先例）入档 `_dev/docs/并发提升设计稿_20261105.md`。
+- Hindsight RAG 接入（老板拍板方案 A）：`_hindsight_recall` + `inject_hindsight_block`（`<memory_data>` 围栏 + #297 TOTP 联动 + 质量地板 semantic≥0.35 + 5min 健康缓存），开关 `XIAOJU3_HINDSIGHT_RAG` 缺省关，8 锚 `test_hindsight_rag.py`。**坑：函数内 `import time` 致 global 变量判局部（UnboundLocalError）→ global 声明修**。
+- **中文引擎发现**：embedding 是 `bge-small-en-v1.5`（英文）——中文查询全走「近期兜底列表」（final 全 1.099 无区分度）。老板拍板换 `bge-small-zh-v1.5` + 备份清库重嵌（312 条 JSON 全量备份 `_dev/hindsight_backup_20261105/` 307KB）。
+- 重嵌历程：清 `memory_units` → dim 384→512 迁移 → 122 文档 reprocess 全触发 → Ollama 过载掉线 20 分钟（教训）→ 自愈 + 重试推进。`pg_dump` 被沙箱拦（JSON 备份兜底）。
+
+## 批 2【真实发生时间 10:50-11:30】产品化盲区侦查 + P0 五件落地
+
+《产品化演进盲区评估报告》（交付中心/汇报资料）：四维度 20 项盲区全源码实锚。P0 五件：dashboard 0.0.0.0 裸奔/聊天日志明文/.env 明文/SQLite journal=delete/5 库零备份。老板批复全批动工，逐件「备份→修→回归」：
+
+- **P0-1 LAN 鉴权**：X-Auth 头 + xj3_auth cookie 双通道 + `/auth?code=` 登录页（302 + 30 天 cookie）；回环/隧道内层（X-XJ3-Via）免验；8 位码 env 可固定；conftest 注入 `TEST_NO_LAN_AUTH`。8 锚。**坑：flask redirect 不在 import 列表**。
+- **P0-2 PII 打码**：`brain.save_memory` 落盘前 QQ(5-11位)/手机/身份证正则打码（先长后短防半截）；`XIAOJU3_LOG_PLAIN=1` 逃生门；读取侧不打码。7 锚。注意 8 位纯数字（如日期 20261105）会被打码 = 可接受过度保护。
+- **P0-3 分享净化**：`share_sanitize.py`（剥 .env/secret/token/credential/password 族 + 文本打码 + 20MB 上限 + SHARE_README）；灵魂备份链路本就不带 .env（锚死）。8 锚。**坑：正则 `(^|[/\\])\.env` 漏 prod.env → 改 `\.env($|\.)`**；**大坑：自己重新生成 `.env.example` 覆盖了 git 原版 8KB 模板 → `test_first_run` 防漂移锚红 → `git checkout` 恢复（教训：改前先查 git 里有啥）**。
+- **P0-4 WAL**：`wal_guard.py`（5 库 `CORE_DBS` 清单单一事实源；WAL 是库级持久属性设一次永久——不改连接点）；启动链挂载。真库已全 WAL。5 锚。
+- **P0-5 每日备份**：`db_backup.py`（5 库 + WAL 侧车打包 `backups/db_daily/`；watermark 每日一备；7 天滚动清理）。**大坑：先 integrity 后打包 = 打开连接触发 WAL checkpoint 把侧车文件消费掉 → 先打包后检查**。真库首备 194KB 落地。6 锚。
+- **P1 看门狗**：`deps_watchdog.py`（Hindsight 9077/Ollama 11434 探活；5 分钟节流；状态翻转打日志；`deps_watchdog.json` 落盘；心跳 tick 挂载；自身异常绝不拖垮心跳）。5 锚。重嵌卡 20 分钟教训的直接产物。
+- 全仓回归 **3432 passed / 0 failed**；推送 **af1ec2f**。中文检索终验区分度生效（TTL 查询相关 0.594 vs 无关 0.324——旧引擎全 1.099 无区分）。
+
+## 批 3【真实发生时间 12:30-13:05】#222 双版本互斥 + 后悔药 & #BUG-1112 群聊身份混淆 & v2.3.1 发版收官
+
+- **#BUG-1112 群聊身份混淆三刀**（真机 history_qq.json 48 条实锤复盘，RAG 与截断均判无罪——生产未开 RAG 开关）：D1 @提及带人名（原「（用户@了你）」占位符吞人名是主犯）/D2 群聊发送者标签（`[昵称]:` 前缀，私聊零变化 inspect 实锤）/D3 群聊空消息静默（None 不发送）。`test_group_identity.py` 9 锚含「C 必须是 C」多用户锚。
+- **#222 双版本互斥 + 后悔药**：`single_instance.py` 三层锁（命名互斥体正式/测试同锁 + 文件锁 PID 兜底 + 5003 端口探测含老版小橘 `/api/status` 特征识别人话指引）；`paths.py` `XIAOJU3_TEST_BUILD`→`xiaoju3_data_test` 数据目录隔离 + `.env.test` 自动复制防 Key 污染；UI 显性标识（标题[测试版] + 暗红横幅 + 版本-test 尾巴）；`test_build_tools.py` 后悔药三件（Hindsight 全表快照 JSON 留 5 份 + 带向量一键恢复 + 测试数据一键重置）。
+- **v2.3.1 发版**：PC 正式版 setup 39.2MB + 测试版 zip 48.2MB + APK 4.7MB（前端版本对齐 Mobile v2.3.1 三源同步——闸二曾正确拦截 v2.3.1 特征码缺失 = 版本漂移防线实锤生效）；三包归位交付中心。
+- 坑：`build_exe.bat` 被 git 转 LF+BOM 毁（cmd 需 CRLF）→ python 剥 BOM + 转 CRLF 修；APK `--marker` 特征码须真实在前端源码中。
+- 推送 af1ec2f（P0 五件 + 看门狗 + 围栏 + 并发6 + RAG）+ 16ef695（#222 + BUG1112 + 发版）。全仓终态 3441 绿。
+
+## 批 4【真实发生时间 13:10-13:35】托盘假死 + 交付中心规范 + P1 两件
+
+- **托盘退出假死根因**（三进程树分析实锤）：托盘在 launcher 层，退出只杀自己孩子 5003——desktop 窗口进程（父）的监督线程发现「后端死了」自动 respawn（60s/3 次）→ 假死表象。修法双通道：①新端点 `/api/desktop/quit` 落 flag 文件 → desktop 监督线程 2s 消费 → destroy 全退链；②respawn 前置闸（launcher 死 = 不复活直接全退）。查证 pystray/微信模式（icon.stop 显式调 + daemon 线程 + Windows os.kill=硬杀不走优雅链）。
+- **交付中心规范**：安装包/电脑/正式版+测试版+手机 三级目录；`build_apk.py _sync_front_version`（`--version-name` 自动写 APP_VERSION 三源——根治闸二拦版本漂移）+ 产物自动归位；`build_exe.bat` 尾部 copy 正式版目录。
+- **P1 端口自愈**：`_pick_free_port`（bind 试占 5004-5008 顺延；顺序铁律：互斥在前防语义串台）；坑：global 声明必须先于使用（SyntaxError 实锤）。
+- **P1 首启向导**：侦察惊喜——后端四探针（ollama/napcat/HA/deepseek）+ UI 覆盖层 + complete/skip 落盘链**全已在位**（65 锚绿）——盲区报告「配置引导缺失」判断过时（P0 批前老侦察），无需开发。真缺口 = mobile.js 死件版本锚（已升 v2.3.1）。
+- m3_stress 全仓跑抖动红 = 已知项（单跑绿）；推送 ea4f3da。**Hindsight 已按老板令停用（进程杀 + Run 键删，数据保留可一键复活）**。
+
+## 批 5【真实发生时间 15:16-15:40】v2.3.2 三包重打 + 死件彻底清 + P1 三项收尾
+
+- 版本 2.3.2（含托盘修复/端口自愈/证书告警前端）。新增 `sync_front_version.py`，`build_exe.bat [2.2/5]` + `build_apk.py` 双链自动同步前端 APP_VERSION（老板令「打包脚本跑版本同步」全链落地）。三包归位：正式 setup 39.2MB / 测试 zip 48.2MB / APK 4.63MB（versionCode 47，三道闸一次过）。
+- **死件清理教训（重要）**：`mobile.js` 三源物理删除必须查 `www/` + `assets/public/` + `build/intermediates/`，只删根件会让 gradle 把死件打进 APK；spec 里 `('mobile.js','.')` 会让 EXE 打包直接失败。首版 v2.3.2 APK 带死件 → 重打后解包倒查零残留。测试锚 7 文件 `_read` 改指 `mobile_app.js`，scanfix 漏网曾致全仓 10 error（修后 11 passed/2 skipped）。
+- **lazy import 打包铁律**：heartbeat 函数内 import 的模块（deps_watchdog/cert_monitor）必须显式列 spec hiddenimports，否则 frozen 态 ImportError 被 except 吞掉 = 监控静默失效；已开 PYZ 验证在包（3847 模块）。
+- P1 证书监控：`cert_monitor.py`（纯 stdlib ssl+socket，心跳 6h 节流，<14d 预警/<7d 紧急）→ `agent_state/cert_alert.json` → `/api/status.cert_alert` → `console.js` 预置 `#cert-alert-bar` 温和通告栏（健康态自动收起）。当前自签证书 2036 到期。7 新锚 + dashboard 206 绿。
+- P1 限流落盘：`_dev/relay/server.py` 写 `rate_state.json`（与 secret.key 同目录），启动只恢复未过期锁、锁定即存；本地三场景 + 云端 `deploy_cloud.py` 部署核验。
+- m3_stress 假红根因 = P99<100ms 在全仓并行时 CPU 被挤占漂移，非产品 bug；双阈值（单跑 <100ms 基线打印 / 全仓 <500ms 容忍），零错误硬门保留。
+- 全仓终验 3356 passed / 15 skipped / 0 failed / 0 error（排除 6 个 jsdom 存量红件）。坑：pytest 收尾清理 tmp 被本机 safe-delete 钩子拦（exit=1、汇总行丢失），取数改用进度条解析 + collect-only 双证。
+
+## 批 6【真实发生时间 15:40-16:15】挂账清零 + 全仓真绿 + 推代码
+
+- **根因重判（重要纠错）**：上一批「放回死件同样红」对照实验有缺陷——测试当时已迁到 `_read("mobile_app.js")`，放回根 mobile.js 根本不被读，两态一致是假证。6 个存量红件真实根因 = ①静态锚锚两代前实现（真源按 M2.10/11 演进：Loading 胶囊、tunnelFetch 3s/5s、降级单一声源、APP_VERSION、botRowEl 返回 DocumentFragment）②node DOM 桩缺 `createDocumentFragment` → renderWelcomeIfEmpty 抛错 → 驱动 returncode≠0 → 10 个 runtime 锚集体假红。
+- 修法（零 skip/零删断言）：12 静态锚改锚现行实现并保留反向断言；版本锚改为从 `xiaoju3.py` 动态读取（发版不再打断）；3 驱动补 `createDocumentFragment` + 碎片平铺；2 横幅断言对齐 M2.10.4 门让位 / M2.11 单一声源；`launch_bats` 裸 bash 命中 WindowsApps wsl 别名（GBK 中文 + 安全策略），改 `shutil.which` 绝对路径锁 PortableGit 真 bash + bytes/errors=replace 解码。6 件 105 passed/3 skipped/4 subtests/0 红。
+- **numpy 噪音**：`video_ingest` 新增 `numpy_abi_mismatch()`（纯文件扫描 cp314 vs cp313），setup 预检前 skipif 静默降级（不 import/不抛错/不刷屏）。
+- **safe-delete 钩子**：根因 = 系统 Temp pytest garbage 285 文件触发 >50 阈值 → 汇总行写不出/EXIT=1；`tests/conftest.py` 加 `pytest_configure` 分配项目内唯一 basetemp `_dev/tmp/pytest/<ts>-<pid>`。**坑**：pytest 对显式 basetemp 只 mkdir() 不建父目录，首版导致 177 个 tmp_path 用例连坐 FileNotFoundError；补 `os.makedirs(root, exist_ok=True)` 后全绿。改 conftest 必先读原文件合并（文件头有事故教训）。
+- 全仓零排除终验：**3468 passed/18 skipped/183 subtests/0 failed/0 error/EXIT=0/零 SAFE_DELETE**。提交 **ae22ecf** 推 origin/main（35 文件 +681/−9430，含死件删除）；只显式 add 本批文件。P1 阶段完结；S2 启动前需老板明确 Hindsight 复活口径。真机测试继续挂起。
+
+## 批 7【真实发生时间 16:40-17:30】S2 开工：Hindsight 只读复活 + 异步批处理 + 并发内功
+
+（完整战报：`交付中心/汇报资料/S2开工_Hindsight只读复活与并发内功_20261105.md`）
+
+- **三条侦察纠偏**：①「并发 3→6」af1ec2f 早已落地，上限 3 只是死常量，本批没重复造轮子；②「启动自动重嵌 312 条」是误会——`migrations.py:682-701` 只做维度检测不重嵌，卡 3 小时是人工清库 + 122 文档 reprocess 触发 LLM 抽取致 Ollama 过载；③ Hindsight 无 read-only 开关，但默认 migrations/worker/auto-consolidation/4 个 maintenance 定时任务全开 = 真实写路径风险。
+- **只读复活**：`F:/Hindsight/start.bat`（备份 `.bak-20261105-readonly`）加 11 个 env 关写路径；布尔只认 `true/false`（config.py `.lower()=="true"`）。必须保留 `bge-small-zh-v1.5`（库内 321 条全 512 维）。ZCode `settings.json` autoRetain→false（autoRecall 保留）。`/health` healthy，启动日志零 worker/maintenance/migrations。服务 PID 29908（995MB/89 线程），`hindsight-api.exe` 只是 10MB 壳。
+- **开关**：生产真实生效路径是 `xiaoju3_data/.env`（根目录 .env 只是 zc init 3 键！）加 `RAG=1`/`MEMORY_BUFFER=1`；`.env.example` 加模板；conftest `TEST_ISOLATION` 硬覆盖为 0；`brain.py` 缺省 0 未改。
+- **异步批处理**：新增 `memory_buffer.py`（纯 stdlib，原子 `os.replace` + RLock + 幂等去重 + 损坏件另存 + 失败绝不自动清池）与 `hindsight_batch_import.py`（venv 跑，离线 bge-small-zh 512 维 + `execute_values` 增量直灌 + advisory lock + document_id 幂等）。接线 `state_manager.save_memory` 旁路、`main.py` 启动链 + `heartbeat.py` tick 双挂（因 `heartbeat.py:521` HA 未配置即不启动循环的守卫）、`daily_tick` watermark 每日一次 + daemon 线程。
+- **真实端到端抓到真 bug**：只插 `memory_units` 撞 `memory_units_document_fkey`（`(document_id,bank_id)→documents(id,bank_id) ON DELETE CASCADE`，321 条存量无一 document_id 为空）。修法 = 同事务先插 `documents` 父行（仅 id/bank_id 必填，`ON CONFLICT DO NOTHING`）再插子行，已写回归锚。**护栏生效**：首次失败池子原样保留可重试。重跑成功 → 中文召回 semantic 0.9504 排第一 → 删父行 CASCADE 恢复 321 条零残留。
+- **向量同空间实证**：模型自带 Normalize 模块，库内 vector_norm=1.0 / 本地 encode 范数=1.0 / 512 维，无 query prompt 差异 → 直灌用同款 `SentenceTransformer.encode` 即可，零 API 零按量费。
+- **S2 并发**：新增 `hindsight_recall_parallel`（独立 future + 逐条异常兜底 + 同序）+ `_execute_tool_batch(on_recall 可选回调，缺省零感知)` + 两处 digest 并 `<memory_data>` 围栏；`_HINDSIGHT_LOCK=RLock` 护健康缓存读写与「幂等检查→insert」原子（8 线程只插 1 块，HTTP 不持锁防串行化）；同查询词去重节流。
+- **CPU 压测**（老板令）：16 核，稳态串行 276ms → 6 路并发 184ms（1.50x）、P95 172ms、30/30 零错、首轮冷启动 554ms；服务端 ΔCPU 9.67s / 0.91s 墙钟 ≈ 用满 10.67 核（本地 embedding+reranker CPU 密集）。结论能扛但与主脑/Ollama/QQ 有争用 → 已做同词去重；是否单独限 3 挂账请示。
+- **坑**：`.env.example` 加两键触发 `test_first_run::test_allowlist_matches_env_example` 防漂移锚红 → `xiaoju3.py ENV_WRITE_ALLOWLIST` 同步补两键（41 passed）。教训同 P0-3：改 env 模板必查白名单双向锚。
+- **终验与推送**：全仓零排除 `3513 passed/18 skipped/183 subtests/0 failed/0 error/EXIT=0`（299.40s）；生产态 smoke 实锤 RAG=1→注入 3 条→围栏联动 True；提交 **67fc097** 推 origin/main（13 文件 +1511/−23）。战报第九节留 4 道选择题 + 5 项其余挂账交老板拍板。
+
+---
+
+## 批 8【真实发生时间 17:35-收官】S2 收官：4 道选择题拍板落地 + P2 挂账 + 结账
+
+### 背景与指令来源
+
+老板对批 7 战报第九节的 4 道选择题逐项拍板，并下达三步动作：①落地拍板（删白名单幽灵名、修注释、给 Run 键命令）②补 P2 挂账（4 个被删幽灵工具入待办库）③收尾结账（跑全仓回归全绿 → 推代码 → 关闭 S2 阶段）→ 发最终战报。真机测试继续挂起。
+
+### 4 道选择题：候选对比与老板拍板（决策链全留痕）
+
+| # | 选项与取舍 | 老板拍板 | 理由（原话要点） |
+|---|---|---|---|
+| 1 并行召回上限 | A 保持 6+同词去重（1.5x 真收益，瞬时吃 ~10.7/16 核）/ B 召回单独限 3（CPU 减半但慢、口径有出入）/ C 按 CPU 动态降档（造轮子，不推荐） | **A** | 压测 30/30 零错误，1.5x 是真实收益；16 核日常单用户不至于占满；真觉得卡一行改回 3。**体验优先** |
+| 2 开机自启 | A 保持手动/会话级（零注册表改动但重启要手拉）/ B 恢复 HKCU Run 键（重启自动可用，常驻占 ~1GB）/ C 懒加载（省内存但首次对话等 25s） | **B** | 长期记忆是核心能力，不能每次重启手拉；1GB 可接受；若安全策略拦就给一行 PowerShell 命令自己点 |
+| 3 幽灵工具名 | A 补实现（名副其实但牵动一批语义锚）/ B 从白名单删掉只留 4 真工具（语义干净，可并发场景变少）/ C 保持现状挂账（零风险但模型继续幻觉） | **B** | **拒绝虚假繁荣**：模型调用不存在的工具只会产生幻觉和报错；干净 4 个比 8 个只有 4 个能用的好；删掉的以后需要再加 |
+| 4 前置严格只读拦截 | A 保持现状（三道防线够用，零造轮子）/ B 前置反代拦非 recall POST（严格但多一层服务） | **A** | 主链路零写 + 后台全关 + autoRetain 关完全够用；家用私有化部署不是公网 SaaS；不为极小概率手工恶作剧造反代轮子 |
+
+**拍板 1 与 4 = 保持现状，零代码改动**（体验优先 / 拒绝过度造轮子，与一贯口径一致）。落地工作量集中在 2、3。
+
+### 落地前的两条查证纠偏（查证前置 + 独立判断，不盲从）
+
+1. **`prompts.py:105` 才是幽灵工具的真正源头**：系统提示词【多工具并发】段手写硬编码了 8 个工具名（含 4 幽灵），模型正是照着它才幻觉调用。只删 `brain._PARALLEL_OK_TOOLS` 不改提示词 = 治标不治本。→ 按「同根 bug 一起修」联动收敛为 4 个真工具，并新增防漂移锚 `test_whitelist_matches_prompt_and_registry`，把「白名单 ↔ 提示词清单 ↔ 登记表 `tools.TOOL_WHITELIST`」三者锁死，从通用层面杜绝复发（呼应 P0-3「改 env 模板必查双向锚」教训）。
+2. **`HINDSIGHT_DATA_DIR` 值不能改，只修注释**：查证 `F:/Hindsight/venv/Lib/site-packages/hindsight_api` 整包（含 `config.py`）对 `HINDSIGHT_DATA_DIR` **零引用**——该 set 根本不生效；`F:\Hindsight\data` 实为空目录；真实数据由 pg0 嵌入式 Postgres 管理在 `C:\Users\Xun\.pg0\instances\hindsight\data`（实抓有 `PG_VERSION`/`base`/`global`）。若按字面「改成真实路径」把值指向 PG 裸数据目录，将来服务端一旦开始读它就有写坏 PG 文件的风险。→ 保留 set 值仅供向后兼容，在 `start.bat` 就地补注如实写明真实路径与「勿改指向」，`SETUP_REPORT.md` 同步加勘误。
+
+### 删白名单牵动的测试假红（一次修完，不留尾巴）
+
+白名单 8→4 后，`test_s2_parallel_stress.py::_batch(6)` 原从 `_PARALLEL_OK_TOOLS` 取前 6 个，只剩 4 个 → 6/8 路压测条数断言崩；`test_concurrent_tools.py` 与 `test_s2_parallel_recall.py` 多处用幽灵名构造「纯查询并发批」，删名后 `_batch_all_parallel` 判假 → 并发测试退化串行假红。修法：压测 `_batch(n)` 改为**用 4 个真工具名循环补齐**（工具名可重复，线程池按调用个数并发，与工具种类无关），示例工具名统一换真名，绝不引入幽灵名。
+
+### 改动清单（仓库内 5 文件 + 仓库外 3 处 + 待办库 1 条）
+
+| 文件/位置 | 改动 |
+|---|---|
+| `brain.py` | `_PARALLEL_OK_TOOLS` 删 4 幽灵名 → 恰 4 真工具；注释写明拍板、三者一致约束、待办 #382 |
+| `prompts.py` | 【多工具并发】清单 8→4 真工具 + 「严禁编造或调用清单外的工具名」 |
+| `tests/test_concurrent_tools.py` | 示例名全换真工具；**新增防漂移锚**（白名单恰 4 真工具 ⊂ 登记表 / 4 幽灵名在白名单·登记表·提示词三处零残留 / 提示词清单逐字等于白名单） |
+| `tests/test_s2_parallel_stress.py` | `_batch(n)` 循环补 4 真名；去重锚 6 调用改真名循环 |
+| `tests/test_s2_parallel_recall.py` | city 拼接锚示例名换真工具（与白名单判定无关，纯清理） |
+| `F:/Hindsight/start.bat`（仓库外） | 头部数据路径注释改对（CRLF 无 BOM 纯 ASCII 保持：44/44 CRLF、0 非 ASCII、0 BOM） |
+| `F:/Hindsight/SETUP_REPORT.md`（仓库外） | 加 2026-11-05 勘误段（说明该 env 不生效 + 真实 pg0 路径） |
+| HKCU Run 键（仓库外·注册表） | `Hindsight = cmd /c F:\Hindsight\start.bat`，**自动写入成功并回读持久化**（无需老板手动点） |
+| `F:/XUNandxiaoju3/agent_state/todos.db` | 新增 **#382 (P2 pending/dev)**：4 个幽灵工具补实现后再入白名单的备忘，note 749 字写明背景/拍板/四条落地条件/完成标准 |
+
+备份（改前 `.bak-20261105-s2close`）：仓库内 5 文件 + 仓库外 2 文件 + 待办库 1 份；`start.bat` 另留 `.bak-20261105-readonly`（批 7 只读改造前）。
+
+### 测试与交付证据
+
+- 改动 3 文件定向回归：**36 passed / 0 failed**（1.48s）。
+- 全仓零排除终验：**`3514 passed / 18 skipped / 183 subtests passed / 0 failed / 0 error / EXIT=0`**（289.38s / 4m49s）。较批 7 基线 3513 恰 +1 = 本批新增的防漂移锚 `test_whitelist_matches_prompt_and_registry`，数量吻合、零回归。3 个 warning 均为既有噪音（`test_web_ux.py` 正则 SyntaxWarning / `test_main.py` mock 线程预期异常 / `test_mood.py` utcnow DeprecationWarning），与本批改动无关。
+- 专利筛查（push 前固定动作）：本批为**清单收敛 + 提示词同步 + 防漂移锚 + 注释勘误 + 自启恢复 + 待办挂账**，无方法/系统/流程级新点 → 筛查通过，视为已授权可直推。
+- 提交纪律：仅显式暂存本批 5 源码/测试 + `docs/dev_changelog_20261105.md`；`git add -A`/`.` 永久禁用；`_dev/` 与交付中心不入库；运行时噪音（`.mcp.json`/`.workbuddy/`/`agent_state/*.json`）与 `.bak` 全部不暂存。本批提交号见 `_dev/STATE.md` 与最终战报（本档随提交入库，无法自引用）。
+
+### 关闭 S2 后的挂账（结账清单）
+
+- 真机测试按老板令**继续挂起**，本批零真机操作、未触碰雷电分身。
+- `test_build_tools.lazy_daily_snapshot()`（旧后悔药每日快照钩子）仍未接线，低优先级。
+- 本批只改代码**未重打包**：`xiaoju3.py` 版本仍是 `2.3.2`，交付中心三包不含 S2 及本批改动；是否发 `v2.3.3` 三包请老板定发版窗口（真机挂起期间不建议发）。
+- 历史 `#16 ZCode GLM-5.3-Flash 桥接收尾（待老板 OAuth 点按）` 仍 in_progress。
+- 待办 **#382**：4 个幽灵工具未来若有真实需求，须「先登记 + 实现 + 三处清单同步 + 补锚回归」再加回白名单。
+
+### 回滚指引
+
+| 想回退什么 | 怎么做 |
+|---|---|
+| 恢复 8 个白名单（不推荐） | `brain.py.bak-20261105-s2close` + `prompts.py.bak-20261105-s2close` 还原，并同步还原 3 个测试文件的 `.bak` |
+| 撤销 Run 键自启 | PowerShell：`Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Hindsight'` |
+| 撤销待办 #382 | `F:/XUNandxiaoju3/agent_state/todos.db.bak-20261105-s2close` 还原整库（或用 `delete from todos where id=382`） |
+| 撤销注释勘误 | `F:/Hindsight/start.bat.bak-20261105-s2close` / `SETUP_REPORT.md.bak-20261105-s2close` |
+| S2 全部回滚 | 见批 7 战报第十节（关 RAG 开关 / 停 Hindsight / `on_recall` 不传即逐字节旧行为） |

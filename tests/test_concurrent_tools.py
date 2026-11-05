@@ -31,15 +31,15 @@ class ExtractToolCallsTests(unittest.TestCase):
 
     def test_array_parsed(self):
         """JSON 数组（P3 新协议）→ N 个调用。"""
-        raw = '[行动] [{"tool": "get_weather", "args": {"city": "长沙"}}, {"tool": "get_todo_list", "args": {}}]'
+        raw = '[行动] [{"tool": "web_search", "args": {"city": "长沙"}}, {"tool": "list_files", "args": {}}]'
         calls = brain._extract_tool_calls(raw)
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0]["tool"], "get_weather")
-        self.assertEqual(calls[1]["tool"], "get_todo_list")
+        self.assertEqual(calls[0]["tool"], "web_search")
+        self.assertEqual(calls[1]["tool"], "list_files")
 
     def test_array_with_cot_noise(self):
         """思考文本混在数组前 → 仍可解析。"""
-        raw = '[思考] 需要查天气和待办\n[计划] 并发查询\n[行动] [{"tool": "get_weather", "args": {"city": "长沙"}}, {"tool": "list_files", "args": {}}]'
+        raw = '[思考] 需要查天气和待办\n[计划] 并发查询\n[行动] [{"tool": "web_search", "args": {"city": "长沙"}}, {"tool": "list_files", "args": {}}]'
         calls = brain._extract_tool_calls(raw)
         self.assertEqual(len(calls), 2)
 
@@ -59,15 +59,15 @@ class BatchParallelDecisionTests(unittest.TestCase):
     """B. 并发判定。"""
 
     def test_two_whitelisted_parallel(self):
-        calls = [{"tool": "get_weather"}, {"tool": "get_todo_list"}]
+        calls = [{"tool": "web_search"}, {"tool": "list_files"}]
         self.assertTrue(brain._batch_all_parallel(calls))
 
     def test_single_tool_never_parallel(self):
-        self.assertFalse(brain._batch_all_parallel([{"tool": "get_weather"}]))
+        self.assertFalse(brain._batch_all_parallel([{"tool": "web_search"}]))
 
     def test_mixed_batch_never_parallel(self):
         """含副作用工具（write_file）→ 全批串行（确定性优先）。"""
-        calls = [{"tool": "get_weather"}, {"tool": "write_file"}]
+        calls = [{"tool": "web_search"}, {"tool": "write_file"}]
         self.assertFalse(brain._batch_all_parallel(calls))
 
     def test_action_and_high_risk_never_in_whitelist(self):
@@ -92,6 +92,42 @@ class BatchParallelDecisionTests(unittest.TestCase):
         # 历史护栏下限仍在（回退锚：改回 3 即回收）
         self.assertEqual(brain._PARALLEL_MAX_WORKERS, 3)
 
+    def test_whitelist_matches_prompt_and_registry(self):
+        """防幽灵工具锚（2026-11-05 S2 收尾，老板拍板「拒绝虚假繁荣」）。
+
+        三处清单必须一致，任一漂移即红：
+        ① brain._PARALLEL_OK_TOOLS 恰好 4 个真工具；
+        ② 每个名字都在 tools.TOOL_WHITELIST（登记表里真实存在，能执行）；
+        ③ prompts.py【多工具并发】段列举的名字与白名单逐字一致。
+        历史教训：原 8 个白名单里 4 个是幽灵名，模型照提示词调用只会
+        拿到「未知工具」；4 个幽灵名已入待办库 #382 (P2)，未来有真实
+        需求须「先登记+实现，再进白名单」。
+        """
+        import re
+        import tools
+        import prompts
+
+        ghosts = {"get_weather", "get_todo_list",
+                  "search_local_memory", "get_system_status"}
+        real = {"web_search", "list_files", "read_file", "get_ha_devices"}
+        wl = brain._PARALLEL_OK_TOOLS
+
+        self.assertEqual(wl, real, "并发白名单必须恰好是 4 个真工具")
+        for name in wl:
+            self.assertIn(name, tools.TOOL_WHITELIST,
+                          f"{name} 不在登记表=幽灵工具，不得进并发白名单")
+        for g in ghosts:
+            self.assertNotIn(g, wl, f"幽灵名 {g} 回流")
+            self.assertNotIn(g, tools.TOOL_WHITELIST)
+            self.assertNotIn(g, prompts.prompt_content,
+                             f"幽灵名 {g} 残留在提示词里，模型会继续幻觉")
+
+        m = re.search(r"数组只允许这 4 个查询类工具（([^）]+)）",
+                      prompts.prompt_content)
+        self.assertIsNotNone(m, "提示词并发清单段落缺失")
+        self.assertEqual(set(m.group(1).split("/")), wl,
+                         "提示词列举的并发工具必须与白名单逐字一致")
+
 
 class ExecuteBatchTests(unittest.TestCase):
     """C. 执行内核。"""
@@ -101,14 +137,14 @@ class ExecuteBatchTests(unittest.TestCase):
         def fake_exec(name, args, pm, credentials=None):
             time.sleep(0.3)
             return f"OK:{name}"
-        calls = [{"tool": "get_weather", "args": {}},
-                 {"tool": "get_todo_list", "args": {}}]
+        calls = [{"tool": "web_search", "args": {}},
+                 {"tool": "list_files", "args": {}}]
         t0 = time.monotonic()
         with mock.patch.object(brain, "execute_tool", side_effect=fake_exec):
             results = brain._execute_tool_batch(calls, mock.Mock(), {})
         dt = time.monotonic() - t0
         self.assertEqual([n for n, _, _ in results],
-                         ["get_weather", "get_todo_list"])   # 顺序保持
+                         ["web_search", "list_files"])   # 顺序保持
         self.assertTrue(all(r.startswith("OK") for _, _, r in results))
         self.assertLess(dt, 0.55, f"并发未生效？耗时 {dt:.2f}s（串行应≥0.6s）")
 
@@ -119,20 +155,20 @@ class ExecuteBatchTests(unittest.TestCase):
             order.append(name)
             time.sleep(0.02)
             return f"OK:{name}"
-        calls = [{"tool": "get_weather", "args": {}},
+        calls = [{"tool": "web_search", "args": {}},
                  {"tool": "write_file", "args": {}},
                  {"tool": "list_files", "args": {}}]
         with mock.patch.object(brain, "execute_tool", side_effect=fake_exec):
             results = brain._execute_tool_batch(calls, mock.Mock(), {})
-        self.assertEqual(order, ["get_weather", "write_file", "list_files"])
+        self.assertEqual(order, ["web_search", "write_file", "list_files"])
         self.assertEqual(len(results), 3)
 
     def test_exec_exception_becomes_deny_text(self):
         """线程内异常 → ❌ 文案（绝不向上抛）。"""
         def boom(name, args, pm, credentials=None):
             raise RuntimeError("炸了")
-        calls = [{"tool": "get_weather", "args": {}},
-                 {"tool": "get_todo_list", "args": {}}]
+        calls = [{"tool": "web_search", "args": {}},
+                 {"tool": "list_files", "args": {}}]
         with mock.patch.object(brain, "execute_tool", side_effect=boom):
             results = brain._execute_tool_batch(calls, mock.Mock(), {})
         for _, _, r in results:

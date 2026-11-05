@@ -1238,10 +1238,16 @@ _PARALLEL_QUERY_WORKERS = 6        # 查询批上限（纯白名单批生效）
 
 # 并发白名单：纯查询 IO 工具（只读、无前置注入、无会话状态副作用）。
 # 保守起步——新工具进白名单须满足：只读 + 结果确定性 + 无内部可变账本。
+# 2026-11-05 S2 收尾（老板拍板「拒绝虚假繁荣」）：删除 4 个幽灵名
+# get_weather / get_todo_list / search_local_memory / get_system_status——
+# 它们在 tool_registry.TOOL_MANIFEST 与 tools.execute_tool 里都不存在，
+# 模型真调用只会拿到「未知工具」。并发白名单必须与 prompts.py 的
+# 【多工具并发】清单、登记表真工具三者一致（tests/test_concurrent_tools.py
+# 的 test_whitelist_matches_prompt_and_registry 防漂移锚锁死）。
+# 未来若有真实需求：先在登记表登记 + execute_tool 实现，再加进白名单。
+# 挂账见待办库 #382 (P2)。
 _PARALLEL_OK_TOOLS = {
-    "web_search", "get_weather", "list_files", "read_file",
-    "get_todo_list", "get_ha_devices", "search_local_memory",
-    "get_system_status",
+    "web_search", "list_files", "read_file", "get_ha_devices",
 }
 
 
