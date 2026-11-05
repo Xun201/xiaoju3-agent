@@ -58,6 +58,12 @@
 
         /* ==================== 基础重置 ==================== */
         * { box-sizing: border-box; margin: 0; padding: 0; }
+        /* 🍎 苹果式连续圆角（2026-11-05 老板令，预研报告方案 A）：
+           corner-shape: squircle = iOS 图标同款超椭圆（G 曲率连续），
+           只作用于带 border-radius 的角（圆形/胶囊不受影响）；
+           WebView2 实测 156.0.4314.58 ≥139 原生支持；不认识该属性的
+           环境自动忽略 → 无缝回落 border-radius 圆弧（零降级成本）。 */
+        *, *::before, *::after { corner-shape: squircle; }
         /* 标签页切换显隐：.chat-history / .chat-input-area 等设了 display:flex，
            会盖掉 hidden 属性，这里统一兜底（终端记录标签页依赖） */
         [hidden] { display: none !important; }
