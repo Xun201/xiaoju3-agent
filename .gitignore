@@ -85,6 +85,8 @@ BOOT_交接.md
 !.env.example
 交付中心/
 _dev/
+# _dev/handover/ 交接单目录（2026-11-05 队长令）：被上方 _dev/ 整体忽略覆盖，
+# 本地留存（LATEST_HANDOVER.md 每次覆盖重建），永不入库——显式注释防误删
 OldBackups/
 _old_backups/
 _release_v230/
