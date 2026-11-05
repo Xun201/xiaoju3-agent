@@ -539,3 +539,12 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - **门禁与收敛**：install_gate --check 首查 [FAIL]（已装 2.3.4 违反互斥）→ /SILENT /DIR=F:/XUNandxiaoju3 覆盖安装（退出码 0）→ 复查 **[PASS] 已安装=v2.3.5 且全机唯一**（卸载记录 2.3.5/活动指向唯一/生产进程 0/隔离区 3 副本豁免）。真机测试前置铁律完整走完：打包归位→门禁→收敛→才请测。
 - **验收清单**：交付中心/汇报资料/v2.3.5真机验收清单_20261105.md（重点：①圆角目检 ②web_search 工具调用证明积木化无损 ③文件工具抽查 ④移动端 vc50 ⑤托盘回归）。
 - 小坑：build_apk.py 无参会 GATE-FATAL 提示用法——正确形态 --build --version-code 50 --version-name 2.3.5。
+
+## 批 23【23:10】P0 热修：v2.3.5 启动崩溃 "webview has no attribute create_window"
+
+- **事故**：老板双击正式版即弹 AttributeError（desktop_launcher.py:1143 webview.create_window）。
+- **排雷（四步定位）**：①仓库根/安装目录无野生 webview.py；②spec hiddenimports 本就完整声明（webview+platforms.winforms/edgechromium/mshtml+clr）；③**PYZ 实抓 webview 模块=0 个**（声明了却没进包）；④根因实锤——**打包 python 环境错位**：本 shell `python`=WorkBuddy 3.13（仅 pyinstaller，无 pywebview），`pip`=C:/Python314（pywebview 在此）。批 22 用 3.13 打包，PyInstaller 对解析不到的 hiddenimports 静默跳过——**41MB 残包真相：3.13 缺的不止 pywebview（playwright/yt-dlp collect_all 全空）**，"精简链生效"是误判。
+- **修复（产品级）**：build_exe.bat 头部锁定 `PY=C:/Python314/python.exe`（存在性 FATAL 门 + PATH 前置），全部裸 python 调用替换 %PY%——根治环境漂移，不靠"记得用对 python"。
+- **重打+四重验证**：①136,150,889B 正常体型回归；②PYZ webview 42 模块全收+八域包 8/8；③隔离烟测 15 秒存活+5003 监听；④**生产路径 exe 烟测通过**（老板双击路径同款）。测试版 zip 同步重打。
+- **收敛**：修复版覆盖安装（退出码 0）→ 门禁 **[PASS] v2.3.5 全机唯一**。
+- **教训入册**：打包体积突降 2/3 必须当异常查（正常优化不会 136→41MB）；PyInstaller 静默跳过未解析 hiddenimports 是残包温床——PYZ 实抓是唯一可信验收（本次门禁救了发版）。

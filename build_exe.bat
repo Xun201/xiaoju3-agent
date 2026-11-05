@@ -2,6 +2,17 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
+rem [P0 锁定 2026-11-05] 打包必须用 C://Python314（pywebview/playwright 等
+rem 生产依赖全在此环境）。事故实锤：裸 python 曾解析到旁路 3.13 环境——
+rem pywebview 缺席被 PyInstaller 静默跳过，产出 41MB 残包启动即崩
+rem "module 'webview' has no attribute 'create_window'"。
+set "PY=C://Python314//python.exe"
+if not exist "%PY%" (
+    echo [FATAL] C://Python314//python.exe 不存在——打包环境缺失，禁止继续！
+    exit /b 1
+)
+where python >nul 2>&1
+for /f "delims=" %%I in ('echo %PY%') do set "PATH=C://Python314;C://Python314//Scripts;%PATH%"
 rem 小橘3号 · 一键构建双产物（安装器方案步 B2）：exe + setup 安装包。
 rem 产物 dist\xiaoju3*.exe 不入库（*.exe 拒绝规则）；版本单一来源 = xiaoju3.py。
 rem 前置：pip install pyinstaller pillow + Inno Setup 6（ISCC 三路探测）。
@@ -31,7 +42,7 @@ echo     版本 %XJ3_VER%
 
 rem [2026-11-05 老板令] 打包脚本自动同步前端版本号，杜绝"PC 升了前端没升"
 echo [2.2/5] 前端版本号自动同步（xiaoju3.py → mobile_app.js 三源）...
-python sync_front_version.py
+%PY% sync_front_version.py
 if errorlevel 1 (
     echo [FAIL] 前端版本同步失败——不带错版本出包。
     endlocal
@@ -39,13 +50,13 @@ if errorlevel 1 (
 )
 
 echo [2.5/5] playwright driver windowsHide 补丁（防冻结抓取闪黑框）...
-python _dev\patch_playwright_windows_hide.py
+%PY% _dev\patch_playwright_windows_hide.py
 if errorlevel 1 (
     echo [WARN] driver 补丁失败——继续构建（可能表现为抓取时闪黑框）。
 )
 
 echo [3/5] PyInstaller 构建 onedir 目录（无控制台，含版本资源与图标）...
-python -m PyInstaller xiaoju3.spec --noconfirm
+%PY% -m PyInstaller xiaoju3.spec --noconfirm
 if errorlevel 1 (
     echo [FAIL] exe 构建失败，请检查上方日志。
     endlocal
@@ -60,14 +71,14 @@ if not exist dist\xiaoju3\xiaoju3.exe (
 echo [3.5/5] bs4 verify gate (2026-11-04): bs4 is pure-python - it lives in
 echo         the PYZ archive inside the exe, NOT in _internal dir. Always
 echo         verify via PYZ, never via directory listing.
-python check_pyz_bs4.py dist\xiaoju3\xiaoju3.exe
+%PY% check_pyz_bs4.py dist\xiaoju3\xiaoju3.exe
 if errorlevel 1 (
     endlocal
     exit /b 1
 )
 
 echo [4/5] exe 产物报告 + fingerprint.sha256 存根（2026-11-04 boss order）...
-python gen_fingerprint.py dist\xiaoju3 -o dist\fingerprint.sha256
+%PY% gen_fingerprint.py dist\xiaoju3 -o dist\fingerprint.sha256
 if errorlevel 1 (
     echo [WARN] fingerprint gen failed - build continues but no stub
 )
