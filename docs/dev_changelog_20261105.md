@@ -522,3 +522,12 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - **三源纪律联动**：squircle 改 mobile.css 后三源铁闸亮红 4 项——mobile.html 内联段重灌 + assets 两副本同步（www 为 gitignore 构建产物不入库）；同步后 62 绿。
 - **PYZ 复验抓出真雷**：六域包核对发现 **android_tools 漏列 hiddenimports**（exe 内会 ❌ 处理器加载失败）→ 补录复验 ✅ 六域包全在（3b4278b）。
 - **最终态**：全仓 **3583 passed / 18 skipped / 0 failed**；累计 4 提交推送（b20d274 圆角 / 9e51bca P1+P2 / 3b4278b spec 修复）；剩余未迁：control_ha_device + read_core_memory（P3）、system 域两件（P4）、execute_tool 终态纯化（P5）。
+
+## 批 21【22:45】插件乐高化 P3+P4+P5 收官——主线彻底结束（25e8c64）
+
+- **P3**：control_ha_device 迁 ha_tools（domain 动态路由门危险实体→Lv.4/普通→Lv.3 随包可审计；record_recent_action 晚绑定）；read_core_memory 新建 memory_tools（Lv.4 独家门随包；state_manager 延迟 import 语义随迁，真实单例测试照常过）。
+- **P4（最高危）**：system_tools.py——system_manage 的 pip 28 包白名单/_COMPONENT_PATTERN 防注入（非规范形态一律拒，不静默清洗）/subprocess 封装与 restart_service 的 Timer(2.0, os._exit(0), daemon=False) 自杀，全部逐行随迁。晚绑定三件套：tests patch tools.subprocess / tools.os._exit / tools.threading.Timer 全部经 sys.modules['tools'] 解析生效——RestartServiceTests 的 assert_called_once_with(2.0, tools.os._exit, args=(0,)) 逐字节通过。
+- **P5 终态**：execute_tool if/elif 分发链**归零**（熔断门→Lv 集合门→高危拍板门→dispatch 单行）；file_tools 兼容 re-export 到期拆除（迁移测试 C 节同步退役）；system 域辅助与 11 个死 import 清除；**保留全部 tests patch 锚**（threading/todo_extractor/adb 三件/vision/ui/VISION_*/subprocess/web_search/home_tools 控制——每锚注释在案）。
+- **排雷**：P5 首轮全仓 8 红——清 import 时错删 web_search 与 subprocess 两个晚绑定锚（web_tools/system_tools 的 getattr(tools,...) 生效口）→ 补回并注释锚用途；第二轮 3581 全绿。
+- **终态验证**：全仓 **3581 passed / 18 skipped / 183 subtests / 0 failed**（3583-C节退役2锚=3581，数学吻合）；**18 协议工具全部 handler 化**（dispatch 终态断言：无 handler 协议工具=无）；PYZ 九模块全在；tools.py **672→417 行**。
+- **主线总结**：两天三阶段（预研→P0 试点→P1-P5 全量），19 条登记表 18 协议工具 100% handler 化、8 个域包（file/web/ha/todo/android/memory/system/desktop）、5 个批次零失败迁移、全仓测试从 3563→3581 只增不减、每批 PYZ 实抓验证。累计 5 推送（d748c02/9e51bca/3b4278b/de920aa 前批 + 25e8c64）。
