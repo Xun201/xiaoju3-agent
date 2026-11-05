@@ -153,6 +153,9 @@ datas=[
         'web_tools',                       # web 域包（P1）：同上铁律
         'ha_tools',                        # ha 域包（P1）：同上铁律
         'todo_tools',                      # todo 域包（P1）：同上铁律
+        'android_tools',                   # android 域包（P2）：adb+视觉五工具
+                                          # （回退链），同上铁律——漏列=
+                                          # exe 内 ❌ 处理器加载失败
         'intent_router',
         'web_sanitize',
         'hardware_profiler',
