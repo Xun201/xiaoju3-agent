@@ -440,9 +440,8 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
 
         # === write_file 分支亦已迁 file_tools 域包（同上，P0 试点批）===
 
-        # === 智能家居工具 ===
-        elif tool_name == "get_ha_devices":
-            return get_ha_devices()
+        # === get_ha_devices 已迁 ha_tools 域包（P1 批 2026-11-05；
+        #     control_ha_device 留 P3 批随 domain 动态路由门整迁）===
 
         elif tool_name == "control_ha_device":
             entity_id = args.get("entity_id")
@@ -466,84 +465,15 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
                                      {"entity_id": entity_id, "action": action})
             return result
 
-        # === ADB 手机接管工具 ===
-        elif tool_name == "adb_screenshot":
-            return adb_screenshot()
-        elif tool_name == "adb_tap":
-            x = args.get("x")
-            y = args.get("y")
-            if x is None or y is None:
-                return "❌ 缺少参数：需要提供 x 和 y 坐标"
-            result = adb_tap(int(x), int(y))
-            if not str(result).startswith("❌"):
-                record_recent_action(tool_name, {"x": x, "y": y})
-            return result
-        elif tool_name == "adb_swipe":
-            result = adb_swipe(int(args.get("x1")), int(args.get("y1")),
-                               int(args.get("x2")), int(args.get("y2")))
-            if not str(result).startswith("❌"):
-                record_recent_action(tool_name, {k: args.get(k)
-                                                 for k in ("x1", "y1", "x2", "y2")})
-            return result
-
-        # === 视觉元素点击 ===
-        elif tool_name == "vision_tap_element":
-            element_name = args.get("element_name")
-            if not element_name:
-                return "❌ 缺少参数：需要提供 element_name (要点击的文字/图标名称)"
-            return vision_tap_element(element_name)
-
-        # === UI 层级精准点击（Lv.3；解析失败自动回退视觉模型） ===
-        elif tool_name == "ui_tap_element":
-            element_name = args.get("element_name")
-            if not element_name:
-                # 缺参属调用方错误而非 UI 解析失败，直接拒绝、不触发回退
-                return "❌ 缺少参数：需要提供 element_name (要点击的按钮或图标名称)"
-            result = ui_tap_element(element_name)
-            if not str(result).startswith("❌"):
-                return result
-            # ⚡ 短路检查（用户指令 2026-09-30，回退块最前面）：视觉模型未
-            # 配置（VISION_MODEL / VISION_KEY 任一为 None 或空串，按 truthy
-            # 判定）→ 直接返回固定文案，不调用 vision_tap_element——
-            # ADB 截图、云端请求与等待全部避免，不空跑。
-            if not VISION_MODEL or not VISION_KEY:
-                return _DENY_VISION_UNCONFIGURED
-            # 🔁 视觉回退（代码级强制，用户指令）：UI 解析失败（未找到元素/
-            # 解析异常/点击失败，统一表现为 ❌ 开头）时不再把"找不到元素"
-            # 交回模型自行决策（避免多轮对话与"需要我试试吗"式追问），直接
-            # 调用视觉模型，全程对模型透明：模型只拿到最终结果。
-            # 防循环：回退只发生一次——vision 结果无论成败都直接返回，
-            # 绝不再触发任何重试或二次回退。
-            print(f"🔁 [视觉回退] UI 解析失败，自动调用视觉模型: {element_name}")
-            # 2026-09-30 用户指令：不再追加任何配置指引行——vision_tools 的
-            # 返回串已收口为极简文案，这里原样透传，聊天框一字不多
-            return str(vision_tap_element(element_name))
+        # === ADB 三件 + 视觉两件（含 ui→vision 回退链）已迁 android_tools
+        #     域包（P2 批 2026-11-05：五工具整域同迁，回退链域内闭环；
+        #     外围函数/视觉配置/操作记录经晚绑定保持 tests patch 生效）===
 
         # === 联网搜索（Lv.1，不设限） ===
-        elif tool_name == "web_search":
-            query = args.get("query")
-            if not query:
-                return "❌ 缺少参数：需要提供 query (搜索关键词)"
-            return web_search(query, args.get("max_results", 5))
+        # === web_search 已迁 web_tools 域包（P1 批 2026-11-05）===
 
-        # === 待办提取（LV2；后台线程执行、立即受理——docs/TODO_EXTRACT_DESIGN.md §4。
-        #     同步等待定案=方案 A：抓取 30-180 秒绝不阻塞 /api/chat 同步链路，
-        #     完成感知走控制台待办卡片轮询与 /todos，QQ 通知仅指令路径挂 notify） ===
-        elif tool_name == "extract_todos":
-            url = str(args.get("url") or "").strip()
-            if not url:
-                return "❌ 缺少参数：需要提供 url（DeepSeek 分享链接）"
-            try:
-                validate_share_url(url)   # 非法链接起线程前就拒，不碰浏览器
-            except LinkFetchError as e:
-                return str(e)
-            if todo_extractor.check_recent_url(url):
-                return "⚠️ 这条链接 24 小时内已提取过，发 /todos 或看左侧待办面板即可。"
-            todo_extractor.mark_url(url)   # 受理即登记；失败由 unmark 放行重试
-            threading.Thread(target=_run_extract_job, args=(url,),
-                             daemon=True).start()
-            return ("🔄 已受理！正在后台阅读链接并提炼待办（约 1 分钟），"
-                    "完成后会出现在左侧待办面板。")
+        # === extract_todos 已迁 todo_tools 域包（P1 批 2026-11-05；
+        #     后台线程受理语义与 mock 锚形态逐行随迁）===
 
         # === 系统组件一键装卸（Lv.4 等级门禁；操作级双因子已删，2026-10-02） ===
         elif tool_name == "system_manage":

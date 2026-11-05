@@ -24,10 +24,16 @@
     --radius-bubble: 12px;         /* 气泡 12px（UI 文档 §八） */
     --radius-card: 12px;           /* 卡片 12px */
     --radius-btn: 10px;            /* 按钮 10px */
+    --radius-inner: calc(var(--radius-card) - 6px);
+                                   /* UI 同心圆角=外层圆角-内边距（嵌套 chip/
+                                      代码块；2026-11-05 补齐，对齐桌面端先例） */
     --page-margin: 16px;           /* 页面边距 16px */
 }
 
 * { box-sizing: border-box; }
+/* 🍎 苹果式连续圆角（2026-11-05 老板令，预研报告方案 A）：同桌面端，
+   Android System WebView ≥139 原生支持；低版本自动忽略回落圆弧。 */
+*, *::before, *::after { corner-shape: squircle; }
 [hidden] { display: none !important; }
 
 html, body { height: 100%; }

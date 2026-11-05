@@ -63,31 +63,44 @@ TOOL_MANIFEST = [
      # 熔断语义"切断一切副作用"必须覆盖（P2 安全测试集挖出 ACTION_TOOLS
      # 漏拦 write_file——熔断态下写文件不该被放行）
      "handler": "file_tools:tool_write_file", "dispatch": "domain"},
-    # ── 智能家居（感知 Lv.1 / 控制 Lv.3+高危）──
+    # ── 智能家居（感知 Lv.1 / 控制 Lv.3+高危；P1 批 get_ha_devices 先迁
+    #    ha_tools 域包，control_ha_device 留 P3 批随 domain 动态路由门整迁）──
     {"name": "get_ha_devices", "desc": "获取所有智能家居设备及其当前状态",
-     "params": "无"},
+     "params": "无", "module": "ha_tools",
+     "handler": "ha_tools:tool_get_ha_devices", "dispatch": "domain"},
     {"name": "control_ha_device", "desc": "控制家中家电设备（灯/开关/空调/传感器/插座等）——凡是开灯、关灯、调温等家电请求必用此工具",
      "params": "entity_id (设备ID), action (turn_on/turn_off/toggle/set_temperature), "
                "temperature (set_temperature 时的目标温度，数字，如 26)",
      "dangerous": True, "is_action": True},
     # ── ADB 手机接管（全套 Lv.4）──
     {"name": "adb_screenshot", "desc": "截取手机屏幕图片", "params": "无",
-     "level": 4},
+     "level": 4, "module": "android_tools",
+     "handler": "android_tools:tool_adb_screenshot", "dispatch": "domain"},
     {"name": "adb_tap", "desc": "点击手机屏幕坐标",
      "params": "x (横坐标), y (纵坐标)",
-     "level": 4, "dangerous": True, "is_action": True},
+     "level": 4, "dangerous": True, "is_action": True,
+     "module": "android_tools", "handler": "android_tools:tool_adb_tap",
+     "dispatch": "domain"},
     {"name": "adb_swipe", "desc": "滑动手机屏幕", "params": "x1, y1, x2, y2",
-     "level": 4, "dangerous": True, "is_action": True},
+     "level": 4, "dangerous": True, "is_action": True,
+     "module": "android_tools", "handler": "android_tools:tool_adb_swipe",
+     "dispatch": "domain"},
     {"name": "ui_tap_element", "desc": "通过系统底层 UI 解析精准点击手机屏幕元素（仅限手机/平板界面，家电控制禁止用此工具）",
      "params": "element_name (要点击的元素的文字，如 “设置”、“确认”)",
-     "level": 4, "is_action": True},   # is_action=True（2026-11-05 补：点击=
+     "level": 4, "is_action": True,   # is_action=True（2026-11-05 补：点击=
+     "module": "android_tools", "handler": "android_tools:tool_ui_tap_element",
+     "dispatch": "domain"},   # 物理动作，与 adb_tap 同语义，熔断必须拦
      # 物理动作，与 adb_tap 同语义，熔断必须拦
     {"name": "vision_tap_element", "desc": "视觉识别点击（仅在 ui_tap_element "
      "失效时备用，仅限手机屏幕）", "params": "element_name", "level": 4,
-     "is_action": True},   # is_action=True（2026-11-05 补：同 ui_tap_element
-    # ── 信息与系统能力 ──
+     "is_action": True,   # is_action=True（2026-11-05 补：同 ui_tap_element
+     "module": "android_tools",
+     "handler": "android_tools:tool_vision_tap_element", "dispatch": "domain"},
+    # ── 信息与系统能力（web_search P1 批迁 web_tools 域包）──
     {"name": "web_search", "desc": "联网搜索，检索互联网上的公开信息",
-     "params": "query (搜索关键词), max_results (可选，结果条数，默认 5)"},
+     "params": "query (搜索关键词), max_results (可选，结果条数，默认 5)",
+     "module": "web_tools", "handler": "web_tools:tool_web_search",
+     "dispatch": "domain"},
     {"name": "system_manage", "desc": "一键安装/卸载系统组件（仅 Lv.4 主人级可用）",
      "params": "action (install/uninstall), component (组件名，仅允许字母数字._-)",
      "risk_class": "high", "is_action": True},   # is_action=True（2026-11-05 补：
@@ -97,12 +110,13 @@ TOOL_MANIFEST = [
     {"name": "restart_service", "desc": "重启小橘3号自身进程（LV4 主人级专属，"
      "重启后需等待守护进程拉起，期间会短暂离线）", "params": "无",
      "level": 4, "risk_class": "high"},
-    # ── 待办提取（Lv.2；2026-10-04 待办提取）──
+    # ── 待办提取（Lv.2；2026-10-04 待办提取；P1 批迁 todo_tools 域包）──
     {"name": "extract_todos", "desc": "提取 DeepSeek 分享链接里的待办事项并存入"
      "待办清单（后台处理，受理后立即返回）",
      "params": "url（完整分享链接，须以 https://chat.deepseek.com/share/ 开头）",
      "note": "当主人发来分享链接并表达“记下待办/整理清单”类意图时使用",
-     "level": 2},
+     "level": 2, "module": "todo_tools",
+     "handler": "todo_tools:tool_extract_todos", "dispatch": "domain"},
     # ── 桌面技能（DA1 阶段一：录制回放；2026-10-31 立项，全套 Lv.4）──
     {"name": "desktop_list_skills", "desc": "列出已保存的桌面操作技能"
      "（录制回放，控制台 🧰 面板可录制）", "params": "无",

@@ -150,6 +150,9 @@ datas=[
                                           # tool_registry handler 字符串动态引用
                                           # "file_tools:tool_*"，静态分析不可见，
                                           # 必须显式列（desktop_tools 同款铁律）
+        'web_tools',                       # web 域包（P1）：同上铁律
+        'ha_tools',                        # ha 域包（P1）：同上铁律
+        'todo_tools',                      # todo 域包（P1）：同上铁律
         'intent_router',
         'web_sanitize',
         'hardware_profiler',
