@@ -195,7 +195,7 @@
 是否回切精简环境属打包策略变更，本批不擅自改，挂账等拍板。
 
 ### 9.4 真机验收清单
-`交付中心/汇报资料/v2.3.3真机验收清单_20261105.md`：7 组勾选式用例，★前三条为重点
+`交付中心/汇报资料/v2.3.4真机验收清单_20261105.md`（v2.3.4 热修后已改名并刷新版本/回滚段）：7 组勾选式用例，★前三条为重点
 （托盘退出彻底性 / Hindsight 中文记忆精准度 / 群聊不乱认人），另含并发工具、开机自启
 真实重启、测试版隔离、手机覆盖安装，附问题记录表与三包回滚路径。**本批零真机**（真机
 归老板接手，未触碰雷电分身）。
@@ -395,3 +395,29 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 真机复测由老板接手：重点验「托盘退出后主窗消失 + 任务管理器 `xiaoju3.exe` 归零 + WebView2 子进程回收」；真实重启（清单第 5 条）仍挂起。
 - 门禁 `CANDIDATE_DIRS` 未含 `F:\归档`（同批 11 挂账，仍未补）。
 - APK 构建日志旧有 1 行 gradle 中文输出 `UnicodeDecodeError`（`text=True` 缺 `errors="replace"`），不影响产物，仍未修。
+
+---
+
+## 批 13【交接复核】v2.3.4 交接前只读复核 + 验收清单版本消歧义（零代码改动）
+
+老板令「继续」后的收尾交接复核，未触碰任何源码 / 构建产物 / 生产环境。
+
+### 13.1 交接前六项只读复核（全绿）
+- `python install_gate.py --check` → `[PASS] 已安装版本 = v2.3.4 且全机唯一` / `GATE_EXIT:0`；唯一实例 `F:\XUNandxiaoju3\xiaoju3.exe`，HKCU Run / 双快捷方式 / 卸载记录全指同一 root，运行中 `xiaoju3.exe` **0 个**，待测 setup 存在。
+- PowerShell 独立通道（不复用门禁的 PE 解析）：`FileVersion=2.3.4 ProductVersion=2.3.4`。
+- 三包齐全且与批 12 数据一致：正式 `136,133,430 B` / 测试 `184,607,931 B` / APK `4,847,690 B`。
+- 版本链三处实抓：`xiaoju3.py XIAOJU3_VERSION=2.3.4`、`mobile_app.js APP_VERSION='Mobile v2.3.4'`、`build.gradle versionCode 49 / versionName "2.3.4"`。
+- Hindsight `/health` = `{"status":"healthy","database":"connected",...}`（`db_acquire_ms 0.7` / 池 100 空闲 5）。
+- `git log -1` = `b0c57bb`、`git ls-remote origin refs/heads/main` = `b0c57bb5b025bf0d9820671f945469d3a70ce818`（**远端 = 本地**）。`git rev-parse @{u}` 报 `no upstream configured` 只是本地分支未设 tracking，**不是推送失败**，`ls-remote` 直读已证实落远端。工作区仅剩未追踪运行时噪音（`.mcp.json` / `.workbuddy/` / `agent_state/*.json` / `privacy_*.txt` / `rm_list.txt` / `test_*.schem`），按纪律不入库。
+
+### 13.2 消歧义（本批唯一实质改动，纯文档）
+- **发现**：`交付中心/汇报资料/v2.3.3真机验收清单_20261105.md` 正文早在批 12 已刷成《v2.3.4 真机验收清单》，**文件名仍带 2.3.3**；更严重的是末尾「不合格怎么回滚」整段停留在 v2.3.2 时代（`xiaoju3-2.3.2-setup.exe` / `47 比 48 低` / `*.bak-20261105-v233` / `58e46dd`），老板照做会装错包。踩「版本号必须清晰对齐、严禁版本歧义」红线。
+- **改名**：→ `交付中心/汇报资料/v2.3.4真机验收清单_20261105.md`（交付中心不入库，`mv` 即可）。
+- **回滚段重写（按真实可用锚）**：PC 用 `xiaoju3-2.3.3-setup.exe` + `/DIR=F:\XUNandxiaoju3`（**不带引号**，否则 Inno 返回码 3）或备份 `F:\归档\收敛前备份_20261105_v234\xiaoju3.exe.v2.3.3`；手机 `xiaoju3-phone-v2.3.3.apk`（vc48 < 当前 49，须先卸载 v2.3.4）；代码 `git revert b0c57bb` / 回 `3505fc9` + 重建三包。**明确警示**：退回 v2.3.3 会把植物人 Bug 带回来，只作救急、不作「战败续测」；门禁默认期望读 `xiaoju3.py`（2.3.4），只回退运行层会**正确判 FAIL**，确需改用 `--check --expect 2.3.3` 并同步回退源码版本链。
+- **第 0 条加交接复核回执**：门禁 PASS / PE 2.3.4 / 运行 0 进程 / Hindsight healthy / 远端 `b0c57bb` → 「现在可以开测」。
+- **引用勘误 5 处**（第一次 Grep 因 ripgrep 遵守 ignore 规则漏掉隐藏目录与 `_dev/`，改用全仓 `grep -rn --exclude-dir=.git` 补齐）：§9.4 本日志、`_dev/STATE.md`、`_dev/SYNC_DEEPSEEK.md`、`交付中心/汇报资料/v2.3.3发版收官战报_三包与挂账_20261105.md`、`.workbuddy/memory/2026-11-05.md`；历史叙述保留「原名 v2.3.3…」注记，不篡改当时事实。全仓 `v2.3.3真机验收清单` 裸路径**清零**。
+
+### 13.3 终验与挂账
+- 全仓零排除复跑：**3543 passed / 18 skipped / 183 subtests / 0 failed / EXIT=0**（287.63s，与批 12 数值完全一致 = 纯文档改动零漂移；3 warnings 为既有 `ResourceWarning` / `utcnow` 噪音）。
+- 本批零代码改动、零重打包、零生产变更；`docs/dev_changelog_20261105.md` 是**入库文件**，本批追加随独立文档提交落地；交付中心 / `_dev/` / `.workbuddy/` 按纪律不入库，不产生提交号自引用。
+- **挂账（交卷集中请老板拍板，不擅自改）**：① `mobile_app.js:3480` 的 `APP_VERSION` 行尾注释仍写「对齐 v1.2.2.7…旧版 v1.2.2 是缺补丁号的错版」，属历史说明而非活版本声明，但改它会让源码与已构建三包 SHA 不一致、需重打三包，本批不动；② 门禁 `CANDIDATE_DIRS` 未含 `F:\归档`；③ APK 构建日志 1 行 `UnicodeDecodeError`；④ `lazy_daily_snapshot()` 未接线；⑤ 打包体积策略待拍板；⑥ 真机复测第 1 条 + 真实重启（清单第 5 条）由老板接手。
