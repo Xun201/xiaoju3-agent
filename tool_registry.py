@@ -71,7 +71,8 @@ TOOL_MANIFEST = [
     {"name": "control_ha_device", "desc": "控制家中家电设备（灯/开关/空调/传感器/插座等）——凡是开灯、关灯、调温等家电请求必用此工具",
      "params": "entity_id (设备ID), action (turn_on/turn_off/toggle/set_temperature), "
                "temperature (set_temperature 时的目标温度，数字，如 26)",
-     "dangerous": True, "is_action": True},
+     "dangerous": True, "is_action": True, "module": "ha_tools",
+     "handler": "ha_tools:tool_control_ha_device", "dispatch": "domain"},
     # ── ADB 手机接管（全套 Lv.4）──
     {"name": "adb_screenshot", "desc": "截取手机屏幕图片", "params": "无",
      "level": 4, "module": "android_tools",
@@ -103,13 +104,17 @@ TOOL_MANIFEST = [
      "dispatch": "domain"},
     {"name": "system_manage", "desc": "一键安装/卸载系统组件（仅 Lv.4 主人级可用）",
      "params": "action (install/uninstall), component (组件名，仅允许字母数字._-)",
-     "risk_class": "high", "is_action": True},   # is_action=True（2026-11-05 补：
+     "risk_class": "high", "is_action": True,
+     "module": "system_tools", "handler": "system_tools:tool_system_manage",
+     "dispatch": "domain"},   # is_action=True（2026-11-05 补：
      # 装卸组件=系统级副作用，熔断必须拦（安全测试集挖出漏拦）
     {"name": "read_core_memory", "desc": "读取核心记忆库（仅 Lv.4 主人级可用）",
-     "params": "limit (可选，条数，默认 5)"},
+     "params": "limit (可选，条数，默认 5)", "module": "memory_tools",
+     "handler": "memory_tools:tool_read_core_memory", "dispatch": "domain"},
     {"name": "restart_service", "desc": "重启小橘3号自身进程（LV4 主人级专属，"
      "重启后需等待守护进程拉起，期间会短暂离线）", "params": "无",
-     "level": 4, "risk_class": "high"},
+     "level": 4, "risk_class": "high", "module": "system_tools",
+     "handler": "system_tools:tool_restart_service", "dispatch": "domain"},
     # ── 待办提取（Lv.2；2026-10-04 待办提取；P1 批迁 todo_tools 域包）──
     {"name": "extract_todos", "desc": "提取 DeepSeek 分享链接里的待办事项并存入"
      "待办清单（后台处理，受理后立即返回）",

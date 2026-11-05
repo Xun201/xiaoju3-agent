@@ -156,6 +156,9 @@ datas=[
         'android_tools',                   # android 域包（P2）：adb+视觉五工具
                                           # （回退链），同上铁律——漏列=
                                           # exe 内 ❌ 处理器加载失败
+        'memory_tools',                    # memory 域包（P3）：read_core_memory
+        'system_tools',                    # system 域包（P4）：pip 白名单/
+                                          # 防注入/Timer 自杀，同上铁律
         'intent_router',
         'web_sanitize',
         'hardware_profiler',

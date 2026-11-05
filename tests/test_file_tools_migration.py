@@ -187,32 +187,9 @@ class TestDomainBehavior:
 
 
 # ===========================================================================
-# C. 兼容 re-export（P5 收官批拆除时同步删本节）
+# C. 兼容 re-export（已于 P5 收官批 2026-11-05 拆除——一个版本周期到期，
+#    外部零引用；本节锚随之退役。晚绑定语义已由 D 节 dispatch 边界锚覆盖）
 # ===========================================================================
-
-class TestCompatReexport(unittest.TestCase):
-
-    def test_helpers_reachable_via_tools_namespace(self):
-        for attr in ("_is_in_workspace", "_is_private_state_path",
-                     "_deny_private", "_DENY_OUTSIDE",
-                     "_extract_totp_candidates", "_audit_tool_gate",
-                     "tool_list_files", "tool_read_file", "tool_write_file"):
-            self.assertTrue(hasattr(tools, attr), f"tools.{attr} 缺失")
-            self.assertIs(getattr(tools, attr), getattr(file_tools, attr),
-                          f"tools.{attr} 不是 file_tools 同一对象")
-
-    def test_sandbox_helper_uses_patched_workspace(self):
-        """兼容 helper 经 ctx 通道对 patch 生效（非闭包旧值）。"""
-        with tempfile.TemporaryDirectory() as td:
-            old = tools.WORKSPACE
-            tools.WORKSPACE = td
-            try:
-                inside = os.path.join(td, "ok.txt")
-                outside = os.path.join(td, "..", "bad.txt")
-                assert tools._is_in_workspace(inside) is True
-                assert tools._is_in_workspace(outside) is False
-            finally:
-                tools.WORKSPACE = old
 
 
 # ===========================================================================

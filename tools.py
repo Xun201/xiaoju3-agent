@@ -46,40 +46,38 @@ VISION_KEY 配置检查指引。
 """
 import json
 import os
-import re
-import shutil
-import sqlite3
+import subprocess   # noqa: F401（锚：SystemManageTests patch tools.subprocess；
+                    #  system_tools._pip_run 晚绑定 getattr 生效口）
 import threading
-import sys
-import subprocess
 import time
 
-import auth_lv4
-import win_process
 import tool_registry
 import emergency_fuse
 from xiaoju3 import WORKSPACE, AGENT_STATE_DIR, VISION_MODEL, VISION_KEY
-from plugins import todo_extractor
-from plugins.link_logger import LinkFetchError, validate_share_url
-import home_tools
-from home_tools import get_ha_devices, control_ha_device
-from adb_tools import adb_screenshot, adb_tap, adb_swipe
-from vision_tools import vision_tap_element
-from android_ui_tools import ui_tap_element
-from search_tools import web_search
 
-# ── file 域兼容 re-export（P0 试点批 2026-11-05；P5 收官批拆除）──
-# 迁移说明：list_files/read_file/write_file 执行体已迁 file_tools 域包，
-# 下方 helper 同步随迁；此处 re-export 保持一个版本周期的兼容（防漏网
-# 白盒锚/外部引用炸），行为完全等价——_is_in_workspace 等沙箱校验现在
-# 经 file_tools 同名函数对 ctx 注入的 WORKSPACE/AGENT_STATE_DIR 求值
-# （tests patch tools.WORKSPACE 的 7 处白盒锚经 dispatch ctx 通道生效）。
-import file_tools as _file_tools
-from file_tools import (  # noqa: F401（兼容 re-export）
-    tool_list_files, tool_read_file, tool_write_file,
-    _is_in_workspace, _is_private_state_path, _deny_private,
-    _DENY_OUTSIDE, _extract_totp_candidates, _audit_tool_gate,
-)
+# ── tests mock 锚位（P5 收官批 2026-11-05 保留声明）──
+# 以下命名空间属性是 tests 的 patch.object / import 期直改绑定的锚点，
+# 生产链路已改走各域包晚绑定（file/web/ha/todo/android/memory/system_
+# tools），但必须保留在本模块：
+#   threading        ← RestartServiceTests patch tools.threading.Timer
+#   todo_extractor   ← test_tools/test_todo_extractor patch tools.todo_extractor.*
+#   adb_* / vision_tap_element / ui_tap_element
+#                    ← test_tools import 期直改绑定（107-111 行）+ test_brain
+#                       回退链端到端 patch tools.ui_tap_element 等
+#   VISION_MODEL / VISION_KEY ← 视觉配置短路 patch（test_tools:1019-1021 等）
+#   home_tools.get_ha_devices / control_ha_device
+#                    ← test_tools:639/650 patch tools.control_ha_device
+from plugins import todo_extractor      # noqa: F401（锚）
+from adb_tools import adb_screenshot, adb_tap, adb_swipe   # noqa: F401（锚）
+from vision_tools import vision_tap_element   # noqa: F401（锚）
+from android_ui_tools import ui_tap_element   # noqa: F401（锚）
+from home_tools import get_ha_devices, control_ha_device   # noqa: F401（锚）
+from search_tools import web_search   # noqa: F401（锚：WebSearchDispatchTests
+                                       #  patch tools.web_search + web_tools
+                                       #  晚绑定 getattr 生效口）
+
+# ── file 域兼容 re-export 已拆除（P5 收官批 2026-11-05：一个版本周期到，
+#    外部零引用+白盒锚已随域包迁移；tests C 节同步删除）──
 
 # 工具白名单（15 项）：唯一真相 = tool_registry.TOOL_MANIFEST（2026-10-04
 # model_tool 合并钩子，docs/ARCHITECTURE_BOUNDARY.md §3.3）——白名单/权限组/
@@ -148,10 +146,6 @@ _DENY_LV4_SYSTEM = ("❌ 安全拒绝：当前权限不足，装卸系统组件�
 # 未配置（None 或空串按 falsy/truthy 判定）时，ui_tap_element 回退前直接
 # 返回此文案，绝不调用 vision_tap_element（ADB 截图与网络请求全部避免）。
 _DENY_VISION_UNCONFIGURED = "❌ 未配置视觉模型，无法执行点击"
-
-# component 名合法字符（防 pip 参数注入；另拒绝以 - 开头的名字）
-_COMPONENT_PATTERN = re.compile(r"[A-Za-z0-9._-]+")
-
 
 def _level_at_least(permission_manager, min_level, fallback_capability):
     """等级数值门禁（§7 继承语义：level >= 门槛即通过）。
@@ -298,58 +292,6 @@ def _run_extract_job(url):
 #  / _audit_tool_gate 同随域包，文件尾部旧定义已删）
 
 
-def _is_valid_component(component):
-    """system_manage 组件名校验：仅字母数字 ._- 且不得以 - 开头（防注入）。
-
-    不做静默清洗（不 strip/不过滤后放行）：非规范形态一律拒绝。
-    """
-    name = str(component or "")
-    if not name or name.startswith("-"):
-        return False
-    return bool(_COMPONENT_PATTERN.fullmatch(name))
-
-
-# R3 安装白名单（2026-10-08 挂机批，安全侦察报告项 3）：system_manage 的
-# pip install 面向模型暴露，任意包=安装钩子任意代码执行——收敛为常用库
-# 白名单；白名单外 install 拒绝并提示主人手动安装；uninstall 不受限
-# （卸载存量环境包属运维操作，注入面已被 _is_valid_component 拦截）。
-# 匹配按主名归一（剥 extras/版本比较符，大小写不敏感）。
-_SYSTEM_MANAGE_INSTALL_WHITELIST = frozenset((
-    "requests", "httpx", "aiohttp", "beautifulsoup4", "bs4", "lxml",
-    "openpyxl", "python-docx", "pypdf", "pypdf2", "pillow", "pandas",
-    "numpy", "matplotlib", "psutil", "pyyaml", "yaml", "qrcode",
-    "chardet", "python-dateutil", "jieba", "pypinyin", "flask",
-    "flask-cors", "websockets", "websocket-client", "cryptography",
-    "rich", "tqdm",
-))
-
-
-def _install_whitelisted(component):
-    """组件名查安装白名单（大小写不敏感）。extras/版本形态（[ ] = < > 等）
-    到不了这里——先被 _is_valid_component 防注入校验拒绝，故无需归一。"""
-    return str(component or "").strip().lower() in _SYSTEM_MANAGE_INSTALL_WHITELIST
-
-
-def _system_manage(action, component):
-    """pip 装卸系统组件（subprocess 封装；测试经 mock 替换 subprocess.run）。
-
-    install -> pip install <component>；uninstall -> pip uninstall -y <component>。
-    """
-    if action == "install":
-        cmd = [sys.executable, "-m", "pip", "install", component]
-        verb = "安装"
-    else:
-        cmd = [sys.executable, "-m", "pip", "uninstall", "-y", component]
-        verb = "卸载"
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600,
-                              creationflags=win_process.creation_flags())
-    except Exception as e:
-        return f"❌ 组件 {component} {verb}失败: {e}"
-    if proc.returncode == 0:
-        return f"✅ 组件 {component} {verb}完成！"
-    tail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
-    return f"❌ 组件 {component} {verb}失败：{tail}"
 
 
 def execute_tool(tool_name, args, permission_manager, credentials=None):
@@ -423,47 +365,15 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
         #     行为与文案逐字节等价；锚：tests/test_file_tools_migration.py
         #     + 既有 test_tools/test_injection_defense 全量回归。===
 
-        if tool_name == "read_core_memory":
-            # 核心记忆库读取：Lv.4 主人独家（定稿权限表）
-            if not permission_manager.has_permission("read_private_memory"):
-                return "❌ 安全拒绝：核心记忆库仅主人级（Lv.4）可读取。"
-            try:
-                limit = max(1, min(20, int(args.get("limit", 5))))
-            except (TypeError, ValueError):
-                limit = 5
-            from agent_state.state_manager import state_manager
-            rows = state_manager.get_recent_memories(limit) or []
-            if not rows:
-                return "（核心记忆库暂无记录）"
-            lines = [f"- [{cat}] {content}" for cat, content in rows]
-            return f"🧠 核心记忆（最近 {len(lines)} 条）：\n" + "\n".join(lines)
+        # === read_core_memory 已迁 memory_tools 域包（P3 批 2026-11-05）===
 
         # === write_file 分支亦已迁 file_tools 域包（同上，P0 试点批）===
 
         # === get_ha_devices 已迁 ha_tools 域包（P1 批 2026-11-05；
         #     control_ha_device 留 P3 批随 domain 动态路由门整迁）===
 
-        elif tool_name == "control_ha_device":
-            entity_id = args.get("entity_id")
-            action = args.get("action")
-            if not entity_id or not action:
-                return "❌ 缺少参数：需要提供 entity_id 和 action"
-            # 🧭 domain 自动路由（2026-10-02 权限重构定稿）：危险实体
-            # （lock/valve/阀/DANGER_ENTITIES 自定义）→ LV4 门禁；六类安全
-            # domain（input_boolean/light/switch/sensor/climate/media_player）
-            # → LV3 门禁（安全家居升档）。操作级双因子已删除（/lv4_auth
-            # 授权级验证保留；儿童锁确认流批次②接入）。
-            if home_tools.is_dangerous_entity(entity_id):
-                if not permission_manager.has_permission("control_dangerous_devices"):
-                    return _DENY_LV4_DANGER_DEVICE.format(entity=entity_id)
-            elif not permission_manager.has_permission("control_normal_devices"):
-                return _DENY_LV2_NORMAL_DEVICE
-            result = control_ha_device(entity_id, action,
-                                       temperature=args.get("temperature"))
-            if not str(result).startswith("❌"):
-                record_recent_action(tool_name,
-                                     {"entity_id": entity_id, "action": action})
-            return result
+        # === control_ha_device 已迁 ha_tools 域包（P3 批：domain 动态
+        #     路由门随域包走，mock 锚经晚绑定保持 tools 命名空间生效）===
 
         # === ADB 三件 + 视觉两件（含 ui→vision 回退链）已迁 android_tools
         #     域包（P2 批 2026-11-05：五工具整域同迁，回退链域内闭环；
@@ -475,38 +385,10 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
         # === extract_todos 已迁 todo_tools 域包（P1 批 2026-11-05；
         #     后台线程受理语义与 mock 锚形态逐行随迁）===
 
-        # === 系统组件一键装卸（Lv.4 等级门禁；操作级双因子已删，2026-10-02） ===
-        elif tool_name == "system_manage":
-            action = args.get("action")
-            component = args.get("component")
-            if not action or not component:
-                return "❌ 缺少参数：需要提供 action (install/uninstall) 和 component (组件名)"
-            if action not in ("install", "uninstall"):
-                return f"❌ 不支持的 action: {action}，仅支持 install / uninstall"
-            if not _is_valid_component(component):
-                return ("❌ 安全拒绝：组件名非法（仅允许字母、数字、点、下划线、"
-                        "连字符，且不得以 - 开头），疑似注入已拦截！")
-            if action == "install" and not _install_whitelisted(component):
-                # R3 安装白名单（2026-10-08 挂机批）：任意 PyPI 包=安装钩子
-                # 任意代码执行，白名单外拒绝并引导主人手动安装
-                return (f"❌ 安全拒绝：组件 {component} 不在安装白名单"
-                        "（防任意包安装执行代码）。请主人手动 pip install，"
-                        "或确认常用后再申请扩容白名单。")
-            if not permission_manager.has_permission("system_manage"):
-                return _DENY_LV4_SYSTEM
-            return _system_manage(action, component)
-
-        # === 重启自身（Lv.4 专属，2026-10-02 新增） ===
-        elif tool_name == "restart_service":
-            # 复活链：Linux start.sh 守护循环 2 秒自动拉起；Windows 形态由
-            # desktop_launcher.py 监督线程负责（批次②）。禁止重启操作系统：
-            # 本工具无任何目标参数、无系统级调用面，只退出自身 Python 进程。
-            result = ("✅ 重启指令已受理，小橘3号将在 2 秒后重启，"
-                      "稍候再叫我哦~")
-            timer = threading.Timer(2.0, os._exit, args=(0,))
-            timer.daemon = False   # 回复先经 Flask 刷出，再执行退出
-            timer.start()
-            return result
+        # === system 域两件（system_manage + restart_service）已迁
+        #     system_tools 域包（P4 批 2026-11-05：pip 白名单/防注入/
+        #     subprocess/Timer 自杀逐行随迁；subprocess/os/threading 经
+        #     晚绑定保持 tools 命名空间 mock 锚生效）===
 
         # === 插件模型工具统一分派（2026-10-04 合并钩子，docs/
         #     ARCHITECTURE_BOUNDARY.md §3.3）：handler 字符串登记在
