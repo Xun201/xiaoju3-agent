@@ -513,3 +513,12 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 结论：**方案 A 原生 CSS 一步到位**（一行通配 corner-shape: squircle + 嵌套同心规则补齐），CornerKit 列为 Android WebView<139 备选，Lisse 不推荐（组件形态与 vanilla 架构不合）。预估 1.5 天。
 - 产出：_dev/docs/research_squircle_20261105.md + 交付中心/汇报资料/Squircle苹果圆角预研与集成方案_20261105.md（呈报待审）。
 - 未做：零代码改动（预研令）；移动端 WebView 版本待真机验证（adb 一条命令）；等老板拍板后进编码批。
+
+## 批 20【22:05】老板三连击：Squircle 圆角落地 + P1/P2 积木化（六域包成型）
+
+- **Squircle 圆角落地**（b20d274）：index.html + mobile.css 通配 `corner-shape: squircle`；mobile 补 `--radius-inner` 同心 token。验证：Edge headless（HeadlessChrome/156）像素对比 **466 差异像素（0.195%，全在角部）= 真实渲染生效**；8x 角部放大对比图存汇报资料（左 round 右 squircle）待老板人眼验收。首测踩两坑：①测试页 token 作用域写错致 0 差异假绿；②Edge --screenshot 相对路径失效（须绝对路径）。
+- **P1 三工具迁域包**：web_tools.py（web_search）/ ha_tools.py（get_ha_devices）/ todo_tools.py（extract_todos 含后台线程 _run_extract_job 逐行随迁）。**排雷**：test_tools 的 web_search mock 锚 patch `tools.web_search` 函数绑定——迁移瞬间隔离失效真调网络 → 确立"外围函数晚绑定"标准（sys.modules['tools'] 属性优先），web/ha 同款加固。
+- **P2 五工具整域同迁**（android_tools.py）：adb 三件 + vision 两件，**ui→vision 回退链域内闭环**（侦察定案：回退链是跨工具耦合禁止单切）。外围函数/视觉配置（VISION_MODEL/KEY）/操作记录器全晚绑定，兼容 test_tools import 期直改绑定、test_brain 端到端 patch、RECENT_ACTIONS_FILE 三种 mock 形态。定向 462 绿（含回退链端到端）。
+- **三源纪律联动**：squircle 改 mobile.css 后三源铁闸亮红 4 项——mobile.html 内联段重灌 + assets 两副本同步（www 为 gitignore 构建产物不入库）；同步后 62 绿。
+- **PYZ 复验抓出真雷**：六域包核对发现 **android_tools 漏列 hiddenimports**（exe 内会 ❌ 处理器加载失败）→ 补录复验 ✅ 六域包全在（3b4278b）。
+- **最终态**：全仓 **3583 passed / 18 skipped / 0 failed**；累计 4 提交推送（b20d274 圆角 / 9e51bca P1+P2 / 3b4278b spec 修复）；剩余未迁：control_ha_device + read_core_memory（P3）、system 域两件（P4）、execute_tool 终态纯化（P5）。
