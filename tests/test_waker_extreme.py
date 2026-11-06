@@ -52,7 +52,11 @@ class E1_E3_ModelScenarios(unittest.TestCase):
         requests.post 已 mock，无真发风险。"""
         waker._TEXT_FINGERPRINTS.clear()
         with mock.patch.dict(os.environ, {"XIAOJU3_TEST_MODE": "0",
-                                          "XIAOJU3_ALLOW_PROACTIVE": "1"}), \
+                                          "XIAOJU3_ALLOW_PROACTIVE": "1",
+                                          # [批45] send_qq 硬依赖 OWNER_QQ
+                                          # （未配置=物理断发）——显式补键，
+                                          # 不再依赖全局 env 碰巧有值
+                                          "XIAOJU3_OWNER_QQ": "3779888268"}), \
                 mock.patch("requests.post") as post:
             import types
             def _resp(status, body):
