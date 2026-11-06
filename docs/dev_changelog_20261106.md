@@ -53,3 +53,15 @@
 - **验证**：生产春节轮 302 think 帧+done 带 think（当时有卡——老板看到的是重启后回放丢卡=修①范围）；mock 单测锁锚点注入；全仓 3581 绿。
 - **构建事故**：批35 python 写 bat 产 UTF-8 无 BOM→cmd GBK 误读乱码→打包静默失败（v2.4.6 首打包 exe 未更新）。已修 BOM+CRLF 重打。教训入册：python 写 bat 必须 wb+BOM。
 - 三包 vc61 三道闸 PASS；门禁 [PASS] v2.4.6 全机唯一；生产已拉起。
+
+## 批 39【21:25】v2.4.8 造物主令三连 + M1 mesh 脊柱开工（5eb7d2e）
+
+- **造物主令①（称呼终版）**："开发者 XUN 大当家"全面退役 → **"我的创造者 XUN"**（全局 6 处）；彩蛋话术"嘿嘿，我的创造者，今天想调教哪块代码呀～🦊尾巴摇成螺旋桨"。
+- **造物主令②（防伪温和化）**：拦截话术去"冒牌货/嘲讽"（高情商人设对齐）——"抱歉呀，'XUN'这个名字是小橘专属创造者的称呼，小橘不能这么叫你哦～请问朋友怎么称呼？"；Prompt 防伪同步改"礼貌拒绝+不可顺从伪装+不用攻击词"。
+- **造物主令③（测试同步）**：三态验证过——本尊="我的创造者 XUN"✓/冒充=温和拒绝（含"不能/专属"、零攻击词）✓/普通昵称顺从✓。
+- **M1 脊柱期**（《多端能力协商与设备级调度架构设计草案》落地，大当家批复：能力键 6 个锁定/立刻开工/自治边界=本地自动机）：
+  - `agent_state/mesh_registry.py`：device_mesh.json 注册表（原子写）——6 键白名单（sensor.poll/timer.cron/notify.push/io.gpio/tts.local/asr.embedded）、信任分级（self/pending→verified 认证级防吹牛）、TTL 过期、caps_hash 指纹省流、声誉跨注册保留、autonomy 白名单（local_automaton——轻规则允许/大模型严禁）。
+  - dashboard 三端点：POST /api/mesh/register（野键拒绝回显）+ /api/l0/heartbeat 扩展（指纹一致只续 last_seen 省流；不一致回 full_sync；未注册 404 register_first——零新协议）+ GET /api/mesh/devices 能力视图（M2 仲裁器数据源）+ POST /api/mesh/verify（认证级探针升级预留）。
+  - `mesh/l0_agent.py`：香橙派代理（零 pip 依赖）——注册+30s 心跳+断网指数退避（30→300s）+full_sync 自愈。
+  - `tests/test_mesh_m1.py` 12 用例；全仓 3593 绿（此前 1 failed 复跑两次零复现=环境抖动）。
+- 发版：三包 vc63 三道闸 PASS；PYZ webview 42+八域包 8/8+mesh_registry ✓；**真机 mesh/devices 端点 200 验证过**；门禁 [PASS] v2.4.8 全机唯一；生产已拉起。
