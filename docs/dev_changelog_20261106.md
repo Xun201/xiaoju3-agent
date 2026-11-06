@@ -102,3 +102,10 @@
 - 诊断：任务表直读实锤——截图后 13s 香橙派取件 done。无死锁，是 30s 心跳间隔的正常等待窗口。
 - mock-l0-node 历史任务清理（双源）；dispatched/queued 文案透明化（"等心跳取件 ≤30s"/"等设备上线"）。
 - 复验：残留 0；新任务 16s 完成。dashboard 206 绿。
+
+## 批 45【23:28】身份ID 底层账号体系（造物主架构令+补充令）
+
+- identity_manager.py：CREATOR_ID（ID-000001）+SQLite 持久绑定+三端 Adapter（QQ/控制台/中继）+is_creator 唯一判据。
+- 权限全面身份化：称呼链/防伪门先解析身份ID 再判定；访客 display_name 强制 [访客-xxx]（模型侧彻底隔离）。
+- 称呼定死"用户XUN"（弃旧称）；System Prompt if/else 硬注入（creator→请称呼为用户XUN / guest→严禁使用+称朋友）。
+- 测试 8 用例+隔离修复 2 处（identity tearDown 清 env / waker E2 显式补键）。全仓 3620 绿。
