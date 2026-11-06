@@ -70,7 +70,7 @@ class ThinkLiveDirectTests(unittest.TestCase):
         body = js[start:js.index("function buildThinkFallbackBlock", start)]
         self.assertIn("className = 'think-live think-live-collapsed'", body)   # [批29 演进] 完成态直接折叠
         self.assertIn("className = 'think-live-label'", body)
-        self.assertIn("textContent = '🧠 已思考'", body)   # [批29 演进] 完成态文案
+        self.assertIn("label.textContent = '🧠 已思考（用时 '", body)   # [批29 演进] 完成态文案
         # [批34 演进] 行渲染移入 appendThinkBodyLines（MD 列表）——改锚提取范围
         _full = self.js if hasattr(self, "js") else self.console_js if hasattr(self, "console_js") else body
         self.assertIn("className = 'think-live-line'", _full)
@@ -118,7 +118,7 @@ class ThinkLiveDirectTests(unittest.TestCase):
     def test_duration_label_on_live_block(self):
         """A1 耗时显示落直出块标签：已深度思考（用时 X 秒）——[批29 演进] 对标 DeepSeek 文案。"""
         js = self.console_js
-        self.assertIn("已思考（用时 ' + secs + ' 秒）", js)
+        self.assertIn("'🧠 已思考（' + secsText + '）'", js)
         self.assertIn("const st = thinkCard && thinkCard.querySelector('.think-live-label');", js)
 
 
@@ -345,7 +345,7 @@ class ThinkDurationDisplayTests(unittest.TestCase):
 
     def test_duration_display_in_final_label(self):
         src = _read("console.js")
-        self.assertIn("已思考（用时 ' + secs + ' 秒）", src)
+        self.assertIn("'🧠 已思考（' + secsText + '）'", src)   # [批37] 胶囊统一
         self.assertIn("querySelector('.think-live-label')", src)
 
 

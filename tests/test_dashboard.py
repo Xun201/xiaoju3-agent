@@ -1374,7 +1374,7 @@ class ThinkCardFrontendTests(unittest.TestCase):
         无折叠无开合——家族整体退役（反锚锁存，防回流）。"""
         js = self.console_js
         self.assertIn("function buildThinkLiveBlock", js)             # 直出构建器
-        self.assertIn("textContent = '🧠 已思考'", js)            # 标签行（[批29 演进] 回放块完成态文案）
+        self.assertIn("label.textContent = '🧠 已思考（用时 '", js)            # 标签行（[批29 演进] 回放块完成态文案）
         for token in ("startThinkTypewriter", "THINK_TYPE_MS",
                       "classList.add('think-collapsed')",
                       "window.toggleThinkCard"):

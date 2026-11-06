@@ -3808,7 +3808,9 @@ var qrcode = function() {
         wrap.className = 'think-live think-live-collapsed';
         const label = document.createElement('div');
         label.className = 'think-live-label';
-        label.textContent = '🧠 已思考';
+        label.textContent = '🧠 已思考（用时 ' +
+            (typeof thinkText === 'object' && thinkText && thinkText.secs
+                ? thinkText.secs + ' 秒' : '不到 1 秒') + '）';
         const segs = splitThinkStageLines(thinkText);
         const body = document.createElement('div');
         body.className = 'think-live-body';
@@ -5503,8 +5505,15 @@ var qrcode = function() {
                         if (thinkStartTs !== null) {
                             secs = ((Date.now() - thinkStartTs) / 1000).toFixed(1);
                         }
+                        // [批37 修②] 耗时兜底：未记录也统一显示括号——
+                        // "用时不到 1 秒"（极快回复）或已算出的精确值
+                        var secsText = secs === null
+                            ? '用时不到 1 秒'
+                            : (parseFloat(secs) < 1
+                                ? '用时 ' + secs + ' 秒'
+                                : '用时 ' + secs + ' 秒');
                         finalizeThinkCard(parts.think,
-                            secs === null ? '🧠 思考过程' : '🧠 已思考（用时 ' + secs + ' 秒）');
+                            '🧠 已思考（' + secsText + '）');
                         adopted = thinkCard;
                         // 完成后自动收起（[批29] DeepSeek 口径：定稿后停留 1s 再
                         // 丝滑折叠——CSS max-height 过渡 320ms；标签保留可点击回看）
