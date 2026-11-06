@@ -7,8 +7,8 @@ android {
         applicationId "com.xun.xiaoju3"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 65                  // v2.5.0 多端调度2.0完成：M1-M4全量（覆盖安装必须严格大于）
-        versionName "2.5.0"
+        versionCode 66                  // v2.5.1 身份ID体系+用户XUN称呼（覆盖安装必须严格大于）
+        versionName "2.5.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

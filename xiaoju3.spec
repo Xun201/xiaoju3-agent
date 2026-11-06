@@ -167,6 +167,7 @@ datas=[
         #    延迟 import——静态分析不可见，显式列（同 tunnel_client 铁律）──
         'agent_state.mesh_registry',
         'agent_state.mesh_scheduler',
+        'agent_state.identity_manager',   # [批45] 身份ID 体系（main 延迟 import）
         'collab_hub',                      # AI 协作总线（2026-10-30）
         # ── PC 隧道守护客户端（M2 任务①，2026-11-01）：tunnel_client 在
         #    工作线程内延迟 import aiohttp、relay_crypto 动态经 relay_crypto
