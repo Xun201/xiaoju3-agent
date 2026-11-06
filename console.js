@@ -3758,17 +3758,14 @@ var qrcode = function() {
     // 同一 DOM 形态（ensureThinkCard），最终/历史回放/刷新共用本构建器。
     // 全部 textContent 注入免 XSS；[思考]/[计划]/[行动] 前缀剥除不显示
     function buildThinkLiveBlock(thinkText) {
-        // [批29] 历史回放同款三层结构（头部+预览+限高滚动正文），完成态
-        // 直接折叠（回放无需重演流式）
+        // [批33 v3] DeepSeek 式胶囊折叠卡：胶囊头部（点击展开/收起）+
+        // 极浅底内滚面板；纯文档流，展开把正文平滑下推。
         const wrap = document.createElement('div');
         wrap.className = 'think-live think-live-collapsed';
         const label = document.createElement('div');
         label.className = 'think-live-label';
         label.textContent = '🧠 已深度思考';
-        const preview = document.createElement('div');
-        preview.className = 'think-live-preview';
         const segs = splitThinkStageLines(thinkText);
-        if (segs.length) preview.textContent = segs[segs.length - 1].text.slice(0, 46);
         const body = document.createElement('div');
         body.className = 'think-live-body';
         label.addEventListener('click', function () {
@@ -3776,7 +3773,6 @@ var qrcode = function() {
             if (card) card.classList.toggle('think-live-collapsed');
         });
         wrap.appendChild(label);
-        wrap.appendChild(preview);
         wrap.appendChild(body);
         segs.forEach(function (seg) {
             const row = document.createElement('div');

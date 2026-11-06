@@ -1629,8 +1629,8 @@ class ThinkCardFrontendTests(unittest.TestCase):
             "  emptyBody: rEmpty.body,\n"
             "  blockClass: block.className,\n"
             "  hasLabel: block.children[0].textContent.indexOf('深度思考') !== -1,\n"
-            "  lineCount: (block.children[2] || {children: []}).children.length,\n"
-            "  lineText: (((block.children[2] || {children: []}).children[0]) || {}).textContent || ''\n"
+            "  lineCount: (block.children[1] || {children: []}).children.length,\n"
+            "  lineText: (((block.children[1] || {children: []}).children[0]) || {}).textContent || ''\n"
             "}));\n")
         proc = subprocess.run(["node"], input=script.encode("utf-8"),
                               capture_output=True, timeout=60)
