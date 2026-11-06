@@ -45,3 +45,11 @@
 - **文案**："已深度思考"→"已思考"（console.js 2 处+测试锚 6 处）。
 - **思考面板 MD 列表**：appendThinkBodyLines 轻量解析器——行首 "1. "/"- "/"* " 聚合为 ol/ul（22px 缩进+条间距+圆点/数字）；流式（脏检查 _mdListCache 控制整段重排）与历史回放管线统一；textContent 全程注入零 XSS。
 - 验证：定向 309 绿；全仓 3581 绿（锚演进 8 处）；三包 vc60 三道闸 PASS；PYZ webview 42+八域包 8/8；门禁 [PASS] v2.4.5 全机唯一；生产已拉起。
+
+## 批 36【16:40】v2.4.6 双根因修复：重启丢卡 + 云端时间锚（99d6c11）
+
+- **修①（重启后思维链消失）**：落库即分离设计（think 进独立字段、content 剥净）——但前端 loadHistory 只读 content，回放时无 <think> 不建卡。修复：回放时用 m.think 拼装复原 <think> 包装。
+- **修②（明日复明日/日期瞎猜）**：实锤春节问题 reasoning 自述"系统没给当前日期"——console_cloud_chat 的 System Prompt 无时间锚（本地 smart_ask 链有）。修复：注入【当前系统时间】绝对日期+星期+【记忆时间换算】指令（括注绝对日期=真实日期直接引用；裸"明天"结合时间戳判断）。
+- **验证**：生产春节轮 302 think 帧+done 带 think（当时有卡——老板看到的是重启后回放丢卡=修①范围）；mock 单测锁锚点注入；全仓 3581 绿。
+- **构建事故**：批35 python 写 bat 产 UTF-8 无 BOM→cmd GBK 误读乱码→打包静默失败（v2.4.6 首打包 exe 未更新）。已修 BOM+CRLF 重打。教训入册：python 写 bat 必须 wb+BOM。
+- 三包 vc61 三道闸 PASS；门禁 [PASS] v2.4.6 全机唯一；生产已拉起。
