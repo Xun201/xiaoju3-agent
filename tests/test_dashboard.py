@@ -1373,7 +1373,7 @@ class ThinkCardFrontendTests(unittest.TestCase):
         无折叠无开合——家族整体退役（反锚锁存，防回流）。"""
         js = self.console_js
         self.assertIn("function buildThinkLiveBlock", js)             # 直出构建器
-        self.assertIn("textContent = '🧠 已深度思考'", js)            # 标签行（[批29 演进] 回放块完成态文案）
+        self.assertIn("textContent = '🧠 已思考'", js)            # 标签行（[批29 演进] 回放块完成态文案）
         for token in ("startThinkTypewriter", "THINK_TYPE_MS",
                       "classList.add('think-collapsed')",
                       "window.toggleThinkCard"):
@@ -1608,8 +1608,8 @@ class ThinkCardFrontendTests(unittest.TestCase):
         js = self.console_js
         split_chunk = js[js.index("const THINK_BLOCK_RE"):
                          js.index("function buildThinkLiveBlock")]
-        build_chunk = js[js.index("function buildThinkLiveBlock"):
-                         js.index("function buildThinkFallbackBlock")]
+        build_chunk = js[js.index("var _MD_OL_RE"):
+                         js.index("function buildThinkFallbackBlock")]   # [批34 演进] 前扩含 appendThinkBodyLines
         stage_chunk = js[js.index("const THINK_STAGE_RE"):
                          js.index("function syncThinkCard")]
         script = (
@@ -1628,7 +1628,7 @@ class ThinkCardFrontendTests(unittest.TestCase):
             "  think: r.think, body: r.body,\n"
             "  emptyBody: rEmpty.body,\n"
             "  blockClass: block.className,\n"
-            "  hasLabel: block.children[0].textContent.indexOf('深度思考') !== -1,\n"
+            "  hasLabel: block.children[0].textContent.indexOf('已思考') !== -1,\n"
             "  lineCount: (block.children[1] || {children: []}).children.length,\n"
             "  lineText: (((block.children[1] || {children: []}).children[0]) || {}).textContent || ''\n"
             "}));\n")

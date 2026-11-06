@@ -50,8 +50,10 @@ class DirectOutStructureTests(unittest.TestCase):
         body = js[start:js.index("function buildThinkFallbackBlock", start)]
         self.assertIn("className = 'think-live think-live-collapsed'", body)   # [批29 演进] 完成态折叠
         self.assertIn("className = 'think-live-label'", body)
-        self.assertIn("textContent = '🧠 已深度思考'", body)   # [批29 演进] 完成态文案
-        self.assertIn("className = 'think-live-line'", body)
+        self.assertIn("textContent = '🧠 已思考'", body)   # [批29 演进] 完成态文案
+        # [批34 演进] 行渲染移入 appendThinkBodyLines（MD 列表）——改锚提取范围
+        _full = self.js if hasattr(self, "js") else self.console_js if hasattr(self, "console_js") else body
+        self.assertIn("className = 'think-live-line'", _full)
         self.assertIn("splitThinkStageLines(thinkText)", body)
 
     def test_stream_skeleton_mounted_same_scope_and_tick(self):
@@ -151,8 +153,8 @@ class DoneAdoptionTests(unittest.TestCase):
         self.assertIn("st.textContent = label;", body)
         done_at = block.index("} else if (etype === 'done') {")
         done_body = block[done_at:block.index("} else if (etype === 'error') {", done_at)]
-        self.assertIn("secs === null ? '🧠 思考过程' : '🧠 已深度思考（用时 ' + secs + ' 秒）'", done_body)   # [批29 演进] DeepSeek 文案
-        self.assertIn("已深度思考（用时 ' + secs + ' 秒）", self.js)
+        self.assertIn("secs === null ? '🧠 思考过程' : '🧠 已思考（用时 ' + secs + ' 秒）'", done_body)   # [批29 演进] DeepSeek 文案
+        self.assertIn("已思考（用时 ' + secs + ' 秒）", self.js)
 
     def test_append_bot_message_adopts_live_block(self):
         """appendBotMessage 收养分支：thinkLiveEl 校验后原块移动（insertBefore

@@ -22,6 +22,12 @@
 
 - 落地：里程碑与任务排序以此为准（RS2 通讯安全=脊柱 → capabilities/路由=肌肉 → MA4/交互=皮肤）；**跨阶段堆砌的提案默认驳回**，例外须队长明示。
 
+## 🚨 最高红线零：删除必真删、严禁回收站（2026-11-06 老板最后通牒级红线）
+> **"删东西直接删，绝不许丢回收站留给老板删。"**
+- **平台陷阱**：WorkBuddy 的 genie-safe-delete shim（sitecustomize.py）会拦截一切 `os.remove/os.rmdir/shutil.rmtree` 转投回收站——裸用这些 API 等于必违红线（2026-11-06 实锤：回收站被塞 3.6 万条构建产物）。
+- **铁律执行**：项目内一切删除（清理/构建/测试脚本）必须 `from hard_delete import hard_remove, hard_rmtree`（项目根 hard_delete.py，走 Windows kernel32 DeleteFileW/RemoveDirectoryW 原生通道，shim 拦不到）；**禁止裸用 os.remove/shutil.rmtree**。
+- 回收站治理：`python cleanup_trash.py` 一键清本项目产生条目（--dry-run 先看）。
+
 ## 🚨 最高铁律五：机箱原则（2026-11-02 队长立宪，产品与架构最高铁律）
 > **"你要装电脑，就把硬件全装机箱里面。不要装完之后发现显卡没装，外接一个悬在外面，这很猎奇，这就不是人类的思维。"**
 

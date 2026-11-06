@@ -340,9 +340,10 @@ class ChatStreamFrontendAnchorTests(unittest.TestCase):
                          js)                             # 整刷退役（反锚）
         self.assertNotIn("renderedLines", js)            # 末行整刷退役（反锚）
         self.assertNotIn("lastRowEl", js)                # 末行整刷退役（反锚）
-        self.assertIn("thinkBodyEl.appendChild(row)", js)
+        self.assertIn("bodyEl.appendChild(listEl)", js)   # [批34 演进] MD 列表渲染（appendThinkBodyLines 内）
         self.assertIn("const segs = splitThinkStageLines(thinkAcc);", js)
-        self.assertIn("segRows[i].textContent !== seg.text", js)   # 文本变化才写
+        # [批34 演进] 逐行差量写退役——MD 列表整段重排（脏检查 _mdListCache 控制）
+        self.assertIn("_mdListDirty(thinkAcc, segs)", js)
         self.assertIn("ensureThinkCard();   // C3b：无卡也建", js)
 
 

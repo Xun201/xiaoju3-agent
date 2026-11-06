@@ -162,7 +162,7 @@ function runScenario(mode, cb) {
       });
       var label = live && live.querySelectorAll('.think-live-label')[0];
       var done = live && !live.classList.contains('think-live-waiting')
-        && String((label || {}).textContent || '').indexOf('已深度思考') !== -1;
+        && String((label || {}).textContent || '').indexOf('已思考') !== -1;
       if (done || waited > 4000) { global.__result.streamDone = !!done; cb(); return; }
     } else {
       // legacy 判据：回复文本进了气泡 innerHTML（桩限性：模板文本存 _html）
@@ -233,7 +233,7 @@ class StreamCardRuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(s["liveBlockCount"], 1, "最终消息应恰好收养一个思维流块")
         self.assertFalse(s["liveWaiting"], "收口后呼吸态未摘除（无缝接管失败）")
         self.assertFalse(s["skeletonLeft"], "收口后骨架占位线未清（无缝接管失败）")
-        self.assertIn("已深度思考（用时", s["label"], "收口标签未换耗时口径")  # [批29 演进]
+        self.assertIn("已思考（用时", s["label"], "收口标签未换耗时口径")  # [批34 演进]
         self.assertTrue(any("用户在打招呼" in ln for ln in s["lines"]),
                         "思考行未直出（前缀应剥除、文本应保留）")
         # 严格分流：正文只进气泡（innerHTML 模板），绝不进思维流块

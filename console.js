@@ -3757,6 +3757,50 @@ var qrcode = function() {
     // 🧠 标签行 + 灰色小号思考行直接外冒，纯静态无折叠无动画；流式态复用
     // 同一 DOM 形态（ensureThinkCard），最终/历史回放/刷新共用本构建器。
     // 全部 textContent 注入免 XSS；[思考]/[计划]/[行动] 前缀剥除不显示
+    // [批34] 轻量 Markdown 列表解析（老板令：思考面板要有条理）——只认
+    // 行首 "1. "/"- "/"* " 三形态；连续行聚合为 <ol>/<ul>，散行照旧
+    // .think-live-line 文本。textContent 全程注入，零 innerHTML 零 XSS。
+    var _MD_OL_RE = /^\s*(\d+)\.\s+/;
+    var _MD_UL_RE = /^\s*[-*]\s+/;
+
+    function appendThinkBodyLines(bodyEl, segs) {
+        var pendingList = null;   // 'ol' | 'ul' | null
+        var listEl = null;
+        segs.forEach(function (seg) {
+            var text = String(seg && seg.text != null ? seg.text : seg);
+            var olM = text.match(_MD_OL_RE);
+            var ulM = text.match(_MD_UL_RE);
+            if (olM) {
+                if (pendingList !== 'ol') {
+                    listEl = document.createElement('ol');
+                    listEl.className = 'think-live-list';
+                    bodyEl.appendChild(listEl);
+                    pendingList = 'ol';
+                }
+                var li = document.createElement('li');
+                li.textContent = text.replace(_MD_OL_RE, '');
+                listEl.appendChild(li);
+            } else if (ulM) {
+                if (pendingList !== 'ul') {
+                    listEl = document.createElement('ul');
+                    listEl.className = 'think-live-list';
+                    bodyEl.appendChild(listEl);
+                    pendingList = 'ul';
+                }
+                var li2 = document.createElement('li');
+                li2.textContent = text.replace(_MD_UL_RE, '');
+                listEl.appendChild(li2);
+            } else {
+                pendingList = null;
+                listEl = null;
+                const row = document.createElement('div');
+                row.className = 'think-live-line';
+                row.textContent = text;
+                bodyEl.appendChild(row);
+            }
+        });
+    }
+
     function buildThinkLiveBlock(thinkText) {
         // [批33 v3] DeepSeek 式胶囊折叠卡：胶囊头部（点击展开/收起）+
         // 极浅底内滚面板；纯文档流，展开把正文平滑下推。
@@ -3764,7 +3808,7 @@ var qrcode = function() {
         wrap.className = 'think-live think-live-collapsed';
         const label = document.createElement('div');
         label.className = 'think-live-label';
-        label.textContent = '🧠 已深度思考';
+        label.textContent = '🧠 已思考';
         const segs = splitThinkStageLines(thinkText);
         const body = document.createElement('div');
         body.className = 'think-live-body';
@@ -3774,12 +3818,7 @@ var qrcode = function() {
         });
         wrap.appendChild(label);
         wrap.appendChild(body);
-        segs.forEach(function (seg) {
-            const row = document.createElement('div');
-            row.className = 'think-live-line';
-            row.textContent = seg.text;
-            body.appendChild(row);
-        });
+        appendThinkBodyLines(body, segs);   // [批34] MD 列表渲染
         return wrap;
     }
 
@@ -5263,6 +5302,10 @@ var qrcode = function() {
         let answerAcc = '';
         let toolEl = null;
         let segRows = [];         // 思考行元素（按序号复用，文本变化才重写）
+        let _mdListCache = '';    // [批34] MD 列表脏检查缓存
+        function _mdListDirty(acc, segs) {
+            return acc !== _mdListCache;
+        }
         let reader = null;        // SSE reader/decoder/缓冲（pump 用，then 内赋值）
         let decoder = null;
         let buf = '';
@@ -5349,15 +5392,14 @@ var qrcode = function() {
             // 严格区分：本函数只吃 event: think（answer 走 ensureAnswerEl 通
             // 道，二者 DOM 互不沾——绝不把正文当思考，也绝不把思考当正文）
             const segs = splitThinkStageLines(thinkAcc);
-            while (segRows.length < segs.length) {
-                const row = document.createElement('div');
-                row.className = 'think-live-line';
-                thinkBodyEl.appendChild(row);
-                segRows.push(row);
+            // [批34] MD 列表渲染：整段重排（清空重建，textContent 注入）
+            if (segs.length !== segRows.length || _mdListDirty(thinkAcc, segs)) {
+                thinkBodyEl.innerHTML = '';
+                segRows = [];
+                appendThinkBodyLines(thinkBodyEl, segs);
+                segRows = segs.map(function () { return null; });   // 占位数组保长度
+                _mdListCache = thinkAcc;
             }
-            segs.forEach(function (seg, i) {
-                if (segRows[i].textContent !== seg.text) segRows[i].textContent = seg.text;
-            });
             // [批29] 预览行=最近完整句（有完整句取之，否则整段截断）
             var lastSeg = segs.length ? segs[segs.length - 1].text : '';
             if (lastSeg && lastSeg.length > 46) lastSeg = '…' + lastSeg.slice(-45);
@@ -5455,7 +5497,7 @@ var qrcode = function() {
                             secs = ((Date.now() - thinkStartTs) / 1000).toFixed(1);
                         }
                         finalizeThinkCard(parts.think,
-                            secs === null ? '🧠 思考过程' : '🧠 已深度思考（用时 ' + secs + ' 秒）');
+                            secs === null ? '🧠 思考过程' : '🧠 已思考（用时 ' + secs + ' 秒）');
                         adopted = thinkCard;
                         // 完成后自动收起（[批29] DeepSeek 口径：定稿后停留 1s 再
                         // 丝滑折叠——CSS max-height 过渡 320ms；标签保留可点击回看）

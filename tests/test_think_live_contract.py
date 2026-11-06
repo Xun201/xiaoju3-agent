@@ -33,7 +33,7 @@ class ThinkLiveBuilderDeepTests(unittest.TestCase):
         body = _extract_span(self.js, "function buildThinkLiveBlock",
                              "return wrap;")
         self.assertNotIn("innerHTML", body)
-        self.assertEqual(body.count("textContent ="), 2)  # [批33 v3 演进] 标签+行文本（预览行退役）
+        self.assertEqual(body.count("textContent ="), 1)  # [批34 演进] 标签（行文本移入 appendThinkBodyLines）
 
     def test_fallback_dark_block_intact(self):
         """深色降级块零回退：#1f2937/白字/13px/前 200 字/textContent。"""
