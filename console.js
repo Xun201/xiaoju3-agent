@@ -4107,15 +4107,19 @@ var qrcode = function() {
         setInterval(refresh, 30000);
     })();
 
-    // ==================== mesh 调度面板（M3 批41，2026-11-06）====================
-    // GET /api/mesh/tasks 15s 轮询：任务状态机全景 + 死信队列可视化 +
-    // GET /api/mesh/devices 能力视图（真板子/仿真节点统一展示）。
+    // ==================== Mesh 调度中心（M4 批43，2026-11-06 升级）====================
+    // 完整调度可视化：设备卡（负载/声誉/能力键）+ 任务三段（排队/执行/
+    // 死信）+ 手动派发测试任务（一键验证 PC→香橙派物理链路）。
+    // 数据源：GET /api/mesh/devices（能力视图）+ GET /api/mesh/tasks。
     (function initMeshPanel() {
         const host = document.getElementById('mesh-panel');
-        if (!host) return;   // 容器在 index.html（设备卡下方）
+        if (!host) return;
 
         const STATUS_ZH = { queued: '排队', dispatched: '已派发',
                             done: '完成', dead: '死信' };
+        const CAP_ZH = { 'sensor.poll': '传感器', 'timer.cron': '定时',
+                         'notify.push': '推送', 'io.gpio': 'GPIO',
+                         'tts.local': '本地TTS', 'asr.embedded': '语音识别' };
 
         function esc(s) {
             return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({
@@ -4123,13 +4127,51 @@ var qrcode = function() {
             }[c]));
         }
 
+        let lastDevices = [];
+
+        function renderDevices(devs) {
+            if (!Array.isArray(devs)) return '';
+            lastDevices = devs;
+            // PC 主控卡（恒在——仲裁器留 L2 本地）
+            let html = '<div style="display:flex;gap:8px;flex-wrap:wrap;'
+                + 'margin-bottom:8px">'
+                + '<div style="flex:1;min-width:150px;padding:8px 10px;'
+                + 'border:1px solid #e2e8f0;border-radius:8px;background:'
+                + '#f8fafc;font-size:11.5px;line-height:1.7">'
+                + '<b>🖥️ PC 主控 (L2)</b><br>负载 -- · 声誉 1.00<br>'
+                + '<span style="color:#64748b">重推理/工具链 · 本地留守</span>'
+                + '</div>';
+            devs.forEach(d => {
+                const dot = d.online ? '🟢' : '⚫';
+                const rep = typeof d.reputation === 'number'
+                    ? d.reputation.toFixed(2) : '--';
+                const load = d.res && d.res.load1 != null
+                    ? '负载 ' + d.res.load1 : '负载 --';
+                const mem = d.res && d.res.mem_free_mb != null
+                    ? ' · 内存 ' + Math.round(d.res.mem_free_mb / 1024 * 10) / 10 + 'G' : '';
+                const caps = (d.caps_effective || []).map(c =>
+                    CAP_ZH[c] || c).join('·') || '（无可用能力）';
+                html += '<div style="flex:1;min-width:150px;padding:8px 10px;'
+                    + 'border:1px solid ' + (d.online ? '#bbf7d0' : '#e5e7eb')
+                    + ';border-radius:8px;background:'
+                    + (d.online ? '#f0fdf4' : '#fafafa')
+                    + ';font-size:11.5px;line-height:1.7">'
+                    + dot + ' <b>' + esc(d.device) + ' (' + esc(d.level)
+                    + ')</b><br>' + load + mem + ' · 声誉 ' + rep + '<br>'
+                    + '<span style="color:#64748b">' + caps + '</span>'
+                    + '</div>';
+            });
+            html += '</div>';
+            return html;
+        }
+
         function renderTasks(d) {
-            if (!d || !Array.isArray(d.tasks)) return;
+            if (!d || !Array.isArray(d.tasks)) return '';
             const dead = d.dead_letters || [];
             const counts = { queued: 0, dispatched: 0, done: 0, dead: 0 };
             d.tasks.forEach(t => { if (counts[t.status] != null) counts[t.status]++; });
-            let html = '<div style="display:flex;gap:8px;flex-wrap:wrap;'
-                + 'margin-bottom:6px;font-size:12px">'
+            let html = '<div style="display:flex;gap:6px;flex-wrap:wrap;'
+                + 'align-items:center;margin-bottom:6px;font-size:12px">'
                 + ['queued', 'dispatched', 'done', 'dead'].map(s =>
                     '<span style="padding:2px 10px;border-radius:999px;'
                     + (s === 'dead' && counts[s] > 0
@@ -4137,12 +4179,16 @@ var qrcode = function() {
                         : s === 'done' ? 'background:#dcfce7;color:#16a34a'
                         : 'background:#f1f5f9;color:#64748b') + '">'
                     + (STATUS_ZH[s] || s) + ' ' + counts[s] + '</span>').join('')
+                + '<button id="mesh-test-btn" style="margin-left:auto;'
+                + 'padding:3px 12px;border:1px solid #2563eb;border-radius:'
+                + '999px;background:#2563eb;color:#fff;font-size:11.5px;'
+                + 'cursor:pointer">⚡ 派发测试任务</button>'
                 + '</div>';
             const recent = d.tasks.slice(-8).reverse();
             html += '<div style="font-size:11.5px;line-height:1.8">';
             if (recent.length === 0) {
                 html += '<div style="color:#9ca3af">暂无 mesh 任务'
-                    + '（香橙派等 L0 设备的任务会出现在这里）</div>';
+                    + '——点右上按钮给香橙派发一个测试推送试试</div>';
             }
             recent.forEach(t => {
                 const dot = t.status === 'dead' ? '🔴'
@@ -4161,20 +4207,58 @@ var qrcode = function() {
                     + 'border:1px solid #fecaca;border-radius:8px;'
                     + 'background:#fef2f2;font-size:11.5px">'
                     + '<b style="color:#dc2626">☠️ 死信队列（'
-                    + dead.length + ' 条）</b>——重派 2 次仍失败的任务，'
-                    + '需要人工关注：<br>'
+                    + dead.length + ' 条）</b>——重派 2 次仍失败，'
+                    + '需人工关注：<br>'
                     + dead.slice(-3).map(t => '· ' + esc(t.cap) + ' → '
                         + esc(t.assigned || '?')).join('<br>')
                     + '</div>';
             }
-            host.innerHTML = html;
+            return html;
         }
 
+        function bindTestBtn() {
+            const btn = document.getElementById('mesh-test-btn');
+            if (!btn) return;
+            btn.addEventListener('click', function () {
+                btn.disabled = true;
+                btn.textContent = '派发中…';
+                fetch('/api/mesh/dispatch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        cap: 'notify.push',
+                        payload: { text: '🧪 调度中心手动测试任务 '
+                            + new Date().toLocaleTimeString() },
+                        idempotency_key: 'ui-test-' + Date.now()
+                    })
+                }).then(r => r.json()).then(d => {
+                    const st = d && d.data && d.data.status;
+                    showToast(st === 'dispatched'
+                        ? '✅ 测试任务已派发给 ' + (d.data.assigned || '?')
+                          + '——等设备下轮心跳取走执行'
+                        : '任务入队（暂无在线设备，等设备上线自动派发）');
+                    setTimeout(refresh, 800);
+                }).catch(() => showToast('❌ 派发失败：服务不可达'))
+                  .finally(() => {
+                    btn.disabled = false;
+                    btn.textContent = '⚡ 派发测试任务';
+                });
+            });
+        }
+
+        let lastTasks = null;
+
         function refresh() {
-            fetch('/api/mesh/tasks')
-                .then(r => r.json())
-                .then(d => renderTasks(d && d.data))
-                .catch(() => {});
+            Promise.all([
+                fetch('/api/mesh/devices').then(r => r.json()).catch(() => null),
+                fetch('/api/mesh/tasks').then(r => r.json()).catch(() => null)
+            ]).then(([dv, tk]) => {
+                const devHtml = renderDevices(dv && dv.data
+                    && dv.data.devices);
+                const taskHtml = renderTasks(tk && tk.data);
+                host.innerHTML = devHtml + taskHtml;
+                bindTestBtn();
+            });
         }
         refresh();
         setInterval(refresh, 15000);
