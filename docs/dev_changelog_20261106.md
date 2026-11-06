@@ -65,3 +65,12 @@
   - `mesh/l0_agent.py`：香橙派代理（零 pip 依赖）——注册+30s 心跳+断网指数退避（30→300s）+full_sync 自愈。
   - `tests/test_mesh_m1.py` 12 用例；全仓 3593 绿（此前 1 failed 复跑两次零复现=环境抖动）。
 - 发版：三包 vc63 三道闸 PASS；PYZ webview 42+八域包 8/8+mesh_registry ✓；**真机 mesh/devices 端点 200 验证过**；门禁 [PASS] v2.4.8 全机唯一；生产已拉起。
+
+## 批 40【21:55】v2.4.9 M2 肌肉期：四因子仲裁器+任务分流+死信队列（c8b0370+热修b）
+
+- **mesh_scheduler.py**：四因子打分仲裁（score = res_score × reputation × affinity；能力匹配=硬门槛出局）——公式锁死三因子拒绝炼丹。任务状态机 queued→dispatched→done/dead：deadline 惰性回收（心跳触发零定时器）、重派上限 2 次防雪崩、死信队列绝不丢任务、幂等键防重复下发、声誉升降 clamp 0.5~1.2、亲和性 +10% 加成。
+- **任务通道**：POST /api/mesh/dispatch + /api/mesh/task/report + GET /api/mesh/tasks（死信可视化）；心跳响应携带 pending_tasks——心跳=天然任务拉取通道（零新协议）。
+- **执行器**：l0_agent 支持 notify.push/timer.cron/io.gpio；mock_l0.py（--once 单轮）——香橙派没上电也能端到端测试。
+- **香橙派接入指南**：docs/香橙派mesh接入指南.md（三步入网+systemd 常驻+curl 实测+故障排查）。
+- **frozen 环境排障**（真机 500 根治）：mesh 模块 __file__ 锚在 PyInstaller 下指向不存在的 _internal/agent_state → _agent_state_anchor() 三级兼容链（env→xiaoju3 模块属性→__file__）；spec 显式列 mesh 两模块。真机端到端终验通过（done+声誉 1.02）。
+- 测试：M2 13 用例（端到端/硬门槛/资源择优/亲和/幂等/deadline/死信/声誉/冒领拒/端点锚）；全仓 3606 绿；三包 vc64 三道闸 PASS；门禁 [PASS] v2.4.9 全机唯一。
