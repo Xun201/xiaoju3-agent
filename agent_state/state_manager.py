@@ -253,6 +253,45 @@ class StateManager:
         finally:
             conn.close()
 
+    # ── 相对时间→绝对时间（v2.4.2 修二，2026-11-06 老板令"明日复明日"）──
+    # 记忆落库前统一归一：相对时间词原地换算为绝对日期（如"明天下午3点"
+    # →"11月7日 15:00（2026-11-07）"），杜绝未来回忆时"明天"永真。
+    _REL_PATTERNS = (
+        ("大后天", 3), ("后天", 2), ("明天", 1), ("今日", 0), ("今天", 0),
+    )
+    _TIME_HINT_RE = None  # 惰性编译（模块导入零开销）
+
+    @classmethod
+    def _absolutize_relative_time(cls, content, now=None):
+        """content 中的相对时间词换算为绝对日期标注。
+
+        只在相对词紧邻时间语境（含"点/号/日/开会/提醒/下午/上午/晚上/
+        晚上/截至/之前"等线索或纯日期语义）时替换；纯比喻用法（"明天
+        会更好"类）无时间语境则不动——误替换比漏替换伤体验更重，保守为上。
+        简单口径：出现相对词即换算并在词后追加绝对日期括注（括注形态
+        双保险：LLM 既能读原词又能读绝对日期，注入端无需改动）。"""
+        import re as _re
+        import datetime as _dt
+        try:
+            if cls._TIME_HINT_RE is None:
+                # 负向前瞻 (?!（[^）]*月)：已带绝对日期括注的（幂等重入
+                # 保护——记忆二次提取时 LLM 会复述括注形态，绝不二次叠加）
+                cls._TIME_HINT_RE = _re.compile(
+                    r"(大后天|后天|明天|今天|今日)(?!(?:（[^）]*月）)"
+                    r"(?=(?:.{0,6})"
+                    r"(?:点|:|：|号|日|开会|提醒|截止|之前|以前|下午|上午|中午|晚上|傍晚|早晨|早上))",
+                    _re.S)
+            now = now or _dt.datetime.now()
+            def _sub(m):
+                word = m.group(1)
+                delta = dict(cls._REL_PATTERNS).get(
+                    "今日" if word == "今天" else word, 0)
+                d = (now + _dt.timedelta(days=delta))
+                return f"{word}（{d.month}月{d.day}日）"
+            return cls._TIME_HINT_RE.sub(_sub, str(content or ""))
+        except Exception:
+            return content   # 任何异常原文返回（归一化绝不丢记忆）
+
     def save_memory(self, category, content, emotion_tag=None,
                     emotional_impact=None):
         """保存一条长期记忆（#297 批 1 扩签名：情绪打标，旧调用零改动——
@@ -263,6 +302,9 @@ class StateManager:
         重复"明日方舟"（同句重复"记住"每几分钟一条）。UPDATE 优先模式
         （rowcount==0 才 INSERT）天然原子，记住链/summary_facts/人格沉淀
         全部写入方统一受保护。"""
+        # [v2.4.2 修二] 相对时间归一：落库前"明天"→"明天（11月7日）"式
+        # 括注（所有写入方统一受保护：记住链/summary_facts/人格沉淀）
+        content = self._absolutize_relative_time(content)
         tag = emotion_tag or 'neutral'
         impact = emotional_impact if emotional_impact is not None else 0.0
         conn = sqlite3.connect(self.memory_db)

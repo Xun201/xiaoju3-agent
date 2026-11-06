@@ -5410,6 +5410,14 @@ var qrcode = function() {
                 toolEl.querySelector('.tool-live-line').textContent =
                     '正在执行：' + (data.name || '未知工具');
             } else if (etype === 'answer') {
+                // [v2.4.2 修一兜底] 首个 answer 帧到达而思考卡从未建立
+                // （后端路径漏 think 帧时）——建占位卡保住"每条回复都有
+                // 思维链"的一致阅读体验；后端 done 收口会按最终 reply 重构。
+                if (!thinkCard && thinkStartTs === null) {
+                    ensureThinkCard();
+                    const st = thinkCard && thinkCard.querySelector('.think-live-label');
+                    if (st) st.textContent = '🧠 思考中…';
+                }
                 ensureAnswerEl();
                 answerAcc += (data.delta || '');
                 answerEl.querySelector('.bubble-content').textContent = answerAcc;

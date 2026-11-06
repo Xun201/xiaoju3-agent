@@ -2395,7 +2395,11 @@ def console_cloud_chat(message, history=None, on_event=None):
         return None   # 思考有货正文空=生成失败，不产半截卡（R1 守门同口径）
     if r_chunks:
         return '<think>' + "".join(r_chunks).strip() + '</think>' + body
-    return body
+    # [v2.4.2 修一] 无 reasoning 的裸正文也包占位思考卡——对齐同步链
+    # _seal_bare_cot"全对话强制思维卡"口径（2026-10-01 用户拍板）：云端
+    # 直答闲聊此前返回裸 body，done 帧无 <think> → 前端不建卡（老板真机
+    # 实锤"云端回复无已深度思考卡"）。占位文案复用闲聊占位符口径。
+    return ('<think>[思考] 我想了想，直接回应主人。</think>' + body)
 
 
 def _stock_screen_result_for(channel):

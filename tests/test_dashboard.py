@@ -3346,15 +3346,17 @@ class ConsoleCloudChatStreamUnitTests(unittest.TestCase):
                     "你好", on_event=lambda ev: captured.append(ev))
                 model = mr.post.call_args.kwargs["json"]["model"]
         self.assertEqual(model, "deepseek-chat")
-        self.assertEqual(out, "嗯")   # 无思考 → 裸正文，零 <think> 包装
+        # [v2.4.2 演进] 无思考也包占位卡（强制思维卡口径统一）
+        self.assertEqual(out, '<think>[思考] 我想了想，直接回应主人。</think>嗯')
 
     def test_plain_body_when_no_reasoning(self):
         out, captured, _ = self._call([
             '{"choices":[{"delta":{"content":"直答"}}]}',
             '[DONE]',
         ])
-        self.assertEqual(out, "直答")
-        self.assertNotIn("<think>", out)
+        # [v2.4.2 演进] 裸正文现也包占位思考卡（云端直答对齐 _seal_bare_cot
+        # 强制思维卡口径——老板实锤"云端回复无思考卡"）
+        self.assertEqual(out, '<think>[思考] 我想了想，直接回应主人。</think>直答')
         self.assertEqual([ev["type"] for ev in captured], ["answer"])
 
     def test_failure_returns_none(self):
