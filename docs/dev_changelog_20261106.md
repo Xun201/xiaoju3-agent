@@ -109,3 +109,8 @@
 - 权限全面身份化：称呼链/防伪门先解析身份ID 再判定；访客 display_name 强制 [访客-xxx]（模型侧彻底隔离）。
 - 称呼定死"用户XUN"（弃旧称）；System Prompt if/else 硬注入（creator→请称呼为用户XUN / guest→严禁使用+称朋友）。
 - 测试 8 用例+隔离修复 2 处（identity tearDown 清 env / waker E2 显式补键）。全仓 3620 绿。
+
+## 批 46【23:58】v2.5.1 发版：身份ID 体系上真机
+
+- spec 补 identity_manager；三包 vc66；PYZ 3/3 模块；门禁 [PASS] 全机唯一。
+- 验收清单已呈（主号"用户XUN"待遇/小号强制[访客]）。
