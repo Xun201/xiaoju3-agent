@@ -1220,6 +1220,51 @@ def api_mesh_devices():
         return jsonify({"code": 500, "error": str(e)}), 500
 
 
+@app.route('/api/mesh/dispatch', methods=['POST'])
+def api_mesh_dispatch():
+    """任务下发（M2）：入队+即时仲裁——幂等键防重复下发。"""
+    try:
+        payload = request.get_json(force=True, silent=True) or {}
+        from agent_state import mesh_scheduler as _sched
+        ok, task, created = _sched.submit(
+            cap=payload.get("cap"),
+            payload=payload.get("payload") or {},
+            idempotency_key=payload.get("idempotency_key"),
+            deadline=payload.get("deadline_s"),
+            meta=payload.get("meta") or {})
+        return jsonify({"code": 200, "data": task,
+                        "created": created})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
+@app.route('/api/mesh/task/report', methods=['POST'])
+def api_mesh_task_report():
+    """设备任务回报（M2）：done/失败重派/死信+声誉升降。"""
+    try:
+        payload = request.get_json(force=True, silent=True) or {}
+        from agent_state import mesh_scheduler as _sched
+        ok, msg = _sched.report(
+            task_id=payload.get("task_id"),
+            device=payload.get("device"),
+            ok=bool(payload.get("ok")),
+            result=payload.get("result") or {})
+        _code = 200 if ok else 400
+        return jsonify({"code": _code, "msg": msg}), _code
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
+@app.route('/api/mesh/tasks')
+def api_mesh_tasks():
+    """任务全景（M2）：状态机可视化+死信队列。"""
+    try:
+        from agent_state import mesh_scheduler as _sched
+        return jsonify({"code": 200, "data": _sched.task_view()})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
 @app.route('/api/mesh/verify', methods=['POST'])
 def api_mesh_verify():
     """认证级能力验证（M1 预留）：PC 探针验证通过后 pending→verified。"""
@@ -1273,6 +1318,14 @@ def api_l0_heartbeat():
         os.replace(tmp, L0_HEARTBEAT_FILE)
         resp = {"code": 200, "msg": "主控听见了"}
         resp.update(_mesh_hint)   # [M1] caps_hash 不一致时 full_sync=True
+        # [M2 批40] 心跳=任务拉取通道：受派任务随心跳下发（零新协议）
+        try:
+            from agent_state import mesh_scheduler as _sched
+            _pending = _sched.pending_for(device)
+            if _pending:
+                resp["pending_tasks"] = _pending
+        except Exception as _sched_e:
+            print(f"[mesh] 心跳取任务异常（不影响心跳）: {_sched_e}")
         return jsonify(resp)
     except Exception as e:
         return jsonify({"code": 500, "error": str(e)}), 500

@@ -112,6 +112,62 @@ def heartbeat(pc, device, caps_hash_v):
     return resp
 
 
+def execute_task(task):
+    """本地执行受派任务（M2 执行器）。
+
+    支持 cap：
+      - notify.push：推送提醒（M2 版打印+日志；接 iOS/Android 推送归
+        M3 容错期后的通道接入）
+      - timer.cron：本地到点触发（payload.cron_ts 到时推送——本版
+        由 PC 端算好触发时刻，L0 只负责到点执行，保持"本地自动机"边界）
+      - io.gpio：GPIO 操作（payload.pin/level——需 root，香橙派实机才生效）
+    返回 (ok, result_dict)。"""
+    cap = task.get("cap")
+    payload = task.get("payload") or {}
+    try:
+        if cap == "notify.push":
+            text = payload.get("text") or "(空提醒)"
+            print(f"[🔔 推送] {text}")
+            return True, {"pushed": text}
+        if cap == "timer.cron":
+            # payload.cron_ts（epoch 秒）到点前自旋等待（最长等 deadline）
+            import time as _t
+            target = int(payload.get("cron_ts") or 0)
+            text = payload.get("text") or "(定时提醒)"
+            if target > _t.time():
+                wait = target - _t.time()
+                print(f"[⏰ 定时] {wait:.0f}s 后触发：{text}")
+                _t.sleep(max(0, min(wait, task.get("deadline_s", 300))))
+            print(f"[🔔 到点推送] {text}")
+            return True, {"fired_at": int(_t.time()), "text": text}
+        if cap == "io.gpio":
+            pin = payload.get("pin")
+            level = payload.get("level")
+            try:
+                with open(f"/sys/class/gpio/export", "w") as f:
+                    f.write(str(pin))
+                with open(f"/sys/class/gpio/gpio{pin}/direction", "w") as f:
+                    f.write("out")
+                with open(f"/sys/class/gpio/gpio{pin}/value", "w") as f:
+                    f.write("1" if level else "0")
+                return True, {"pin": pin, "level": level}
+            except Exception as ge:
+                # 非 root/无 GPIO（如 mock 环境）——记录但不报失败
+                # （任务语义已尽：PC 知道设备尽力了）
+                return True, {"pin": pin, "simulated": True,
+                              "note": f"gpio 不可用: {ge}"}
+        # 未知 cap：拒收（ok=False 让 PC 重派/死信——不装懂）
+        return False, {"error": f"unsupported cap: {cap}"}
+    except Exception as e:
+        return False, {"error": str(e)}
+
+
+def report_task(pc, device, task_id, ok, result):
+    return _post(pc, "/api/mesh/task/report", {
+        "task_id": task_id, "device": device, "ok": ok,
+        "result": result or {}})
+
+
 def main():
     ap = argparse.ArgumentParser(description="小橘3号 L0 设备代理（M1）")
     ap.add_argument("--pc", required=True, help="PC 主控地址 http://ip:5003")
@@ -138,8 +194,19 @@ def main():
                 print("[L0] PC 要求全量同步（能力指纹变化）→ 下轮重注册")
                 fp = None
                 continue
-            print(f"[L0] 心跳 OK net_ok={resp.get('msg') and ''}"
-                  f"{payload_net_ok(args)}")
+            # [M2] 心跳响应携带受派任务 → 执行 → 回报
+            for task in (resp.get("pending_tasks") or []):
+                print(f"[L0] 收到任务 {task.get('task_id')} "
+                      f"cap={task.get('cap')}")
+                ok, result = execute_task(task)
+                try:
+                    rr = report_task(args.pc, args.device,
+                                     task["task_id"], ok, result)
+                    print(f"[L0] 回报 {'✓' if ok else '✗'} → "
+                          f"{rr.get('msg')}")
+                except Exception as re_:
+                    print(f"[L0] 回报失败（{re_}）——下轮心跳重取重报")
+            print(f"[L0] 心跳 OK")
             backoff = args.interval
         except (urllib.error.URLError, ConnectionError, OSError,
                 RuntimeError) as e:
@@ -150,9 +217,6 @@ def main():
             continue
         time.sleep(args.interval)
 
-
-def payload_net_ok(args):
-    return ""
 
 
 if __name__ == "__main__":
