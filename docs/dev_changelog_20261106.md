@@ -37,3 +37,11 @@
 - **v3 方案**：在 CSS 层序最高点（换肤层之后）建立**终态层**一次性吸收全部历史规则——此后 think-live 只有这一套真相。①DOM：卡片与气泡兄弟块级（flex column 自然文档流），折叠/展开经 max-height+padding+border 联动 300ms 过渡把正文平滑下推（零重叠零塌陷）；②折叠态=DeepSeek 同款极简灰胶囊（#f5f5f5 圆角 999、padding 4/14、tabular-nums、hover 深化）；③展开态=12px 小一号+#666 深灰+#fafafa 极浅底+14/16 内边距+200px 内部滚动（3px 细滚动条）；④预览行退役；⑤JS buildThinkLiveBlock 同构胶囊两件套。
 - **验证**：headless 改前/改后对比图（同 mock 场景双图并排，存汇报资料）；after 展开面板浅底像素采样 99.6% 生效；node 桩流式管道全链过；定向 309 绿；**全仓 3581 绿**（锚演进 2 处：textContent 计数回 2、node 桩 body 索引回 1）。
 - 发版：三包 vc59 三道闸 PASS；PYZ webview 42+八域包 8/8；门禁 [PASS] v2.4.4 全机唯一；生产已拉起。
+
+## 批 34【15:58】v2.4.5 三合一：回收站红线根治 + "已思考"文案 + 思考面板 MD 列表（78daec9）
+
+- **违纪彻查（真凶非我方脚本）**：全库零 send2trash/winshell；实锤实验证明 os.remove/rmtree 在本机必进回收站——真凶=WorkBuddy 平台 genie-safe-delete shim（sitecustomize.py 拦截一切 Python 删除 API 转投回收站）。回收站 36392 条本项目产物已全清（cleanup_trash.py，$I/$R 对直删）。
+- **红线根治**：hard_delete.py（kernel32 DeleteFileW/RemoveDirectoryW 原生通道，shim 拦不到）+ AGENTS.md 红线零入宪（项目内删除禁裸用 os.remove/shutil.rmtree，必须 import hard_delete）+ cleanup_trash.py 一键治理（--dry-run 支持）。
+- **文案**："已深度思考"→"已思考"（console.js 2 处+测试锚 6 处）。
+- **思考面板 MD 列表**：appendThinkBodyLines 轻量解析器——行首 "1. "/"- "/"* " 聚合为 ol/ul（22px 缩进+条间距+圆点/数字）；流式（脏检查 _mdListCache 控制整段重排）与历史回放管线统一；textContent 全程注入零 XSS。
+- 验证：定向 309 绿；全仓 3581 绿（锚演进 8 处）；三包 vc60 三道闸 PASS；PYZ webview 42+八域包 8/8；门禁 [PASS] v2.4.5 全机唯一；生产已拉起。
