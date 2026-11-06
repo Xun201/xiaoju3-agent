@@ -1183,12 +1183,79 @@ def index():
 L0_HEARTBEAT_FILE = os.path.join(AGENT_STATE_DIR, "l0_heartbeat.json")
 
 
+# ══════════ M1 脊柱期（批39，2026-11-06 大当家批复开工）══════════
+# 《多端能力协商与设备级调度架构设计草案》M1 落地：注册/心跳能力位/
+# 能力视图三端点。协议细节与白名单见 agent_state/mesh_registry.py。
+@app.route('/api/mesh/register', methods=['POST'])
+def api_mesh_register():
+    """设备能力注册（M1）：caps 白名单过滤 + res 余量 + TTL + 自治边界。
+
+    响应含 rejected_caps（野键回显——设备能感知哪些键没被接受）与
+    trust 分级（tts.local/asr.embedded=pending，探针验证后 verified）。"""
+    try:
+        payload = request.get_json(force=True, silent=True) or {}
+        from agent_state import mesh_registry as _mesh
+        ok, out = _mesh.register(
+            device=payload.get("device"),
+            caps=payload.get("caps") or [],
+            res=payload.get("res") or {},
+            ttl=payload.get("ttl"),
+            autonomy=payload.get("autonomy") or "local_automaton",
+            level=payload.get("level") or "L0",
+            meta=payload.get("meta") or {})
+        if not ok:
+            return jsonify({"code": 400, "error": out}), 400
+        return jsonify({"code": 200, "data": out})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
+@app.route('/api/mesh/devices')
+def api_mesh_devices():
+    """能力视图（M1）：注册表×在线判定合并——M2 仲裁器数据源。"""
+    try:
+        from agent_state import mesh_registry as _mesh
+        return jsonify({"code": 200, "data": _mesh.capability_view()})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
+@app.route('/api/mesh/verify', methods=['POST'])
+def api_mesh_verify():
+    """认证级能力验证（M1 预留）：PC 探针验证通过后 pending→verified。"""
+    try:
+        payload = request.get_json(force=True, silent=True) or {}
+        from agent_state import mesh_registry as _mesh
+        ok, msg = _mesh.verify_capability(payload.get("device"),
+                                          payload.get("cap"))
+        code = 200 if ok else 400
+        return jsonify({"code": code, "msg": msg}), code
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
 @app.route('/api/l0/heartbeat', methods=['POST'])
 def api_l0_heartbeat():
     try:
         import json as _json
         payload = request.get_json(force=True, silent=True) or {}
         device = str(payload.get("device") or "unknown")[:64]
+        # [M1 批39] 注册表续约：指纹一致只续 last_seen+res（省流）；
+        # 不一致回 full_sync 指令，设备下次心跳带全量重注册。
+        _mesh_hint = {}
+        try:
+            from agent_state import mesh_registry as _mesh
+            _ok, _hint = _mesh.touch(
+                device,
+                fingerprint=payload.get("caps_hash"),
+                res=payload.get("res"))
+            if not _ok:
+                return jsonify({"code": 404, "error": "未注册",
+                                "hint": "register_first"})
+            if isinstance(_hint, dict):
+                _mesh_hint = _hint   # {mismatch, full_sync} 并入响应
+        except Exception as _mesh_e:
+            print(f"[mesh] 心跳续约异常（不影响旧链路）: {_mesh_e}")
         try:
             with open(L0_HEARTBEAT_FILE, encoding="utf-8") as f:
                 records = _json.load(f)
@@ -1204,7 +1271,9 @@ def api_l0_heartbeat():
         with open(tmp, "w", encoding="utf-8") as f:
             _json.dump(records, f, ensure_ascii=False, indent=1)
         os.replace(tmp, L0_HEARTBEAT_FILE)
-        return jsonify({"code": 200, "msg": "主控听见了"})
+        resp = {"code": 200, "msg": "主控听见了"}
+        resp.update(_mesh_hint)   # [M1] caps_hash 不一致时 full_sync=True
+        return jsonify(resp)
     except Exception as e:
         return jsonify({"code": 500, "error": str(e)}), 500
 

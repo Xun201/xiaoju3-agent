@@ -1,0 +1,208 @@
+# -*- coding: utf-8 -*-
+"""device_mesh 注册表（M1 脊柱期，2026-11-06 批39 老板批复开工）。
+
+《多端能力协商与设备级调度架构设计草案》M1 落地——设备能力注册表：
+  - 存储：agent_state/device_mesh.json（原子写，tmp+os.replace）
+  - 能力白名单：6 键初始集（大当家拍板，严禁野键泛滥）
+  - 信任分级：self 自报级（传感器等，自报即信）/ pending→verified
+    认证级（未来 llm.local 等，PC 下发探针验证才进表——防低配设备吹牛）
+  - TTL：注册声明 TTL，过期=能力过期（心跳只续 last_seen 不自动续能力）
+  - 能力指纹：caps_hash——心跳携带，指纹变化才重传全量（省流）
+  - 自治边界：autonomy="local_automaton"（大当家拍板：PC 关机时允许
+    极轻量本地规则如温度蜂鸣/继电器；严禁断网态调用大模型/生成新复杂任务）
+
+M2 仲裁器消费本表做四因子打分（能力匹配×资源余量×声誉×亲和性）。
+"""
+import hashlib
+import json
+import os
+import threading
+import time
+
+# ── 大当家拍板的 6 键初始集（严禁野键泛滥；新硬件须经审批加键）──
+MESH_CAP_ALLOWLIST = (
+    "sensor.poll",    # 传感器轮询（自报级）
+    "timer.cron",     # 定时任务（自报级）
+    "notify.push",    # 消息推送（自报级）
+    "io.gpio",        # GPIO 继电器/蜂鸣（自报级）
+    "tts.local",      # 本地 TTS（认证级：PC 探针验证延迟/音质）
+    "asr.embedded",   # 嵌入式 ASR（认证级：PC 探针验证准确率）
+)
+
+# 认证级能力键（注册时信任=pending，需 PC 下发探针验证后才 verified）
+MESH_CAP_VERIFIED_REQUIRED = ("tts.local", "asr.embedded")
+
+# 自治模式档位（大当家 2026-11-06 拍板边界）
+MESH_AUTONOMY_LEVELS = ("none", "local_automaton")
+
+MESH_REGISTRY_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "device_mesh.json")
+
+_LOCK = threading.Lock()
+_DEFAULT_TTL = 86400   # 能力声明默认 24h（过期须重注册，防陈旧能力）
+
+
+def caps_hash(caps, res=None):
+    """能力指纹：caps 排序 + res 归一 → sha1 前 12 位。
+
+    心跳携带指纹，与注册表比对——一致则只续 last_seen（零全量重传），
+    不一致才要求设备重传全量（省流，30s 心跳不浪费带宽）。"""
+    norm = json.dumps({"caps": sorted(caps or []),
+                       "res": res or {}}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(norm.encode("utf-8")).hexdigest()[:12]
+
+
+def _now():
+    return int(time.time())
+
+
+def load_registry():
+    """读注册表（损坏/缺失返回空表）。"""
+    try:
+        with open(MESH_REGISTRY_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_registry(registry):
+    """原子写注册表（tmp+replace，防半写损坏）。"""
+    tmp = MESH_REGISTRY_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(registry, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, MESH_REGISTRY_FILE)
+
+
+def register(device, caps, res=None, ttl=None, autonomy="local_automaton",
+             level="L0", meta=None):
+    """设备注册/更新（POST /api/mesh/register 落点）。
+
+    返回 (ok, entry_or_error)：
+      - 野键过滤：非白名单键直接拒（rejected_caps 回传让设备知道）
+      - 信任分级：tts.local/asr.embedded → trust=pending（探针验证前
+        仲裁器不给派认证级任务）；其余 → trust=self
+      - autonomy 只认 local_automaton/none（边界白名单，防设备自报
+        “全自治”越权——大当家红线：断网态严禁大模型）
+    """
+    device = str(device or "").strip()[:64]
+    if not device:
+        return False, "device 不能为空"
+    caps_in = caps if isinstance(caps, list) else []
+    # 野键过滤（保留下次审批空间：拒绝即拒绝，不静默丢弃——设备能感知）
+    rejected = [c for c in caps_in if c not in MESH_CAP_ALLOWLIST]
+    clean_caps = [c for c in caps_in if c in MESH_CAP_ALLOWLIST]
+    if autonomy not in MESH_AUTONOMY_LEVELS:
+        return False, f"autonomy 非法（仅 {MESH_AUTONOMY_LEVELS}）"
+    res = res if isinstance(res, dict) else {}
+    # res 白名单归一（只收数值型余量键，防任意结构注入）
+    res_clean = {}
+    for k in ("cpu_idle", "mem_free_mb", "disk_free_mb", "battery_pct",
+              "load1"):
+        v = res.get(k)
+        if isinstance(v, (int, float)) and 0 <= v < 1e9:
+            res_clean[k] = round(float(v), 2)
+    now = _now()
+    entry = {
+        "device": device,
+        "level": str(level or "L0")[:4],
+        "caps": clean_caps,
+        "rejected_caps": rejected,
+        # 认证级键信任挂 pending（探针验证升级 verified）
+        "trust": {c: ("pending" if c in MESH_CAP_VERIFIED_REQUIRED else "self")
+                  for c in clean_caps},
+        "res": res_clean,
+        "caps_hash": caps_hash(clean_caps, res_clean),
+        "autonomy": autonomy,
+        "meta": meta if isinstance(meta, dict) else {},
+        "registered_at": now,
+        "caps_expire_at": now + int(ttl or _DEFAULT_TTL),
+        "last_seen": now,
+    }
+    with _LOCK:
+        reg = load_registry()
+        # 保留声誉分（M2 用；重注册不清零——声誉跨会话累积）
+        old = reg.get(device) or {}
+        entry["reputation"] = old.get("reputation", 1.0)
+        reg[device] = entry
+        save_registry(reg)
+    return True, entry
+
+
+def touch(device, fingerprint=None, res=None):
+    """心跳续约（/api/l0/heartbeat 扩展路径）。
+
+    指纹一致 → 只续 last_seen + res 余量（省流）；不一致 → 返回
+    mismatch=True 让端点回传 full_sync 指令，设备下次心跳带全量。"""
+    device = str(device or "").strip()[:64]
+    now = _now()
+    with _LOCK:
+        reg = load_registry()
+        entry = reg.get(device)
+        if not entry:
+            return False, "未注册（先 POST /api/mesh/register）"
+        entry["last_seen"] = now
+        if isinstance(res, dict):
+            for k in ("cpu_idle", "mem_free_mb", "disk_free_mb",
+                      "battery_pct", "load1"):
+                v = res.get(k)
+                if isinstance(v, (int, float)) and 0 <= v < 1e9:
+                    entry["res"][k] = round(float(v), 2)
+        mismatch = (fingerprint is not None
+                    and fingerprint != entry.get("caps_hash"))
+        reg[device] = entry
+        save_registry(reg)
+    return True, {"mismatch": mismatch, "full_sync": mismatch}
+
+
+def capability_view(online_window=90):
+    """能力视图（GET /api/mesh/devices + M2 仲裁器数据源）。
+
+    合并注册表与在线判定：
+      online   = last_seen 距今 ≤ online_window（与心跳 90s 口径一致）
+      caps_ok  = online 且未过 TTL（过期能力不参与调度）
+      expirable 认证级 pending 键单独标出（仲裁器跳过）
+    """
+    now = _now()
+    reg = load_registry()
+    out = []
+    for device, e in reg.items():
+        stale = now - int(e.get("last_seen") or 0)
+        online = 0 <= stale <= online_window
+        expired = now > int(e.get("caps_expire_at") or 0)
+        caps_effective = [
+            c for c in (e.get("caps") or [])
+            if not expired and (e.get("trust") or {}).get(c) != "pending"
+        ]
+        out.append({
+            "device": device,
+            "level": e.get("level", "L0"),
+            "online": online,
+            "stale": stale if stale >= 0 else -1,
+            "caps_effective": caps_effective,   # 仲裁器只用这个
+            "caps_registered": e.get("caps") or [],
+            "caps_pending_verify": [c for c in (e.get("caps") or [])
+                                    if (e.get("trust") or {}).get(c) == "pending"],
+            "res": e.get("res") or {},
+            "autonomy": e.get("autonomy", "none"),
+            "reputation": e.get("reputation", 1.0),
+            "caps_expired": expired,
+        })
+    return {"ts": now, "devices": out}
+
+
+def verify_capability(device, cap):
+    """认证级能力验证通过（PC 探针验证后调用）——trust pending→verified。"""
+    if cap not in MESH_CAP_VERIFIED_REQUIRED:
+        return False, "非认证级键无需验证"
+    with _LOCK:
+        reg = load_registry()
+        entry = reg.get(str(device or "").strip()[:64])
+        if not entry:
+            return False, "设备未注册"
+        if cap not in (entry.get("caps") or []):
+            return False, "设备未声明该能力"
+        entry.setdefault("trust", {})[cap] = "verified"
+        reg[entry["device"]] = entry
+        save_registry(reg)
+    return True, "verified"
