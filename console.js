@@ -4194,8 +4194,16 @@ var qrcode = function() {
                 const dot = t.status === 'dead' ? '🔴'
                     : t.status === 'done' ? '🟢'
                     : t.status === 'dispatched' ? '🔵' : '⚪';
+                // [批44] 派发语义透明化：dispatched=已指派，设备下轮心跳
+                // （≤30s）自动取件执行——不是卡死；queued 无指派=等设备
+                const stTxt = t.status === 'dispatched'
+                    ? '已派发（等设备心跳取件 ≤30s）'
+                    : t.status === 'queued'
+                        ? '排队（' + (t.assigned ? '等待重派' : '等设备上线')
+                        : '';
                 html += '<div>' + dot + ' <b>' + esc(t.cap) + '</b> · '
-                    + (STATUS_ZH[t.status] || t.status)
+                    + (stTxt || STATUS_ZH[t.status] || t.status)
+                    + (t.status === 'queued' ? '）' : '')
                     + ' → ' + esc(t.assigned || '待派')
                     + (t.dispatch_count > 1
                         ? ' · 重派' + t.dispatch_count : '')
