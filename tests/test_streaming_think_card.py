@@ -252,8 +252,8 @@ class LegacyAndHistoryUntouchedTests(unittest.TestCase):
         js = self.js
         self.assertIn("appendBotMessage(res.data.reply, res.data.source, text)",
                       js)                                 # legacy 同步链调用形态未变
-        self.assertIn("appendBotMessage(m.content, m.source || '', lastUser,",
-                      js)                                 # 历史回放入口未变
+        self.assertIn("appendBotMessage(_c, m.source || '', lastUser,",
+                      js)                                 # 历史回放入口（[批36] _c=think 复原）
         self.assertIn("function syncThinkCard", js)       # 刷新重生成链未动
         self.assertIn("function splitThinkBlock", js)     # 切分管线未动
         self.assertIn("function buildThinkFallbackBlock", js)  # 深色兜底未动

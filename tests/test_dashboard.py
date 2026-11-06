@@ -1255,8 +1255,8 @@ class CQFaceRenderTests(unittest.TestCase):
         实时发送共用同一个气泡入口）；刷新重生成先剥离 <think> 再渲染。"""
         self.assertIn("renderRich(reply)", self.content)              # 气泡正文（think 已剥离）
         self.assertIn("const reply = thinkParts.body", self.content)  # 刷新重生成先剥离 think
-        self.assertIn("appendBotMessage(m.content, m.source || '', lastUser",
-                      self.content)                                 # 历史回放同入口
+        self.assertIn("appendBotMessage(_c, m.source || '', lastUser",
+                      self.content)                                 # 历史回放同入口（[批36] _c）
         self.assertIn("appendUserMessage(m.content, m.ts)",
                       self.content)                                 # M1+：历史带 ts（时间分隔）
 
@@ -1344,8 +1344,8 @@ class ThinkCardFrontendTests(unittest.TestCase):
         self.assertIn("if (thinkParts.think !== null)", js)            # 实时路径守卫
         self.assertIn("syncThinkCard(msgEl, thinkParts.think)", js)    # 刷新路径同步
         self.assertIn("if (thinkText === null) return;", js)           # 刷新无块不插卡
-        self.assertIn("appendBotMessage(m.content, m.source || '', lastUser",
-                      js)                                              # 历史回放同入口
+        self.assertIn("appendBotMessage(_c, m.source || '', lastUser",
+                      js)                                              # 历史回放同入口（[批36] think 复原后 _c）
 
     def test_card_render_guarded_by_think_match(self):
         """无 <think> 块不插卡片（默认不渲染）：appendBotMessage 渲染入口
@@ -1361,8 +1361,9 @@ class ThinkCardFrontendTests(unittest.TestCase):
 
     def test_history_replay_no_typing(self):
         """历史回放共用 appendBotMessage 入口：直出思维流块静态展示（无动画）。"""
+        # [批36 演进] 历史回放消费独立 think 字段复原 <think> 包装（重启丢卡修复）
         self.assertIn(
-            "el = appendBotMessage(m.content, m.source || '', lastUser,\n"
+            "el = appendBotMessage(_c, m.source || '', lastUser,\n"
             "                                              { ts: m.ts });",
             self.console_js)   # M1+：ts 透传（时间分隔）；错开淡入经 el 挂类
 

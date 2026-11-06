@@ -2342,6 +2342,22 @@ def console_cloud_chat(message, history=None, on_event=None):
     sys_prompt = dict(prompts.QQ_CLOUD_SYSTEM)
     sys_prompt["content"] = prompts.QQ_CLOUD_SYSTEM["content"].format(
         user_title="主人")
+    # [批36 修②] 时间锚点注入（老板令"明日复明日"根治）：模型自述"系统
+    # 没给当前日期"→瞎猜日期。锚点+相对时间换算指令双注入：
+    # ①绝对日期时间；②历史记忆中的相对时间按记忆落库时括注的绝对日期
+    # 换算（记忆层已括注"明天（11月7日）"，这里明确告诉模型怎么读）。
+    import datetime as _dt
+    _now = _dt.datetime.now()
+    _wd = "一二三四五六日"[_now.weekday()]
+    sys_prompt["content"] += (
+        f"\n\n【当前系统时间】{_now.year}年{_now.month}月{_now.day}日"
+        f"（星期{_wd}）{_now.hour:02d}:{_now.minute:02d}。"
+        "回答任何日期/时间问题（如'距离春节还有多少天''明天几点'）都必须"
+        "以此为准做换算。\n"
+        "【记忆时间换算】历史对话或记忆中出现'明天（X月X日）''后天（X月X日）'"
+        "这类带括号绝对日期的表述时，括号内日期=该事件的真实日期（记忆落库"
+        "当天换算所得）——引用时直接用绝对日期，绝不再按'今天'重新推算。"
+        "无括号的裸'明天/昨天'是旧记忆，请结合时间戳判断实际日期。")
     msgs = [sys_prompt]
     msgs = _inject_long_term_memories(msgs)   # 询问族完整塞入（失忆硬逻辑）
     tail = [m for m in (history or [])[-6:]

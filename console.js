@@ -5104,8 +5104,15 @@ var qrcode = function() {
                         lastUser = m.content;
                         el = appendUserMessage(m.content, m.ts);
                     } else if (m.role === 'assistant') {
+                        // [批36 修①] 落库即分离后 content 是剥净正文——回放时
+                        // 用独立 think 字段复原 <think> 包装（重启/刷新不再丢卡）
+                        var _c = m.content;
+                        if (!_c && m.think) _c = '';
+                        if (m.think && _c.indexOf('<think>') === -1) {
+                            _c = '<think>' + m.think + '</think>' + _c;
+                        }
                         // 历史回放共用入口：直出思维流块静态展示（无动画）
-                        el = appendBotMessage(m.content, m.source || '', lastUser,
+                        el = appendBotMessage(_c, m.source || '', lastUser,
                                               { ts: m.ts });
                     }
                     if (el) {
