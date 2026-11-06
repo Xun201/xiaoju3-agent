@@ -187,3 +187,43 @@ class MeshEndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MeshPruneTests(unittest.TestCase):
+    """僵尸节点清理（批42）：48h 离线自动清 + 真实设备不受影响。"""
+
+    def test_prune_stale_removes_zombie_only(self):
+        import tempfile
+        orig = MR.MESH_REGISTRY_FILE
+        tmp = tempfile.mkdtemp(prefix="xj3_prune_")
+        MR.MESH_REGISTRY_FILE = os.path.join(tmp, "device_mesh.json")
+        try:
+            MR.register("zombie", ["sensor.poll"])
+            MR.register("alive", ["sensor.poll"])
+            # 把 zombie 的 last_seen 拨回 49h 前
+            reg = MR.load_registry()
+            reg["zombie"]["last_seen"] = MR._now() - 49 * 3600
+            MR.save_registry(reg)
+            removed = MR.prune_stale()
+            self.assertEqual(removed, ["zombie"])
+            left = [d for d in MR.load_registry() if not d.startswith("_")]
+            self.assertEqual(left, ["alive"])
+        finally:
+            from hard_delete import hard_rmtree
+            MR.MESH_REGISTRY_FILE = orig
+            hard_rmtree(tmp)
+
+    def test_prune_keeps_fresh_devices(self):
+        import tempfile
+        orig = MR.MESH_REGISTRY_FILE
+        tmp = tempfile.mkdtemp(prefix="xj3_prune2_")
+        MR.MESH_REGISTRY_FILE = os.path.join(tmp, "device_mesh.json")
+        try:
+            MR.register("recent", ["sensor.poll"])
+            removed = MR.prune_stale()
+            self.assertEqual(removed, [])
+            self.assertIn("recent", MR.load_registry())
+        finally:
+            from hard_delete import hard_rmtree
+            MR.MESH_REGISTRY_FILE = orig
+            hard_rmtree(tmp)

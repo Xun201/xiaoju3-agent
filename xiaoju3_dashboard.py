@@ -1220,6 +1220,19 @@ def api_mesh_devices():
         return jsonify({"code": 500, "error": str(e)}), 500
 
 
+@app.route('/api/mesh/prune', methods=['POST'])
+def api_mesh_prune():
+    """手动清僵尸节点（M3 批42）：body 可带 max_offline_s（默认 48h）。"""
+    try:
+        payload = request.get_json(force=True, silent=True) or {}
+        from agent_state import mesh_registry as _mesh
+        removed = _mesh.prune_stale(int(payload.get("max_offline_s")
+                                        or 48 * 3600))
+        return jsonify({"code": 200, "data": {"removed": removed}})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
 @app.route('/api/mesh/ping/<device>', methods=['POST'])
 def api_mesh_ping(device):
     """PC→L0 反向探活（M3）：TCP 连设备侧探活端口，防单向假在线。

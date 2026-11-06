@@ -180,6 +180,7 @@ def capability_view(online_window=90):
       caps_ok  = online 且未过 TTL（过期能力不参与调度）
       expirable 认证级 pending 键单独标出（仲裁器跳过）
     """
+    prune_stale()   # [批42] 惰性清僵尸（48h 离线）——每次能力视图顺带
     now = _now()
     reg = load_registry()
     out = []
@@ -206,6 +207,32 @@ def capability_view(online_window=90):
             "caps_expired": expired,
         })
     return {"ts": now, "devices": out}
+
+
+def prune_stale(max_offline_s=48 * 3600):
+    """清僵尸节点（M3 批42）：离线超 48h 的设备移出注册表。
+
+    真实设备重启后心跳恢复 last_seen 即回归——被 prune 只影响长期
+    死亡的测试残留/退役硬件。capability_view 每次调用顺带执行（惰性，
+    零定时器）。返回被清设备名列表。"""
+    now = _now()
+    removed = []
+    with _LOCK:
+        reg = load_registry()
+        for dev in list(reg.keys()):
+            if dev.startswith("_"):
+                continue
+            e = reg[dev]
+            if not isinstance(e, dict):
+                del reg[dev]
+                continue
+            last = int(e.get("last_seen") or 0)
+            if last and now - last > max_offline_s:
+                del reg[dev]
+                removed.append(dev)
+        if removed:
+            save_registry(reg)
+    return removed
 
 
 def verify_capability(device, cap):
