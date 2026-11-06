@@ -2026,6 +2026,20 @@
         } catch (e) { /* 环境不支持则静默 */ }
     })();
     </script>
+    <script>
+    // [批30 P0 热修] 初始化心跳兜底：5 秒后 console.js 哨兵未置位 →
+    // 顶部黄条提示（老板 F12 打不开，静默死锁=无信号；有信号才能定位）
+    setTimeout(function () {
+        if (!window.__xj3JsReady) {
+            var d = document.createElement('div');
+            d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:999997;'
+                + 'background:#f59e0b;color:#fff;text-align:center;padding:5px 0;'
+                + 'font-size:12px;font-weight:600;';
+            d.textContent = '⚠️ 控制台脚本未完全启动（发送可能无效）——请按 Ctrl+R 刷新本页';
+            document.body.appendChild(d);
+        }
+    }, 5000);
+    </script>
     <script src="/console/xj3_network_core.js?v=20261031f"></script>
     <script src="/console/console.js?v=20261030b"></script>
 </body>

@@ -1,3 +1,33 @@
+// ==================== 🚨 P0 全局错误捕获（2026-11-06 批30，临时诊断件） ====================
+// 老板令：F12 打不开（生产壳），window.onerror + unhandledrejection 全量
+// 捕获并渲染在界面顶部红条（诊断 P0"点发送无反应"）。修复后可移除。
+window.__xj3ErrLog = [];
+function __xj3ShowErrBar(msg, where) {
+    try {
+        var bar = document.getElementById('xj3-err-bar');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'xj3-err-bar';
+            bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:999999;'
+                + 'background:#dc2626;color:#fff;font:12px/1.5 Consolas,monospace;'
+                + 'padding:6px 12px;white-space:pre-wrap;max-height:40%;overflow:auto;';
+            (document.body || document.documentElement).appendChild(bar);
+        }
+        bar.textContent = '[' + where + '] ' + msg + (window.__xj3ErrLog.length > 1
+            ? '\n（累计 ' + window.__xj3ErrLog.length + ' 条，最新在上）' : '');
+        window.__xj3ErrLog.push(where + ': ' + msg);
+    } catch (e) { /* 兜底死循环防护 */ }
+}
+window.addEventListener('error', function (e) {
+    __xj3ShowErrBar(
+        (e.message || 'Error') + ' @ ' + (e.filename || '').split('/').pop() + ':' + e.lineno,
+        'onerror');
+});
+window.addEventListener('unhandledrejection', function (e) {
+    var r = e.reason;
+    __xj3ShowErrBar((r && (r.stack || r.message)) || String(r), 'promise');
+});
+
 // ==================== Vendored QR 库（MIT，本地化内嵌） ====================
 // ① qrcode-generator 1.4.4（Kazuhiko Arase，MIT）——桌面端二维码生成
 // ② jsQR 1.4.0（Cozmo，MIT）——手机端扫码解码（getUserMedia+canvas）
@@ -2311,6 +2341,7 @@ var qrcode = function() {
 // 小橘3号 · 新版控制台前端逻辑（纯轮询，无 WebSocket）
 (function() {
     console.log('小橘3号控制台逻辑已启动');
+    window.__xj3JsReady = true;   // [批30] 初始化完成哨兵（心跳检查用）
 
     // ==================== 0. 主题 / 音效开关（localStorage 记忆） ====================
     // 皮肤系统基础（界面文档 §10.1）：data-theme="orange" 橘色主题，默认深蓝不变。
@@ -4222,6 +4253,19 @@ var qrcode = function() {
         if (sendBtn && chatInput) {
             chatInput.addEventListener('input', syncSendBtn);
             syncSendBtn();
+            // [批30 P0 热修] 发送按钮双通道绑定：内联 onclick 在 JS 半初始化/
+            // 时序异常下会静默失效（老板实锤"点了没反应"且 F12 不可用）
+            // ——console.js 端 addEventListener 独立通道，与内联并存（双触发
+            // 由 sendMessage 排队守卫天然幂等：第二次调用走排队条，不重发）
+            sendBtn.addEventListener('click', function (e) {
+                e.preventDefault();
+                try {
+                    if (typeof window.sendMessage === 'function') window.sendMessage();
+                    else __xj3ShowErrBar('sendMessage 未定义——console.js 初始化不完整', 'send');
+                } catch (err) {
+                    __xj3ShowErrBar('发送链异常: ' + (err && err.message), 'send');
+                }
+            });
         }
         window.__xj3SyncSendBtn = syncSendBtn;
         // 📷 截图就绪标签（复用附件条位芯片形态；发送时 GLM-4V 看图回答）
