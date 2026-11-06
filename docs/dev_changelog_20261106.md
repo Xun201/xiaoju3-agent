@@ -74,3 +74,10 @@
 - **香橙派接入指南**：docs/香橙派mesh接入指南.md（三步入网+systemd 常驻+curl 实测+故障排查）。
 - **frozen 环境排障**（真机 500 根治）：mesh 模块 __file__ 锚在 PyInstaller 下指向不存在的 _internal/agent_state → _agent_state_anchor() 三级兼容链（env→xiaoju3 模块属性→__file__）；spec 显式列 mesh 两模块。真机端到端终验通过（done+声誉 1.02）。
 - 测试：M2 13 用例（端到端/硬门槛/资源择优/亲和/幂等/deadline/死信/声誉/冒领拒/端点锚）；全仓 3606 绿；三包 vc64 三道闸 PASS；门禁 [PASS] v2.4.9 全机唯一。
+
+## 批 41【22:20】M3 容错三件套 + 真板子全链闭环（f02e76f+批41b）
+
+- **真板子联调里程碑**：香橙派 3B（198.18.31.0，SSH 免密）真机入网——真注册（4 能力键+真实资源 load1.23/mem6130MB/disk104GB）→真任务闭环（notify.push 派发→板子物理执行→回报 done→声誉 1.0→1.02）→systemd 用户级常驻 active（linger 开机自启）。全程温度 34-36°C（硬件红线遵守）。
+- **真机 401 排障三连**：①LAN 鉴权门拦非回环（401≠网络不通）②真实 .env 在 xiaoju3_data/（根目录不读）③XIAOJU3_LAN_AUTH_CODE 入白名单+.env.example（防漂移锚 41 绿）→ agent --auth xj3mesh2026（X-Auth 头）。
+- **M3 容错三件套**：断网 SQLite 缓冲（1000 条 FIFO 上限/按序补执行/损坏自愈）；PC→L0 反向探活（TCP 9701 端口，防单向假在线）；控制台 Mesh 调度面板（状态机计数+任务流+死信红框警示）。
+- 全仓 3606 绿。
