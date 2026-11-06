@@ -72,9 +72,11 @@ def clean_recycle_bin():
                         fh.read(8)
                     ln = struct.unpack("<i", fh.read(4))[0]
                     orig = fh.read(ln).decode("utf-16-le", "replace")
+                # [批35 宽容匹配] $I v1 解析可能截断——含 orangepi/xiaoju/
+                # 小橘 任一特征即认（覆盖存证/旧目录/截断形态）
                 low = orig.lower()
-                if ("orangepi_number3" not in low
-                        and "xunandxiaoju3" not in low):
+                if not any(k in low for k in
+                           ("orangepi", "xiaoju", "小橘")):
                     continue   # 非本项目条目不碰
                 print("  回收站清:", orig[:80])
                 if not DRY:

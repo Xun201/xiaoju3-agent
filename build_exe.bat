@@ -110,5 +110,7 @@ copy /y dist\xiaoju3-%XJ3_VER%-setup.exe "交付中心\安装包\电脑\正式�
 if errorlevel 1 (echo [WARN] 交付中心归位失败（不阻塞）.) else (echo [OK] 已归位: 交付中心\安装包\电脑\正式版\xiaoju3-%XJ3_VER%-setup.exe)
 
 echo [OK] build done (exe + setup, or exe only if Inno absent).
+rem [批35] 构建收尾必清回收站（平台钩子会把 rmdir 产物转投回收站——真删不可行时立即回收站粉碎）
+python cleanup_trash.py >nul 2>&1
 endlocal
 exit /b 0
