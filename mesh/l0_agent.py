@@ -26,11 +26,18 @@ import urllib.request
 CAPS = ["sensor.poll", "timer.cron", "notify.push", "io.gpio"]
 
 
+_AUTH_CODE = ""   # 模块级（main 设置）——LAN 访问码（生产 dashboard 的
+# P0-1 鉴权门：非回环请求须带 X-Auth 头，否则 401）
+
+
 def _post(pc, path, payload, timeout=8):
+    headers = {"Content-Type": "application/json"}
+    if _AUTH_CODE:
+        headers["X-Auth"] = _AUTH_CODE
     req = urllib.request.Request(
         pc.rstrip("/") + path,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST")
+        headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
@@ -173,7 +180,11 @@ def main():
     ap.add_argument("--pc", required=True, help="PC 主控地址 http://ip:5003")
     ap.add_argument("--device", default="orangepi-3b", help="设备名")
     ap.add_argument("--interval", type=int, default=30, help="心跳间隔秒")
+    ap.add_argument("--auth", default="", help="LAN 访问码（X-Auth 头，"
+                    "生产 dashboard 鉴权用；回环/测试态留空）")
     args = ap.parse_args()
+    global _AUTH_CODE
+    _AUTH_CODE = args.auth
 
     fp = None
     backoff = args.interval
