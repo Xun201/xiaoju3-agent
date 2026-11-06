@@ -30,3 +30,10 @@
 - **修一（卡与气泡重叠）**：根因=v0 时代旧规则 `.message.bot-message .think-live { max-height:20px; overflow:hidden }` 与批29 三层卡片体系打架——流式期内容远超 20px 被硬裁+挤压下方气泡（视觉重叠实锤）。修复：旧硬裁退役（折叠统一由 collapsed 的 max-height 过渡负责）+ 卡片与正文 `margin-bottom:10px` 间距保障。
 - **修二（有字按钮灰死）**：`syncSendBtn` 只挂 `input` 事件——IME 组合输入/剪贴板桥直写 value/程序设值存在盲区。修复三重同步：补 `paste`（setTimeout 0 落定后同步）+ `keyup` 监听 + **400ms 轮询哨兵**（有字且未生成中→强制亮；生成态以排队条可见性为代理信号——`__xj3Generating` 在兄弟闭包域不可达，跨域引用会 ReferenceError，排队条 DOM 查询零跨域）。
 - 验证：headless DOM 注入渲染（think 卡+气泡共存，20px 硬裁退役断言 ✓ / 10px 间距 ✓）；定向 288 绿；全仓 3581 绿；三包 vc58 三道闸 PASS；PYZ webview 42+八域包 8/8；门禁 [PASS] v2.4.3 全机唯一；生产已拉起。
+
+## 批 33【15:25】v2.4.4 思维链 v3 彻底重做（43b0d3a，老板最后通牒）
+
+- **补丁无效的真相**：v0.dev 换肤层（1140 行起，"只追加覆盖"设计）把批29 新卡片的 padding/背景/间距全部压掉——1494 起换肤残留 `.think-live{margin:0 0 4px}` 永远覆盖 717 起新体系（CSS 同权重后到者胜）=视觉永远回退"贴脸一行"，在旧段之前怎么改都无效。
+- **v3 方案**：在 CSS 层序最高点（换肤层之后）建立**终态层**一次性吸收全部历史规则——此后 think-live 只有这一套真相。①DOM：卡片与气泡兄弟块级（flex column 自然文档流），折叠/展开经 max-height+padding+border 联动 300ms 过渡把正文平滑下推（零重叠零塌陷）；②折叠态=DeepSeek 同款极简灰胶囊（#f5f5f5 圆角 999、padding 4/14、tabular-nums、hover 深化）；③展开态=12px 小一号+#666 深灰+#fafafa 极浅底+14/16 内边距+200px 内部滚动（3px 细滚动条）；④预览行退役；⑤JS buildThinkLiveBlock 同构胶囊两件套。
+- **验证**：headless 改前/改后对比图（同 mock 场景双图并排，存汇报资料）；after 展开面板浅底像素采样 99.6% 生效；node 桩流式管道全链过；定向 309 绿；**全仓 3581 绿**（锚演进 2 处：textContent 计数回 2、node 桩 body 索引回 1）。
+- 发版：三包 vc59 三道闸 PASS；PYZ webview 42+八域包 8/8；门禁 [PASS] v2.4.4 全机唯一；生产已拉起。
