@@ -63,19 +63,28 @@ def _now():
 # ── ② Adapter 映射层 ───────────────────────────────────────
 
 def resolve_qq(qq, owner_qq=None):
-    """QQ 端 Adapter：QQ 号 → 身份ID。
+    """QQ 端 Adapter（批47 铁血纪律重写）：外部渠道一律访客。
 
-    OWNER_QQ（env 或参数）→ CREATOR_ID（造物主本人）；
-    其余 → 自动分配访客 ID（持久化绑定——同 QQ 跨会话稳定）。"""
+    QQ 通道=外部通信，不可信——不管 QQ 号是否等于 OWNER_QQ，从 QQ
+    进来的消息永远拿访客身份ID（"用户XUN"待遇只在自有客户端解锁）。
+    OWNER_QQ 降级为收件配置（收消息用），不再是造物主判据。
+    访客 ID 持久绑定（同 QQ 跨会话稳定）。"""
     qq = str(qq or "").strip()
-    owner = (owner_qq if owner_qq is not None
-             else os.environ.get("XIAOJU3_OWNER_QQ", "")) or ""
-    owner = str(owner).strip()
-    if not qq:
-        return _guest_id("qq", "anonymous")
-    if owner and qq == owner:
+    return _guest_id("qq", qq or "anonymous")
+
+
+def resolve_internal(credential):
+    """小橘内部凭证认证（铁血纪律 2）——唯一的 CREATOR_ID 通道。
+
+    凭证来源（三端同一判据：identity_id == CREATOR_ID）：
+      ① 控制台/PC：请求头 XIAOJU3_CREATOR_ID 携带身份ID（回环=本机
+         主控，dashboard 注入上下文）
+      ② 手机/中继：配对 token 内含签名的身份ID 字段（透传到本函数）
+    匹配 CREATOR_ID → CREATOR_ID；不匹配/缺失 → 访客。"""
+    c = str(credential or "").strip()
+    if c and c == CREATOR_ID:
         return CREATOR_ID
-    return _guest_id("qq", qq)
+    return _guest_id("internal", c or "unsigned")
 
 
 def resolve_console(device_fp, is_master=False):
@@ -136,6 +145,28 @@ def level_of(identity_id):
 # ── ③ 称呼解锁与防冒充 ─────────────────────────────────────
 
 CREATOR_TITLE = "用户XUN"   # 造物主补充令：称呼精准定死（弃旧称）
+
+# ── 请求级身份上下文（批47）：dashboard 鉴权后注入，聊天链读取 ──
+import threading as _threading
+_ctx = _threading.local()
+
+
+def set_current_identity(identity_id):
+    """当前请求身份注入（dashboard 鉴权层调用——Header 校验后）。"""
+    _ctx.identity_id = str(identity_id or "").strip()
+
+
+def current_identity(default_guest=True):
+    """读当前请求身份；未注入=访客（default_guest）或 None。"""
+    ident = getattr(_ctx, "identity_id", None)
+    if ident:
+        return ident
+    return _guest_id("internal", "anonymous") if default_guest else None
+
+
+def clear_current_identity():
+    """请求结束清理（防线程复用串号——werkzeug 每连接一线程）。"""
+    _ctx.identity_id = None
 
 
 def display_name(identity_id, claimed_name=""):

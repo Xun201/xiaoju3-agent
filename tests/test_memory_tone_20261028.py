@@ -164,13 +164,15 @@ class OwnerTitleBindingTests(unittest.TestCase):
     def test_owner_title_mapping(self):
         import os
         from unittest import mock
+        # [批47 铁血纪律演进] QQ=外部渠道一刀切：_owner_title 不再按
+        # QQ 号区分主客（OWNER_QQ 降级收件配置）——所有人同昵称默认；
+        # XUN 昵称在 QQ 通道降级"朋友"（身份待遇只在自有客户端解锁）
         with mock.patch.dict(os.environ, {
                 "XIAOJU3_OWNER_QQ": "3779888268",
                 "XIAOJU3_OWNER_NICKNAME": ""}):
             self.assertEqual(main._owner_title("3779888268"), "主人")
-            self.assertEqual(main._owner_title("999999"), "朋友")
-            self.assertEqual(main._owner_title(""), "朋友")
-        # 未配置 OWNER_QQ：保守按 owner（兼容单主人现状）
+            self.assertEqual(main._owner_title("999999"), "主人")
+            self.assertEqual(main._owner_title(""), "主人")
         with mock.patch.dict(os.environ, {"XIAOJU3_OWNER_QQ": ""}):
             self.assertEqual(main._owner_title("12345"), "主人")
         # 专属昵称
@@ -178,6 +180,11 @@ class OwnerTitleBindingTests(unittest.TestCase):
                 "XIAOJU3_OWNER_QQ": "3779888268",
                 "XIAOJU3_OWNER_NICKNAME": "队长"}):
             self.assertEqual(main._owner_title("3779888268"), "队长")
+        # [批47] XUN 昵称在 QQ 通道降级"朋友"（绝不解锁专属称呼）
+        with mock.patch.dict(os.environ, {
+                "XIAOJU3_OWNER_QQ": "3779888268",
+                "XIAOJU3_OWNER_NICKNAME": "XUN"}):
+            self.assertEqual(main._owner_title("3779888268"), "朋友")
 
     def test_prompts_template_and_guest_directive(self):
         src = _read("prompts.py")

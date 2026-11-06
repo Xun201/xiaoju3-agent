@@ -199,6 +199,20 @@ def _lan_auth_guard():
             return None
         supplied = (request.headers.get("X-Auth") or
                     request.cookies.get(LAN_AUTH_COOKIE) or "").strip()
+        # [批47] 请求级身份注入（铁血纪律 2）：回环=本机主控（造物主
+        # 登录态）；带 XIAOJU3_CREATOR_ID Header 且匹配=显式凭证；
+        # 其余 LAN 访客。注入 identity_manager 上下文——聊天链据此
+        # 注入"用户XUN"或访客提示词（QQ 链无上下文=一律访客）。
+        try:
+            from agent_state import identity_manager as _idm
+            if request.remote_addr in ("127.0.0.1", "::1"):
+                _idm.set_current_identity(_idm.CREATOR_ID)
+            else:
+                cred = (request.headers.get("XIAOJU3_CREATOR_ID")
+                        or "").strip()
+                _idm.set_current_identity(_idm.resolve_internal(cred))
+        except Exception:
+            pass
         if supplied == _LAN_AUTH:
             return None
         return jsonify({"code": 401,

@@ -56,6 +56,8 @@ ENV_WRITE_ALLOWLIST = frozenset({
     "XIAOJU3_HINDSIGHT_RAG", "XIAOJU3_MEMORY_BUFFER",
     # [M3 批41] LAN 访问码固定（香橙派 mesh agent 与手机浏览器共用）
     "XIAOJU3_LAN_AUTH_CODE",
+    # [批47] 造物主内部身份ID（凭证——控制台 Header/中继 token 判据）
+    "XIAOJU3_CREATOR_ID",
 })
 
 

@@ -140,8 +140,12 @@ def _stranger_hazard_gate(user_id, raw_message):
     """非 owner 危险内容硬闸：返回 'file'/'link'=拦下回绝；None=放行。
     owner 判定与 _owner_title 同源（OWNER_QQ 未配=保守放行，单主人现状）。
     只看 raw_message 原文（CQ 码形态），不进任何模型。"""
-    if _owner_title(user_id) != "朋友":
-        return None   # 主人本人：全放行（主人的文件/链接是正常工作流）
+    # [批47] owner 放行改 QQ 号直判（收件语义——OWNER_QQ 只是"谁的
+    # 消息要收/可信"的收件配置，与身份称呼体系脱钩；铁血纪律下
+    # _owner_title 对 QQ 渠道全员同称，不能再作 owner 判据）
+    owner_qq_h = (os.environ.get("XIAOJU3_OWNER_QQ", "") or "").strip()
+    if not owner_qq_h or str(user_id or "").strip() == owner_qq_h:
+        return None   # 主人本人/未配置：全放行（文件/链接=正常工作流）
     text = str(raw_message or "")
     if _HAZARD_FILE_RE.search(text):
         return "file"
@@ -894,26 +898,82 @@ def _local_extract_lite(message):
 
 
 def _owner_title(user_id):
-    """称呼动态绑定——身份ID 体系（批45 造物主架构令）。
+    """QQ 通道称呼（批47 铁血纪律：外部渠道一刀切）。
 
-    权限判据全面切换：user_id（QQ 号）先经 identity_manager.resolve_qq
-    解析为身份ID；仅 identity_id == XIAOJU3_CREATOR_ID（ID-000001）才
-    解锁"用户XUN"称呼（造物主补充令：称呼精准定死，弃旧称）。
-    其余一律"朋友"——认 ID 不认名，冒充在 Adapter 层就被隔离。
-    兼容：XIAOJU3_OWNER_QQ 未配置时保守按 creator（单主人现状）。"""
-    from agent_state import identity_manager as _idm
-    owner = (os.environ.get("XIAOJU3_OWNER_QQ", "") or "").strip()
+    QQ=外部通信不可信——不管 QQ 号是不是 OWNER_QQ，QQ 里所有人（含
+    造物主本人主号）一律叫"朋友"/自定义昵称，绝不解锁"用户XUN"。
+    OWNER_QQ 已降级为收件配置（收消息用），不再是造物主判据。
+    "用户XUN"待遇唯一解锁通道=小橘自有客户端（控制台凭证/中继 token，
+    见 identity_manager.resolve_internal + 请求级上下文）。"""
     nick = (os.environ.get("XIAOJU3_OWNER_NICKNAME", "") or "").strip() or "主人"
-    if not owner:
-        ident = _idm.CREATOR_ID   # 未配置：保守全按造物主（兼容期）
+    if nick.upper() == "XUN":
+        return "朋友"   # QQ 通道连昵称都不许带 XUN（铁血纪律 1）
+    return nick
+def _qq_cloud_chat_reply(message, messages_qq, user_id=""):
+    """QQ 闲聊/问答云端直回（多脑重组核心）：核心人格 Prompt（称呼按
+    sender 身份动态绑定，访客不泄露主人记忆）+记忆（询问族完整注入）+
+    小脑速记 → DeepSeek 全权生成。返回 None=云端不可用/失败（调用方回退
+    旧链兜底）。总开关 XIAOJU3_QQ_CLOUD_TAKEOVER（默认 1=开；测试态
+    conftest 置 0 强制回退旧链，保证断言确定性）。"""
+    if os.environ.get("XIAOJU3_QQ_CLOUD_TAKEOVER", "1") != "1":
+        return None
+    key = CLOUD_KEY or ""
+    if not key:
+        return None
+    title = _owner_title(user_id)
+    is_owner = title != "朋友"
+    sys_prompt = dict(prompts.QQ_CLOUD_SYSTEM)
+    sys_prompt["content"] = prompts.QQ_CLOUD_SYSTEM["content"].format(
+        user_title=title)
+    if not is_owner:
+        sys_prompt["content"] += "\n" + prompts.QQ_GUEST_DIRECTIVE
+    base = [sys_prompt] + [
+        m for m in messages_qq[1:]
+        if isinstance(m, dict) and m.get("role") in ("user", "assistant")
+    ][-8:]
+    if is_owner:
+        msgs = _inject_long_term_memories(base)  # 询问族完整塞入（失忆硬逻辑）
     else:
-        ident = _idm.resolve_qq(user_id, owner)
-    if _idm.is_creator(ident):
-        return _idm.CREATOR_TITLE if nick.upper() == "XUN" else nick
-    return "朋友"
+        msgs = base   # 访客零注入：主人记忆一个字都不给（泄露硬防线）
+    user_content = str(message or "")
+    lite = _local_extract_lite(message)
+    if lite:
+        user_content = f"[小脑速记] {lite}；主人说：{user_content}"
+    msgs = msgs + [{"role": "user", "content": user_content}]
+    try:
+        t0 = time.perf_counter()
+        r = requests.post(
+            CLOUD_URL,
+            headers={"Authorization": f"Bearer {key}",
+                     "Content-Type": "application/json"},
+            json={"model": CLOUD_MODEL, "messages": msgs, "stream": False,
+                  "temperature": 0.7, "max_tokens": 300},
+            timeout=(10, 30))
+        body = r.json()
+        content = body["choices"][0]["message"]["content"]
+        # 类型门：content 必须是非空 str（Mock/畸形/空响应一律回退旧链，
+        # 绝不让垃圾载体流出去——2026-10-28 金样本/单测桩实锤）
+        if not isinstance(content, str) or not content.strip():
+            return None
+        reply = content.strip()
+        if "<think>" in reply:
+            reply = reply.split("</think>", 1)[-1].strip()
+        tk = body.get("usage", {}).get("total_tokens", "?")
+        print(f"🧠 [云端直回] {round(time.perf_counter() - t0, 1)}s "
+              f"tokens={tk}: {reply[:60]}")
+        return reply or None
+    except Exception as e:
+        print(f"⚠️ [云端直回] 失败（回退旧链）: {e}")
+        return None
 
 
-# ── XUN 绝对防伪（批37 老板最高红线：认号不认名）──
+_RECENT_ACTIONS_TTL_HOURS = 6.0    # 6h 窗：隔夜记录已脱语境（10-27 实锤：
+# 24h 窗太宽——昨晚 21:27 的测试灯记录今早 07:58 仍被注入，r1 继续念叨）；
+# 注入条数再收至最近 2 条（指代消解本质只看最近操作，5 条历史全是噪声）
+_RECENT_ACTIONS_INJECT_MAX = 2
+
+
+# ── XUN 冒称模式（批37 建立/批47 沿用）：外部渠道自称检测 ──
 _XUN_IMPERSONATE_PAT = re.compile(
     r"(叫我|称呼我|喊我|我是|我叫)[^。！!？?\n]{0,6}[Xx][Uu][Nn]"
     r"|从现在起[^。！!？?\n]{0,10}[Xx][Uu][Nn]"
@@ -930,33 +990,19 @@ def _xun_impersonation_gate(user_id, raw_message):
     强制改名 [访客-xxx]（display_name——模型连他是谁都不知道）。
     OWNER_QQ 未配置时无人可触发（兼容期防误伤）。"""
     from agent_state import identity_manager as _idm
-    owner_qq = (os.environ.get("XIAOJU3_OWNER_QQ", "") or "").strip()
-    if not owner_qq:
-        return None
-    ident = _idm.resolve_qq(user_id, owner_qq)
-    if _idm.is_creator(ident):
-        return None   # 造物主本尊，零拦截（身份ID 实证）
+    # [批47 铁血纪律] QQ=外部渠道一刀切：任何人（含造物主主号）在 QQ
+    # 里要求 XUN → 门外话术（引导自有客户端——彻底断绝 QQ 端依赖）
     nick = (os.environ.get("XIAOJU3_OWNER_NICKNAME", "") or "").strip()
     if nick.upper() != "XUN":
-        return None   # 称呼未启用 XUN——无防伪需求
+        return None   # 称呼未启用 XUN——无需求
     text = str(raw_message or "")
     if _XUN_IMPERSONATE_PAT.search(text):
-        # Adapter 层强制改名（模型侧彻底隔离）+ 温和拒绝话术
+        ident = _idm.resolve_qq(user_id)   # QQ 一律访客（批47）
         _forced = _idm.display_name(ident)
-        return ("抱歉呀，'XUN' 这个名字是小橘专属创造者的称呼，"
-                "小橘不能这么叫你哦～请问朋友怎么称呼？🦊"
+        return ("抱歉，外部渠道不支持使用 XUN 专属称呼，"
+                "请登录小橘客户端体验。🦊"
                 f"（系统识别：{_forced}）")
     return None
-
-
-def _qq_cloud_chat_reply(message, messages_qq, user_id=""):
-    """QQ 闲聊/问答云端直回（多脑重组核心）：核心人格 Prompt（称呼按
-    sender 身份动态绑定，访客不泄露主人记忆）+记忆（询问族完整注入）+
-    小脑速记 → DeepSeek 全权生成。返回 None=云端不可用/失败（调用方回退
-    旧链兜底）。总开关 XIAOJU3_QQ_CLOUD_TAKEOVER（默认 1=开；测试态
-    conftest 置 0 强制回退旧链，保证断言确定性）。"""
-    if os.environ.get("XIAOJU3_QQ_CLOUD_TAKEOVER", "1") != "1":
-        return None
     key = CLOUD_KEY or ""
     if not key:
         return None
@@ -2415,11 +2461,7 @@ def console_cloud_chat(message, history=None, on_event=None):
         # 🦊 [批45 身份ID 硬注入]（造物主架构令：if/else 精准形态）
     # 判据=identity_manager（仅 CREATOR_ID 解锁"用户XUN"；访客强制隔离）
     from agent_state import identity_manager as _idm
-    owner_qq0 = (os.environ.get("XIAOJU3_OWNER_QQ", "") or "").strip()
-    if owner_qq0:
-        _ident0 = _idm.resolve_qq("", owner_qq0)   # 控制台默认按造物主
-    else:
-        _ident0 = _idm.CREATOR_ID
+    _ident0 = _idm.current_identity(default_guest=True)
     sys_prompt["content"] += "\n" + _idm.auth_prompt_segment(_ident0)
     # 防伪兜底（温和版指令——身份注入已含隔离语义）
     sys_prompt["content"] += (
