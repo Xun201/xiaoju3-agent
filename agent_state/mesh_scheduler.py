@@ -24,8 +24,22 @@ import uuid
 
 from . import mesh_registry as MR   # M1 注册表（能力视图/声誉存储）
 
-MESH_TASKS_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "mesh_tasks.json")
+def _agent_state_anchor():
+    """数据目录锚：frozen 环境下 xiaoju3 模块已算好 AGENT_STATE_DIR
+    （但没写回 os.environ）——直接从 xiaoju3 模块取；开发态回退环境
+    变量与模块目录。三级兼容链保两种环境都对。"""
+    v = os.environ.get("AGENT_STATE_DIR")
+    if v:
+        return v
+    try:
+        import xiaoju3 as _x
+        return getattr(_x, "AGENT_STATE_DIR")
+    except Exception:
+        return os.path.dirname(os.path.abspath(__file__))
+
+
+_AGENT_STATE_ANCHOR = _agent_state_anchor()
+MESH_TASKS_FILE = os.path.join(_AGENT_STATE_ANCHOR, "mesh_tasks.json")
 
 _LOCK = threading.Lock()
 

@@ -35,8 +35,25 @@ MESH_CAP_VERIFIED_REQUIRED = ("tts.local", "asr.embedded")
 # 自治模式档位（大当家 2026-11-06 拍板边界）
 MESH_AUTONOMY_LEVELS = ("none", "local_automaton")
 
-MESH_REGISTRY_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "device_mesh.json")
+# 数据目录锚：优先 AGENT_STATE_DIR 环境变量（生产 frozen 环境由
+# xiaoju3 设定）；回退模块目录（开发态）。PyInstaller 下模块 __file__
+# 在 _internal/agent_state（不存在），必须用数据目录。
+def _agent_state_anchor():
+    """数据目录锚：frozen 环境下 xiaoju3 模块已算好 AGENT_STATE_DIR
+    （但没写回 os.environ）——直接从 xiaoju3 模块取；开发态回退环境
+    变量与模块目录。三级兼容链保两种环境都对。"""
+    v = os.environ.get("AGENT_STATE_DIR")
+    if v:
+        return v
+    try:
+        import xiaoju3 as _x
+        return getattr(_x, "AGENT_STATE_DIR")
+    except Exception:
+        return os.path.dirname(os.path.abspath(__file__))
+
+
+_AGENT_STATE_ANCHOR = _agent_state_anchor()
+MESH_REGISTRY_FILE = os.path.join(_AGENT_STATE_ANCHOR, "device_mesh.json")
 
 _LOCK = threading.Lock()
 _DEFAULT_TTL = 86400   # 能力声明默认 24h（过期须重注册，防陈旧能力）
