@@ -33,7 +33,7 @@ class ThinkLiveBuilderDeepTests(unittest.TestCase):
         body = _extract_span(self.js, "function buildThinkLiveBlock",
                              "return wrap;")
         self.assertNotIn("innerHTML", body)
-        self.assertEqual(body.count("textContent ="), 2)  # 标签+行文本
+        self.assertEqual(body.count("textContent ="), 3)  # [批29 演进] 标签+预览+行文本
 
     def test_fallback_dark_block_intact(self):
         """深色降级块零回退：#1f2937/白字/13px/前 200 字/textContent。"""
@@ -360,10 +360,8 @@ class MonochromeUiTests(unittest.TestCase):
 
     def test_think_live_gray(self):
         self.assertIn("color: #9ca3af;", self.html)      # 思考浅灰
-        self.assertIn("color: #6b7280;                     /* UI 极简：思考正文中灰 */",
-                      self.html)
-        self.assertIn("font-weight: 400;                     /* UI 极简：标签也调细（hover 加深） */",
-                      self.html)
+        self.assertIn("color: #6b7280;", self.html)      # 思考正文中灰（[批29 演进] 注释形态自由）
+        self.assertIn("font-weight: 500;", self.html)    # 标签字重（[批29 演进] v2 头部 500）
 
     def test_tool_btn_hover_neutral(self):
         self.assertIn("background: rgba(31, 41, 55, 0.08);   /* UI 极简 2026-10-25：中性灰 hover（去彩色） */",

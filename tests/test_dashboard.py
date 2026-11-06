@@ -1373,7 +1373,7 @@ class ThinkCardFrontendTests(unittest.TestCase):
         无折叠无开合——家族整体退役（反锚锁存，防回流）。"""
         js = self.console_js
         self.assertIn("function buildThinkLiveBlock", js)             # 直出构建器
-        self.assertIn("textContent = '🧠 思考过程'", js)               # 标签行
+        self.assertIn("textContent = '🧠 已深度思考'", js)            # 标签行（[批29 演进] 回放块完成态文案）
         for token in ("startThinkTypewriter", "THINK_TYPE_MS",
                       "classList.add('think-collapsed')",
                       "window.toggleThinkCard"):
@@ -1613,10 +1613,13 @@ class ThinkCardFrontendTests(unittest.TestCase):
         stage_chunk = js[js.index("const THINK_STAGE_RE"):
                          js.index("function syncThinkCard")]
         script = (
-            # 最小 DOM 桩：buildThinkLiveBlock 只用 createElement + appendChild
+            # 最小 DOM 桩：[批29 演进] 补 addEventListener/closest（label 折叠
+            # 点击接线）；children 结构= label+preview+body 三层
             "var document = { createElement: function (tag) "
             "{ return { nodeName: tag, className: '', children: [],"
-            " textContent: '', appendChild: function (c) { this.children.push(c); } }; } };\n"
+            " textContent: '', addEventListener: function () {},"
+            " closest: function () { return null; },"
+            " appendChild: function (c) { this.children.push(c); } }; } };\n"
             + split_chunk + "\n" + build_chunk + "\n" + stage_chunk + "\n"
             "var r = splitThinkBlock('<think>块内容</think>（操作已执行）');\n"
             "var rEmpty = splitThinkBlock('<think>有思考内容</think>');\n"
@@ -1625,9 +1628,9 @@ class ThinkCardFrontendTests(unittest.TestCase):
             "  think: r.think, body: r.body,\n"
             "  emptyBody: rEmpty.body,\n"
             "  blockClass: block.className,\n"
-            "  hasLabel: block.children[0].textContent.indexOf('思考过程') !== -1,\n"
-            "  lineCount: block.children.length - 1,\n"
-            "  lineText: (block.children[1] || {}).textContent || ''\n"
+            "  hasLabel: block.children[0].textContent.indexOf('深度思考') !== -1,\n"
+            "  lineCount: (block.children[2] || {children: []}).children.length,\n"
+            "  lineText: (((block.children[2] || {children: []}).children[0]) || {}).textContent || ''\n"
             "}));\n")
         proc = subprocess.run(["node"], input=script.encode("utf-8"),
                               capture_output=True, timeout=60)
@@ -1637,8 +1640,8 @@ class ThinkCardFrontendTests(unittest.TestCase):
         self.assertEqual(out["think"], "块内容")            # 思考内容完整进块
         self.assertEqual(out["body"], "（操作已执行）")      # 正文为占位符
         self.assertEqual(out["emptyBody"], "（操作已执行）")  # 剥空占位同样成立
-        self.assertEqual(out["blockClass"], "think-live")   # 直出思维流块存在
-        self.assertTrue(out["hasLabel"])                    # 含"思考过程"标签行
+        self.assertEqual(out["blockClass"], "think-live think-live-collapsed")   # [批29 演进] 完成态折叠类
+        self.assertTrue(out["hasLabel"])                    # 含"深度思考"标签行（[批29 演进]）
         self.assertEqual(out["lineCount"], 1)               # 一条思考行
         self.assertEqual(out["lineText"], "块内容")          # 行文本=思考内容（前缀剥除）
 

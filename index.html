@@ -709,17 +709,53 @@
         /* 废弃折叠卡：思考以灰色小号 🧠 标签行+小字行直接外冒（无箭头无折叠
            无二次点击），正文黑色粗体续流。骨架屏=等待首帧的呼吸占位
            （首字零等待，2026-10-22）；[思考]/[计划]/[行动] 前缀由 JS 剥除 */
+        /* ══════ 思维链视觉 v2（2026-11-06 批29 老板令：对标 DeepSeek/Cherry
+           Studio 全量重构）══════
+           三层结构：稳定头部（固定高度防逐 token 重排）+ 单行平滑预览（浅灰
+           滚动，1s 最小停留防闪）+ 限高滚动正文（内部滚动条，绝不撑破外气泡）。
+           质感：左侧 2px 极细灰指示线 + 柔和灰白底 + 圆角 + 微光扫过。 */
         .think-live {
             font-size: 12px;
-            color: #9ca3af;                     /* UI 极简 2026-10-25：思考浅灰 */
+            color: #9ca3af;
             font-weight: 400;
-            margin: 2px 0 4px;
+            margin: 4px 0 6px;
+            padding: 8px 12px 8px 14px;
+            background: #f7f8fa;               /* 极柔和灰白底 */
+            border-left: 2px solid #d8dce4;    /* 极细左侧灰指示线 */
+            border-radius: 4px 10px 10px 4px;  /* 左直角贴指示线，右圆角 */
+            position: relative;
+            overflow: hidden;
+            max-width: 100%;
+            box-sizing: border-box;
         }
+        /* 思考中：指示线微光呼吸（替代整卡闪烁——固定面积内亮度缓变） */
+        .think-live:not(.think-live-collapsed)::before {
+            content: '';
+            position: absolute;
+            left: -2px; top: 0; bottom: 0;
+            width: 2px;
+            background: linear-gradient(180deg, #dbeafe 0%, #2563eb 50%, #dbeafe 100%);
+            background-size: 100% 200%;
+            animation: thinkEdgeGlow 2.2s ease-in-out infinite;
+            opacity: .85;
+        }
+        @keyframes thinkEdgeGlow {
+            0%, 100% { background-position: 0 0; opacity: .6; }
+            50% { background-position: 0 100%; opacity: 1; }
+        }
+        /* 头部：固定高度（tabular-nums + text-wrap 锁宽），逐 token 只改
+           预览行，头部永不重排 */
         .think-live-label {
-            font-weight: 400;                     /* UI 极简：标签也调细（hover 加深） */
-            font-variant-numeric: tabular-nums;   /* UI 规范：动态数字等宽（用时 X 秒）防左右抖动 */
-            text-wrap: balance;                   /* UI 微操：标题平衡换行防末行单字 */
-            margin-bottom: 2px;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;   /* 等宽耗时数字，绝不跳动 */
+            text-wrap: balance;
+            height: 18px;                          /* 固定高度：防抖动核心 */
+            line-height: 18px;
+            margin-bottom: 4px;
+            color: #6b7280;
+            font-size: 12px;
+            overflow: hidden;
+            white-space: nowrap;
         }
         .think-live.think-live-waiting .think-live-label {
             animation: thinkBreath 1.6s ease-in-out infinite;
@@ -728,18 +764,63 @@
             0%, 100% { opacity: 1; }
             50% { opacity: 0.45; }
         }
+        /* 单行平滑预览（流式期最新句）：渐隐右缘 + 平滑换句 */
+        .think-live-preview {
+            color: #9ca3af;
+            font-size: 12px;
+            line-height: 1.5;
+            height: 18px;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            transition: opacity .3s ease;
+            margin-bottom: 4px;
+        }
+        .think-live-preview.fade-swap { opacity: 0; }
+        /* 正文：限高内部滚动（绝不撑破外气泡），细滚动条 */
+        .think-live-body {
+            max-height: 200px;
+            overflow-y: auto;
+            overscroll-behavior: contain;       /* 滚动不穿透到聊天区 */
+            scrollbar-width: thin;
+            scrollbar-color: #cbd5e1 transparent;
+        }
+        .think-live-body::-webkit-scrollbar { width: 4px; }
+        .think-live-body::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 2px;
+        }
+        .think-live-body::-webkit-scrollbar-track { background: transparent; }
         .think-live-line {
             white-space: pre-wrap;
             word-break: break-word;
             line-height: 1.55;
-            color: #6b7280;                     /* UI 极简：思考正文中灰 */
+            color: #6b7280;
             font-weight: 400;
         }
-        /* 完成后收起保留折叠行（2026-10-25 队长验收反馈）：直出流式全程可见，
-           done 后挂 .think-live-collapsed 只藏思考行、标签行保留——点击标签
-           行可再展开（恢复旧折叠卡的"可回看"能力，同时保住直出流式体验） */
-        .think-live.think-live-collapsed .think-live-line { display: none; }
+        /* 折叠态：丝滑收起（max-height 过渡 320ms），正文与预览滑入隐藏，
+           头部保留为"已深度思考（用时 X 秒）"单行；点击头部再展开 */
+        .think-live .think-live-body,
+        .think-live .think-live-preview {
+            max-height: 220px;
+            transition: max-height .32s ease, opacity .25s ease, margin .32s ease;
+        }
+        .think-live.think-live-collapsed .think-live-body {
+            max-height: 0;
+            opacity: 0;
+            margin: 0;
+            overflow: hidden;
+        }
+        .think-live.think-live-collapsed .think-live-preview {
+            max-height: 0;
+            opacity: 0;
+            margin: 0;
+        }
         .think-live.think-live-collapsed .think-live-label { cursor: pointer; }
+        .think-live.think-live-collapsed .think-live-label:hover { color: #2563eb; }
+        /* 完成后收起保留折叠行（2026-10-25 队长验收反馈）：直出流式全程
+           可见，done 后 1s 收起（Cherry Studio 最小停留口径，丝滑过渡） */
+        .think-live.think-live-collapsed .think-live-line { visibility: hidden; }
         .think-live.think-live-collapsed .think-live-label::after {
             content: " ▸ 点击展开";
             font-size: 11px;

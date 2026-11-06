@@ -3727,17 +3727,31 @@ var qrcode = function() {
     // 同一 DOM 形态（ensureThinkCard），最终/历史回放/刷新共用本构建器。
     // 全部 textContent 注入免 XSS；[思考]/[计划]/[行动] 前缀剥除不显示
     function buildThinkLiveBlock(thinkText) {
+        // [批29] 历史回放同款三层结构（头部+预览+限高滚动正文），完成态
+        // 直接折叠（回放无需重演流式）
         const wrap = document.createElement('div');
-        wrap.className = 'think-live';
+        wrap.className = 'think-live think-live-collapsed';
         const label = document.createElement('div');
         label.className = 'think-live-label';
-        label.textContent = '🧠 思考过程';
+        label.textContent = '🧠 已深度思考';
+        const preview = document.createElement('div');
+        preview.className = 'think-live-preview';
+        const segs = splitThinkStageLines(thinkText);
+        if (segs.length) preview.textContent = segs[segs.length - 1].text.slice(0, 46);
+        const body = document.createElement('div');
+        body.className = 'think-live-body';
+        label.addEventListener('click', function () {
+            const card = label.closest('.think-live');
+            if (card) card.classList.toggle('think-live-collapsed');
+        });
         wrap.appendChild(label);
-        splitThinkStageLines(thinkText).forEach(function (seg) {
+        wrap.appendChild(preview);
+        wrap.appendChild(body);
+        segs.forEach(function (seg) {
             const row = document.createElement('div');
             row.className = 'think-live-line';
             row.textContent = seg.text;
-            wrap.appendChild(row);
+            body.appendChild(row);
         });
         return wrap;
     }
@@ -5178,6 +5192,10 @@ var qrcode = function() {
         // 整个遮进呼吸态
         let thinkCard = null;     // 直出思维流块（发送瞬间骨架挂载，首 think 增量接管）
         let thinkBodyEl = null;   // 思考行容器
+        // [批29] 预览防抖（Cherry Studio 最小停留）：句子未满 1s 不换预览行
+        let thinkPreviewEl = null;
+        let _previewLastSwap = 0;
+        let _previewPendingText = '';
         let thinkAcc = '';        // 累计思考原文（分段剥前缀用）
         let thinkStartTs = null;  // A1（#326 前置侦察）：首个 think 增量到达时刻→耗时显示
         let answerEl = null;      // 正文气泡（首个 answer 块建）
@@ -5212,14 +5230,20 @@ var qrcode = function() {
             const labelEl = document.createElement('div');
             labelEl.className = 'think-live-label';
             labelEl.textContent = '🧠 小橘正在思考…';
+            // [批29 三层结构] 预览行（单行平滑滚动最新句）+ 正文容器（限高滚动）
+            thinkPreviewEl = document.createElement('div');
+            thinkPreviewEl.className = 'think-live-preview';
+            thinkPreviewEl.textContent = '';
             thinkBodyEl = document.createElement('div');
+            thinkBodyEl.className = 'think-live-body';
             labelEl.addEventListener('click', function () {
                 // DOM 自锚定（closest）——闭包 thinkCard 在 done 收尾被置 null，
-                // 收起 1.5s 后点击读到 null 曾致 toggle 静默炸（真机无响应实锤）
+                // 收起 1s 后点击读到 null 曾致 toggle 静默炸（真机无响应实锤）
                 const card = labelEl.closest('.think-live');
                 if (card) card.classList.toggle('think-live-collapsed');
             });
             thinkCard.appendChild(labelEl);
+            thinkCard.appendChild(thinkPreviewEl);
             thinkCard.appendChild(thinkBodyEl);
             // 骨架屏：标签呼吸 + 两根占位线，首段真文本接管时摘除
             thinkCard.classList.add('think-live-waiting');
@@ -5229,6 +5253,26 @@ var qrcode = function() {
                 thinkBodyEl.appendChild(line);
             }
             history.appendChild(thinkCard);
+        }
+
+        function _thinkPreviewSwap() {
+            // [批29 预览防抖]（Cherry Studio useMinimumDisplayDuration 同款）：
+            // 预览行只显示"最近一个完整句/行"，且每句至少停留 1s——句子没写
+            // 完预览不变，从根上消除逐 token 闪烁；到期经 setTimeout 补换。
+            var now = Date.now();
+            var ELAPSE_MS = 1000;
+            if (now - _previewLastSwap >= ELAPSE_MS) {
+                if (thinkPreviewEl && _previewPendingText) {
+                    // 平滑换句：渐隐→换文→渐显（CSS .fade-swap 过渡 300ms）
+                    thinkPreviewEl.classList.add('fade-swap');
+                    setTimeout(function () {
+                        if (!thinkPreviewEl) return;
+                        thinkPreviewEl.textContent = _previewPendingText;
+                        thinkPreviewEl.classList.remove('fade-swap');
+                    }, 150);
+                }
+                _previewLastSwap = now;
+            }
         }
 
         function renderThinkProgressive() {
@@ -5253,6 +5297,15 @@ var qrcode = function() {
             segs.forEach(function (seg, i) {
                 if (segRows[i].textContent !== seg.text) segRows[i].textContent = seg.text;
             });
+            // [批29] 预览行=最近完整句（有完整句取之，否则整段截断）
+            var lastSeg = segs.length ? segs[segs.length - 1].text : '';
+            if (lastSeg && lastSeg.length > 46) lastSeg = '…' + lastSeg.slice(-45);
+            if (lastSeg && lastSeg !== _previewPendingText) {
+                _previewPendingText = lastSeg;
+                _thinkPreviewSwap();
+            }
+            // [批29] 正文容器滚动跟随底部（限高区自动跟读，Cherry Studio 同款）
+            if (thinkBodyEl) thinkBodyEl.scrollTop = thinkBodyEl.scrollHeight;
             history.scrollTop = history.scrollHeight;
         }
 
@@ -5333,16 +5386,15 @@ var qrcode = function() {
                             secs = ((Date.now() - thinkStartTs) / 1000).toFixed(1);
                         }
                         finalizeThinkCard(parts.think,
-                            secs === null ? '🧠 思考过程' : '🧠 已思考（用时 ' + secs + ' 秒）');
+                            secs === null ? '🧠 思考过程' : '🧠 已深度思考（用时 ' + secs + ' 秒）');
                         adopted = thinkCard;
-                        // 完成后自动收起（2026-10-25 队长验收拍板）：直出流式全程
-                        // 可见，done 定稿后 1.5s 收起为折叠行（标签保留+点击可展开），
-                        // 长思考不再霸屏
+                        // 完成后自动收起（[批29] DeepSeek 口径：定稿后停留 1s 再
+                        // 丝滑折叠——CSS max-height 过渡 320ms；标签保留可点击回看）
                         setTimeout(function () {
                             if (adopted && adopted.isConnected) {
                                 adopted.classList.add('think-live-collapsed');
                             }
-                        }, 1500);
+                        }, 1000);
                     } else {
                         // 旧口径：最终回复无 <think>（理论边角）不保留过程块
                         if (thinkCard && thinkCard.parentNode) thinkCard.parentNode.removeChild(thinkCard);
@@ -5354,6 +5406,7 @@ var qrcode = function() {
                 if (answerEl && answerEl.parentNode) answerEl.parentNode.removeChild(answerEl);
                 thinkCard = null;
                 thinkBodyEl = null;
+                thinkPreviewEl = null;
                 toolEl = null;
                 answerEl = null;
                 segRows = [];
