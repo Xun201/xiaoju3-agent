@@ -4251,7 +4251,28 @@ var qrcode = function() {
             sendBtn.disabled = !((chatInput.value || '').trim());
         }
         if (sendBtn && chatInput) {
+            // [批32 v2.4.3 修二] 按钮态同步三重加固：input 事件对 IME 组合
+            // 输入/右键粘贴（剪贴板桥直写 value 不触发 input）/程序设值
+            // 存在盲区（老板实锤"输入有字按钮仍灰"）——补 paste/keyup +
+            // 400ms 轮询哨兵（有字且没在排队必亮，兜底一切路径）
             chatInput.addEventListener('input', syncSendBtn);
+            chatInput.addEventListener('paste', function () {
+                setTimeout(syncSendBtn, 0);   // 粘贴内容落定后同步
+            });
+            chatInput.addEventListener('keyup', syncSendBtn);
+            setInterval(function () {
+                // 哨兵：value 非空且未生成中 → 强制可点（防任何漏同步路径）
+                // 注：__xj3Generating 在兄弟闭包域不可达——以排队条可见性
+                // （showQueueBar 置 display:flex / hide 置 none）为生成态
+                // 代理信号，同域 DOM 查询零跨域。
+                if (chatInput && sendBtn && !sendBtn.disabled) return;
+                if (!chatInput || !sendBtn) return;
+                var qbar = document.getElementById('queue-bar');
+                var generating = qbar && qbar.style.display === 'flex';
+                if ((chatInput.value || '').trim() && !generating) {
+                    sendBtn.disabled = false;
+                }
+            }, 400);
             syncSendBtn();
             // [批30 P0 热修] 发送按钮双通道绑定：内联 onclick 在 JS 半初始化/
             // 时序异常下会静默失效（老板实锤"点了没反应"且 F12 不可用）

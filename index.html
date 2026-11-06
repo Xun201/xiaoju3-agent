@@ -1488,16 +1488,19 @@
         .message.bot-message .msg-tools { align-self: flex-start; margin-top: 4px; }
         /* 思考一行折叠（2026-10-28 队长口径）：消息内思考钳成一行小字紧贴
            正文，点击展开全文（流式独立块不受限，仅终态消息内生效） */
+        /* [批32 v2.4.3 修一] v0 旧"20px 硬裁"退役——与批29 三层卡片体系
+           打架（流式期内容>20px 被裁+挤压下方气泡=视觉重叠实锤根因）。
+           折叠由 .think-live-collapsed 的 max-height 过渡统一负责。 */
         .message.bot-message .think-live {
-            max-height: 20px;
-            overflow: hidden;
             cursor: pointer;
-            border-left: 2px solid var(--v0-n200, #e0e4ec);
-            padding-left: 8px;
         }
         .message.bot-message .think-live.open {
             max-height: none;
             overflow: visible;
+        }
+        /* 卡片与正文气泡最小间距保障（老板令 ≥8px，绝不允许重叠/贴脸） */
+        .message.bot-message .think-live {
+            margin-bottom: 10px;
         }
         .source-badge {
             background: var(--v0-n100); border: 1px solid var(--v0-n200);
