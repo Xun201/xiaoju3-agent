@@ -31,6 +31,8 @@ class IronRulesTests(unittest.TestCase):
 
     def tearDown(self):
         from hard_delete import hard_rmtree
+        IDM.clear_current_identity()
+        IDM.set_request_snapshot(None)
         if self._orig is not None:
             os.environ["AGENT_STATE_DIR"] = self._orig
         else:

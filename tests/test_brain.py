@@ -622,7 +622,10 @@ class SmartAskRoutingTests(unittest.TestCase):
         # （位置紧跟置顶提示词，时间紧跟位置——顺序契约）
         self.assertTrue(msgs[1]["content"].startswith("【主人位置】"))
         self.assertTrue(msgs[2]["content"].startswith("【当前时间】"))
-        self.assertEqual(sum(1 for m in msgs if m["role"] == "system"), 3)
+        # [批47] 身份段是第 4 个 system 块（插在时间块之后），是否注入
+        # 取决于身份模块是否就绪——只断言下界，不锚定总数。
+        self.assertGreaterEqual(
+            sum(1 for m in msgs if m["role"] == "system"), 3)
         self.assertEqual(msgs[-1], {"role": "user", "content": "早"})
 
     def test_history_system_prompt_not_duplicated(self):
@@ -636,12 +639,16 @@ class SmartAskRoutingTests(unittest.TestCase):
             brain.smart_ask("那继续", history)
 
         msgs = mr.post.call_args.kwargs["json"]["messages"]
-        # 2026-10-02 位置隐私 + 时间上下文：+【主人位置】+【当前时间】
-        # （不与历史重复）
-        self.assertEqual(sum(1 for m in msgs if m["role"] == "system"), 3)
+        # 2026-10-02 位置隐私 + 时间上下文 + [批47] 身份认证段（可选）。
+        # 本用例真正要验的是"置顶 SYSTEM_PROMPT 不被历史里的副本重复"：
+        self.assertEqual(sum(1 for m in msgs
+                             if m["content"] == prompts.SYSTEM_PROMPT["content"]),
+                         1)
         self.assertTrue(msgs[1]["content"].startswith("【主人位置】"))
         self.assertTrue(msgs[2]["content"].startswith("【当前时间】"))
-        self.assertEqual([m["content"] for m in msgs[3:]],
+        # 按内容断言历史与当前消息，跳过所有 system 块——身份段不与
+        # 历史争下标（不锚定 msgs[3:]）。
+        self.assertEqual([m["content"] for m in msgs if m["role"] != "system"],
                          ["昨天聊到哪了", "聊到记忆压缩", "那继续"])
 
     def test_history_with_pre_appended_user_message_dedup(self):
@@ -653,8 +660,12 @@ class SmartAskRoutingTests(unittest.TestCase):
             brain.smart_ask("你好", history)
 
         msgs = mr.post.call_args.kwargs["json"]["messages"]
-        self.assertEqual(len(msgs), 4)  # system + 时间 + 位置 + 去重后的 user
-        self.assertEqual(msgs[-1]["content"], "你好")
+        # system（置顶 + 时间 + 位置 [+ 批47 身份]）+ 去重后的唯一 user。
+        # 身份段数量随身份模块就绪状态变化——断言 user 唯一性而非总长。
+        users = [m for m in msgs if m["role"] == "user"]
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0]["content"], "你好")
+        self.assertGreaterEqual(len(msgs), 4)
 
     def test_history_not_mutated(self):
         history = [{"role": "user", "content": "你好"}]
@@ -3681,14 +3692,24 @@ class LocationAskTests(unittest.TestCase):
         mget.assert_not_called()   # .env 命中即短路，不触达本地记忆
 
     def test_location_context_injection_known(self):
-        """位置已知 → 系统上下文注入【主人位置】+ "直接使用"指示。"""
+        """位置已知 → 系统上下文注入【主人位置】+ "直接使用"指示。
+
+        [批47] 本函数同时注入身份认证段（两个 system 块），位置块不再
+        固定落在 out[1]——按内容查找，不锚定下标。
+        """
         msgs = [{"role": "system", "content": "sys"},
                 {"role": "user", "content": "你好"}]
         with mock.patch.object(brain, "USER_CITY", "长沙"),                 mock.patch.object(brain, "USER_DISTRICT", "天心区"),                 self._sm_ctx():
             out = brain._inject_location_context(msgs)
-        self.assertEqual(len(out), 3)
-        self.assertIn("【主人位置】长沙天心区", out[1]["content"])
-        self.assertIn("无需再询问", out[1]["content"])
+        loc = [str(m.get("content", "")) for m in out
+               if isinstance(m, dict) and m.get("role") == "system"
+               and str(m.get("content", "")).startswith("【主人位置】")]
+        self.assertEqual(len(loc), 1)
+        self.assertIn("【主人位置】长沙天心区", loc[0])
+        self.assertIn("无需再询问", loc[0])
+        self.assertTrue(any(isinstance(m, dict) and m.get("role") == "system"
+                            and "身份认证" in str(m.get("content", ""))
+                            for m in out), "身份段必须同轮注入")
 
     def test_location_context_injection_unknown(self):
         """位置未知 → 系统上下文注入"先询问主人 + [LOCATION:] 标记"指示。"""
@@ -3697,8 +3718,12 @@ class LocationAskTests(unittest.TestCase):
         with mock.patch.object(brain, "USER_CITY", ""),                 mock.patch.object(brain, "USER_DISTRICT", ""),                 mock.patch.object(self.real_sm, "get_user_location",
                                   return_value=None),                 self._sm_ctx():
             out = brain._inject_location_context(msgs)
-        self.assertIn("【主人位置】未知", out[1]["content"])
-        self.assertIn("[LOCATION:城市-区县]", out[1]["content"])
+        loc = [str(m.get("content", "")) for m in out
+               if isinstance(m, dict) and m.get("role") == "system"
+               and str(m.get("content", "")).startswith("【主人位置】")]
+        self.assertEqual(len(loc), 1)
+        self.assertIn("【主人位置】未知", loc[0])
+        self.assertIn("[LOCATION:城市-区县]", loc[0])
 
     def test_smart_ask_injects_location_context(self):
         """端到端：smart_ask 的模型消息含【主人位置】系统上下文。"""

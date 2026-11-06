@@ -188,31 +188,34 @@ def _lan_auth_guard():
     只挡不放：豁免清单外未带码一律 401+人话指引（/auth?code= 引导浏览器
     一键通过）。本地 127.0.0.1 与隧道来源（X-XJ3-Via=relay，加密内层
     不可伪造）恒放行——单机自用体验零变化（报告口径）。"""
+    # [批47] 请求级身份注入（铁血纪律 2）——置于所有早退之前：
+    # 回环=本机主控（造物主登录态）；带 XIAOJU3_CREATOR_ID Header 且
+    # 匹配=显式凭证；其余 LAN 访客。注入 identity_manager 上下文
+    # （threading.local 并发隔离）——聊天链 console_cloud_chat 据此
+    # 注入"用户XUN"或访客提示词；QQ 链无上下文=一律访客。
+    try:
+        from agent_state import identity_manager as _idm
+        if request.remote_addr in ("127.0.0.1", "::1"):
+            _ident_snap = _idm.CREATOR_ID
+        else:
+            cred = (request.headers.get("XIAOJU3_CREATOR_ID")
+                    or "").strip()
+            _ident_snap = _idm.resolve_internal(cred)
+        _idm.set_current_identity(_ident_snap)
+        _idm.set_request_snapshot(_ident_snap)   # [批47] 跨线程快照
+    except Exception:
+        pass
     if not _LAN_AUTH:
-        return None   # 测试态/显式关闭：零行为变化
+        return None   # 测试态/显式关闭：零行为变化（身份已注入）
     try:
         if request.remote_addr in ("127.0.0.1", "::1"):
-            return None   # 本机免验
+            return None   # 本机免验（身份已注入）
         if getattr(g, "relay", False):
             return None   # 隧道内层（加密通道）等同本机
         if request.path.startswith(LAN_AUTH_EXEMPT):
             return None
         supplied = (request.headers.get("X-Auth") or
                     request.cookies.get(LAN_AUTH_COOKIE) or "").strip()
-        # [批47] 请求级身份注入（铁血纪律 2）：回环=本机主控（造物主
-        # 登录态）；带 XIAOJU3_CREATOR_ID Header 且匹配=显式凭证；
-        # 其余 LAN 访客。注入 identity_manager 上下文——聊天链据此
-        # 注入"用户XUN"或访客提示词（QQ 链无上下文=一律访客）。
-        try:
-            from agent_state import identity_manager as _idm
-            if request.remote_addr in ("127.0.0.1", "::1"):
-                _idm.set_current_identity(_idm.CREATOR_ID)
-            else:
-                cred = (request.headers.get("XIAOJU3_CREATOR_ID")
-                        or "").strip()
-                _idm.set_current_identity(_idm.resolve_internal(cred))
-        except Exception:
-            pass
         if supplied == _LAN_AUTH:
             return None
         return jsonify({"code": 401,
@@ -3455,6 +3458,14 @@ def api_chat_stream():
                     q.put(_sse_frame(et, {"delta": ev.get("delta", "")}))
 
             def _cloud_runner():
+                # [批47] 身份上下文穿透线程边界：读 guard 线程的请求快照
+                # （_cloud_runner 是全新线程，threading.local 无值——快照
+                # 机制保证身份跟随请求而非线程）
+                try:
+                    from agent_state import identity_manager as _idm
+                    _idm.set_current_identity(_idm.get_request_snapshot())
+                except Exception:
+                    pass
                 try:
                     holder["reply"] = main.console_cloud_chat(
                         user_msg, history, on_event=_cloud_event)

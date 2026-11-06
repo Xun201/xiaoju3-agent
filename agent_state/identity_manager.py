@@ -169,6 +169,23 @@ def clear_current_identity():
     _ctx.identity_id = None
 
 
+# ── 请求身份快照（批47）：跨线程传递（流式云端 runner 场景）──
+_SNAPSHOT = {"identity": None}
+
+
+def set_request_snapshot(identity_id):
+    """guard 线程写入（每请求覆盖——同步处理下最后写入即当前请求）。"""
+    _SNAPSHOT["identity"] = str(identity_id or "").strip() or None
+
+
+def get_request_snapshot(default_guest=True):
+    """runner 线程读取（无快照=访客默认）。"""
+    v = _SNAPSHOT.get("identity")
+    if v:
+        return v
+    return _guest_id("internal", "anonymous") if default_guest else None
+
+
 def display_name(identity_id, claimed_name=""):
     """Adapter 层强制命名权（认 ID 不认名）。
 
@@ -184,11 +201,14 @@ def display_name(identity_id, claimed_name=""):
 def auth_prompt_segment(identity_id):
     """System Prompt 身份认证硬注入（造物主令 if/else 精准形态）。
 
+    [批47b 措辞修正] 最高权限等级=LV4（开发者）；身份ID 绑定的专属
+    称呼"XUN"有且只有一个（最高权限名字可配置，但当前且唯一=XUN）。
     返回注入文本——拼接处只管加，判定逻辑全在本函数（焊死）。"""
     if is_creator(identity_id):
-        return ("【身份认证】当前对话者是最高权限，"
-                f"请称呼为\"{CREATOR_TITLE}\"。")
-    return ("【身份认证】当前对话者是访客，严禁使用\""
+        return ("【身份认证】当前对话者是 LV4（最高权限，开发者本人），"
+                f"请称呼为\"{CREATOR_TITLE}\"——这个称呼有且只有一个，"
+                "专属于当前身份。")
+    return ("【身份认证】当前对话者是访客（非 LV4），严禁使用\""
             f"{CREATOR_TITLE}\"称呼，请称呼为\"朋友\"。")
 
 

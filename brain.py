@@ -1143,6 +1143,26 @@ def _inject_location_context(messages):
         messages.insert(insert_at, {"role": "system", "content": content})
     except Exception as e:
         print(f"⚠️ 位置上下文注入失败（已静默跳过）: {e}")
+    # [批47 铁血纪律] 身份ID 认证段注入（控制台链唯一 creator 通道）：
+    # 读 identity_manager 请求级上下文（dashboard guard 注入——回环=
+    # 主控 creator / LAN=凭证校验）；QQ 链无上下文=一律访客段。
+    # 调用方已注入时间块——身份块紧跟其后，模型先认时再认人。
+    try:
+        from agent_state import identity_manager as _idm
+        _ident_seg = _idm.auth_prompt_segment(_idm.current_identity())
+        if not any(isinstance(m, dict) and m.get("role") == "system"
+                   and "身份认证" in str(m.get("content", ""))
+                   for m in messages[:6]):
+            _ins = 1
+            for i, m in enumerate(messages[:5]):
+                if (isinstance(m, dict) and m.get("role") == "system"
+                        and str(m.get("content", "")).startswith("【当前时间】")):
+                    _ins = i + 1
+                    break
+            messages.insert(_ins, {"role": "system",
+                                   "content": _ident_seg})
+    except Exception as _e:
+        print(f"⚠️ 身份认证注入失败（已静默跳过）: {_e}")
     return messages
 
 
@@ -3425,6 +3445,16 @@ def _smart_ask_stream_impl(message, history=None, session_key="default",
     messages = _compress_history(messages, session_key)
     messages = _inject_memory_context(messages)
     messages = _inject_location_context(messages)
+    # [批47 铁血纪律] 身份ID 认证段注入（控制台链 creator 通道）：
+    # 读 identity_manager 请求级上下文（dashboard guard 注入）。
+    try:
+        from agent_state import identity_manager as _idm
+        _ident_seg = _idm.auth_prompt_segment(_idm.current_identity())
+        if not any(isinstance(m, dict) and m.get("role") == "system"
+                   and "身份认证" in str(m.get("content", "")) for m in messages[:6]):
+            messages.insert(1, {"role": "system", "content": _ident_seg})
+    except Exception:
+        pass
     # 🏠 家电上下文注入（#249 B 案）：与 smart_ask 同款，流式/同步一致
     messages = _inject_home_context(messages, message)
     if url_match and not todo_link_mode:
