@@ -18,12 +18,92 @@
 """
 import argparse
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 
 # 本机能力声明（大当家拍板的 6 键白名单内自选）
 CAPS = ["sensor.poll", "timer.cron", "notify.push", "io.gpio"]
+
+
+# ── 断网缓冲（M3 批41）：SQLite 本地任务队列 ──
+# 造物主硬件安全红线：上限 1000 条（防写满开发板存储）；轻量单表。
+_OFFLINE_DB = os.path.expanduser("~/.xj3_l0_offline.db")
+_OFFLINE_CAP = 1000
+
+
+def _offline_init():
+    """初始化断网缓冲表（不存在则建；损坏则重建——缓冲可牺牲）。"""
+    import sqlite3
+    try:
+        db = sqlite3.connect(_OFFLINE_DB)
+        db.execute("CREATE TABLE IF NOT EXISTS buf ("
+                   "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                   "task_id TEXT UNIQUE, cap TEXT, payload TEXT, "
+                   "deadline_s INTEGER, enqueued_at REAL)")
+        db.commit()
+        return db
+    except Exception:
+        try:
+            os.remove(_OFFLINE_DB)
+            db = sqlite3.connect(_OFFLINE_DB)
+            db.execute("CREATE TABLE buf ("
+                       "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                       "task_id TEXT UNIQUE, cap TEXT, payload TEXT, "
+                       "deadline_s INTEGER, enqueued_at REAL)")
+            db.commit()
+            return db
+        except Exception:
+            return None
+
+
+def offline_enqueue(task):
+    """任务入断网缓冲（PC 不可达时任务不丢；满 1000 弃最旧）。"""
+    import sqlite3, json as _json
+    db = _offline_init()
+    if not db:
+        return False
+    try:
+        n = db.execute("SELECT COUNT(*) FROM buf").fetchone()[0]
+        if n >= _OFFLINE_CAP:
+            db.execute("DELETE FROM buf WHERE id=(SELECT MIN(id) FROM buf)")
+        db.execute("INSERT OR REPLACE INTO buf "
+                   "(task_id, cap, payload, deadline_s, enqueued_at) "
+                   "VALUES (?,?,?,?,?)",
+                   (task.get("task_id"), task.get("cap"),
+                    _json.dumps(task.get("payload") or {}),
+                    int(task.get("deadline_s") or 300), time.time()))
+        db.commit()
+        return True
+    except Exception:
+        return False
+    finally:
+        db.close()
+
+
+def offline_drain(pc, device):
+    """恢复在线后按序补执行缓冲任务（时间戳保真）。"""
+    import sqlite3, json as _json
+    db = _offline_init()
+    if not db:
+        return 0
+    rows = db.execute("SELECT task_id, cap, payload, deadline_s "
+                      "FROM buf ORDER BY id ASC").fetchall()
+    done = 0
+    for tid, cap, payload_json, deadline_s in rows:
+        try:
+            payload = _json.loads(payload_json or "{}")
+            ok, result = execute_task({"cap": cap, "payload": payload,
+                                       "deadline_s": deadline_s})
+            report_task(pc, device, tid, ok, result)
+            done += 1
+        except Exception:
+            break   # PC 又不可达——剩余留缓冲下轮再补
+        db.execute("DELETE FROM buf WHERE task_id=?", (tid,))
+        db.commit()
+    db.close()
+    return done
 
 
 _AUTH_CODE = ""   # 模块级（main 设置）——LAN 访问码（生产 dashboard 的
@@ -86,6 +166,19 @@ def net_ok():
         return False
 
 
+def _lan_ip():
+    """本机 LAN IP（注册 meta 用——PC 反向探活直连它）。"""
+    import socket as _sock
+    try:
+        s = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+        s.connect(("198.18.31.0", 1))   # 假连网关（不发包）
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return ""
+
+
 def register_full(pc, device, args):
     payload = {
         "device": device,
@@ -94,7 +187,8 @@ def register_full(pc, device, args):
         "ttl": 86400,
         "autonomy": "local_automaton",   # 大当家边界：本地自动机
         "level": "L0",
-        "meta": {"hostname": device, "agent": "l0_agent.py M1"},
+        "meta": {"hostname": device, "agent": "l0_agent.py M1",
+             "lan_ip": _lan_ip(), "probe_port": 9701},
     }
     resp = _post(pc, "/api/mesh/register", payload)
     if resp.get("code") == 200:
@@ -175,6 +269,24 @@ def report_task(pc, device, task_id, ok, result):
         "result": result or {}})
 
 
+def _probe_listener(port=9701):
+    """反向探活监听（M3）：PC 直连本端口测可达性——accept 即关，零逻辑。"""
+    import socket as _sock
+    try:
+        srv = _sock.socket()
+        srv.setsockopt(_sock.SOL_SOCKET, _sock.SO_REUSEADDR, 1)
+        srv.bind(("0.0.0.0", port))
+        srv.listen(2)
+        while True:
+            try:
+                conn, _ = srv.accept()
+                conn.close()
+            except Exception:
+                time.sleep(1)
+    except Exception:
+        pass   # 端口被占/无权限——探活缺席不碍主链
+
+
 def main():
     ap = argparse.ArgumentParser(description="小橘3号 L0 设备代理（M1）")
     ap.add_argument("--pc", required=True, help="PC 主控地址 http://ip:5003")
@@ -190,6 +302,8 @@ def main():
     backoff = args.interval
     print(f"[L0] 启动：pc={args.pc} device={args.device} "
           f"caps={CAPS} autonomy=local_automaton")
+    import threading as _th
+    _th.Thread(target=_probe_listener, daemon=True).start()
     while True:
         try:
             if fp is None:
@@ -225,6 +339,13 @@ def main():
                   f"（断网缓冲退避）")
             time.sleep(backoff)
             backoff = min(backoff * 2, 300)   # 指数退避上限 5 分钟
+            # [M3] 恢复在线后先补执行断网缓冲（按序，时间戳保真）
+            try:
+                drained = offline_drain(args.pc, args.device)
+                if drained:
+                    print(f"[L0] 断网缓冲补执行 {drained} 条任务")
+            except Exception:
+                pass
             continue
         time.sleep(args.interval)
 

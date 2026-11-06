@@ -1220,6 +1220,44 @@ def api_mesh_devices():
         return jsonify({"code": 500, "error": str(e)}), 500
 
 
+@app.route('/api/mesh/ping/<device>', methods=['POST'])
+def api_mesh_ping(device):
+    """PC→L0 反向探活（M3）：TCP 连设备侧探活端口，防单向假在线。
+
+    L0 agent 注册时 meta 里可带 probe_port（默认 9701）；本端点直连
+    设备 LAN IP（需 meta 带 lan_ip）——3s 超时。探活结果不写库（瞬时
+    态，设备全景的 online 仍以心跳 90s 窗口为准）。"""
+    import socket as _sock
+    try:
+        from agent_state import mesh_registry as _mesh
+        reg = _mesh.load_registry()
+        e = reg.get(str(device or "").strip()[:64])
+        if not e:
+            return jsonify({"code": 404, "error": "设备未注册"}), 404
+        meta = e.get("meta") or {}
+        lan_ip = str(meta.get("lan_ip") or "")
+        port = int(meta.get("probe_port") or 9701)
+        if not lan_ip:
+            return jsonify({"code": 400,
+                            "error": "设备注册未带 lan_ip（agent 需升级）"})
+        s = _sock.socket()
+        s.settimeout(3)
+        t0 = time.time()
+        try:
+            s.connect((lan_ip, port))
+            rtt_ms = round((time.time() - t0) * 1000, 1)
+            return jsonify({"code": 200, "data": {
+                "device": device, "reachable": True, "rtt_ms": rtt_ms}})
+        except Exception as pe:
+            return jsonify({"code": 200, "data": {
+                "device": device, "reachable": False,
+                "error": str(pe)[:80]}})
+        finally:
+            s.close()
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
 @app.route('/api/mesh/dispatch', methods=['POST'])
 def api_mesh_dispatch():
     """任务下发（M2）：入队+即时仲裁——幂等键防重复下发。"""

@@ -4107,6 +4107,79 @@ var qrcode = function() {
         setInterval(refresh, 30000);
     })();
 
+    // ==================== mesh 调度面板（M3 批41，2026-11-06）====================
+    // GET /api/mesh/tasks 15s 轮询：任务状态机全景 + 死信队列可视化 +
+    // GET /api/mesh/devices 能力视图（真板子/仿真节点统一展示）。
+    (function initMeshPanel() {
+        const host = document.getElementById('mesh-panel');
+        if (!host) return;   // 容器在 index.html（设备卡下方）
+
+        const STATUS_ZH = { queued: '排队', dispatched: '已派发',
+                            done: '完成', dead: '死信' };
+
+        function esc(s) {
+            return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'
+            }[c]));
+        }
+
+        function renderTasks(d) {
+            if (!d || !Array.isArray(d.tasks)) return;
+            const dead = d.dead_letters || [];
+            const counts = { queued: 0, dispatched: 0, done: 0, dead: 0 };
+            d.tasks.forEach(t => { if (counts[t.status] != null) counts[t.status]++; });
+            let html = '<div style="display:flex;gap:8px;flex-wrap:wrap;'
+                + 'margin-bottom:6px;font-size:12px">'
+                + ['queued', 'dispatched', 'done', 'dead'].map(s =>
+                    '<span style="padding:2px 10px;border-radius:999px;'
+                    + (s === 'dead' && counts[s] > 0
+                        ? 'background:#fee2e2;color:#dc2626;font-weight:600'
+                        : s === 'done' ? 'background:#dcfce7;color:#16a34a'
+                        : 'background:#f1f5f9;color:#64748b') + '">'
+                    + (STATUS_ZH[s] || s) + ' ' + counts[s] + '</span>').join('')
+                + '</div>';
+            const recent = d.tasks.slice(-8).reverse();
+            html += '<div style="font-size:11.5px;line-height:1.8">';
+            if (recent.length === 0) {
+                html += '<div style="color:#9ca3af">暂无 mesh 任务'
+                    + '（香橙派等 L0 设备的任务会出现在这里）</div>';
+            }
+            recent.forEach(t => {
+                const dot = t.status === 'dead' ? '🔴'
+                    : t.status === 'done' ? '🟢'
+                    : t.status === 'dispatched' ? '🔵' : '⚪';
+                html += '<div>' + dot + ' <b>' + esc(t.cap) + '</b> · '
+                    + (STATUS_ZH[t.status] || t.status)
+                    + ' → ' + esc(t.assigned || '待派')
+                    + (t.dispatch_count > 1
+                        ? ' · 重派' + t.dispatch_count : '')
+                    + '</div>';
+            });
+            html += '</div>';
+            if (dead.length > 0) {
+                html += '<div style="margin-top:8px;padding:8px 10px;'
+                    + 'border:1px solid #fecaca;border-radius:8px;'
+                    + 'background:#fef2f2;font-size:11.5px">'
+                    + '<b style="color:#dc2626">☠️ 死信队列（'
+                    + dead.length + ' 条）</b>——重派 2 次仍失败的任务，'
+                    + '需要人工关注：<br>'
+                    + dead.slice(-3).map(t => '· ' + esc(t.cap) + ' → '
+                        + esc(t.assigned || '?')).join('<br>')
+                    + '</div>';
+            }
+            host.innerHTML = html;
+        }
+
+        function refresh() {
+            fetch('/api/mesh/tasks')
+                .then(r => r.json())
+                .then(d => renderTasks(d && d.data))
+                .catch(() => {});
+        }
+        refresh();
+        setInterval(refresh, 15000);
+    })();
+
     // ==================== 输入扩展栏（UI 一期 2026-10-25，豆包式） ====================
     // ＋ 轻量菜单（上传/截图/链接——二三期能力入口，一期占位 toast）+
     // ⚡技能/🧩插件双入口（浮层清单）+ 上下文标签条（动态渲染当前任务）。
