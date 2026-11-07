@@ -7038,6 +7038,19 @@ var qrcode = function() {
         const row = document.createElement('details');
         row.className = 'settings-about-row';
         row.id = 'dev-switch-row';
+        // [批49+ 兜底·队长令] toggle（展开）时若 admin 组还没渲染（异步
+        // 重渲竞态的最后一道保险），强制同步补一次 loadSettings()——
+        // 不依赖启动时序，展开即保证管理员开关 14 项在场。DEV_STATE.mode_on
+        // 为 false 时（正常关闭态）不触发，避免关着也重拉。
+        row.addEventListener('toggle', function () {
+            if (row.open && DEV_STATE.mode_on === true
+                    && !document.querySelector('.settings-group-title + .settings-field, [data-tier="admin"]')) {
+                const hasAdmin = Array.from(
+                    document.querySelectorAll('.settings-group-title')
+                ).some(function (t) { return t.textContent === '管理员开关'; });
+                if (!hasAdmin) loadSettings();
+            }
+        });
         const sum = document.createElement('summary');
         sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:13px;'
             + 'list-style:revert;';
