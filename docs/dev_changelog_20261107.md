@@ -194,3 +194,20 @@
 **PYZ 实抓小坑（落库）**：`ZlibArchiveReader(exe, start_offset=toc_offset)` 会报 `PYZ magic pattern mismatch`（TOC 偏移是相对 archive 数据区，非文件绝对偏移，`CArchiveReader` 新版无 `pkg_start`）；`z.extract(mod)` 又会因跨 Python 版本 marshal 格式报 `bad marshal data`。正解：`CArchiveReader.extract("PYZ.pyz")` 取整块 PYZ bytes 落临时文件 → `ZlibArchiveReader(tmp)` 拿 TOC → 按 `(pos, length)` 切块 `zlib.decompress` 后**直接搜字节常量**，不做 `marshal.loads`。
 
 🏁 **代码 / 构建产物 / 已安装实例三者对齐 v2.5.3 且全机唯一；云端已部署且验签通过；真机可开测。所有后台任务收口，进入完全静默待命。**
+
+## 【事故记录·铁律三全量】trust 误覆盖 10 秒 500（2026-11-07 18:0x）
+
+> 【真实发生时间】2026-11-07 18:0x ｜【补写时间】2026-11-07 18:3x（秘书工单④-4 指令补录，双时间戳）
+
+**背景**：批49++ 双线救火中线二——修复香橙派声誉分。生产注册表 `F:/XUNandxiaoju3/agent_state/device_mesh.json` 中 `orangepi-3b` 条目有两个语义完全不同的字段：`trust`（per-cap **dict**，如 `{"sensor.poll": "self", ...}`，能力信任分级）与 `reputation`（**float**，调度声誉分）。
+
+**根因**：修复声誉时未核对键的类型语义，把 `trust` 误当成声誉字段覆盖为 `1.0`（float）。`mesh_registry.capability_view` 第 193 行消费点 `(e.get("trust") or {}).get(c)`：float `1.0` 为**真值**，`or {}` 兜底不生效，对 float 调 `.get()` → `AttributeError` → `/api/mesh/devices` **500**。同类消费点共 2 处（caps_effective 判定 + caps_pending_verify 收集）。
+
+**恢复过程（10 秒内）**：发现 500 后立即从备份 `device_mesh.json.bak-20261107-180024` 读出正确 `trust` dict 结构恢复，同时把声誉写进正确的 `reputation` 键位；接口即恢复 200。事后用临时注册表文件精确复现（`AttributeError: 'float' object has no attribute 'get'`，崩点行号实锤）。
+
+**防呆落地（批49+++ 秘书工单④）**：
+- `load_registry()` 逐条目类型矫正：`trust` 非 dict → 按 caps 重建 self/pending 语义 dict；`reputation` 非 int/float（含 bool）→ 置 1.0；`caps` 非 list → 置 []。坏类型不落盘扩散、接口恒 200，原始文件不动（下次 register 覆写自愈）。
+- 测试锚 `tests/test_mesh_trust_guard.py` 3 条（float trust 不崩 / 坏 reputation 矫正 / trust=None 按 caps 重建 pending 语义）。
+- 实测对比：改前 `trust=1.0` → `/api/mesh/devices` **500**；改后同款坏数据 → **200** 且 `trust` 矫正为 `{"sensor.poll": "self"}`、`reputation` 矫正为 `1.0`。
+
+**教训（永久）**：改生产 JSON 前必须先看清每个键的类型语义（dict/float/list），拿不准先 cat 备份对照；「直觉字段名」不可信——本项目 `trust` 与 `reputation` 中文名都像"信任"，语义却完全不同。绕过 API 直接写盘时尤其危险（无任何校验层）。

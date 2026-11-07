@@ -74,11 +74,34 @@ def _now():
 
 
 def load_registry():
-    """读注册表（损坏/缺失返回空表）。"""
+    """读注册表（损坏/缺失返回空表）。
+
+    [批49+++ trust 防呆·2026-11-07 秘书工单] 2026-11-07 18:0x 事故：手工
+    修声誉时把 trust（per-cap dict）误覆盖为 float 1.0 → capability_view
+    的 `(e.get("trust") or {}).get(c)` 对 float 真值调 .get() →
+    AttributeError → /api/mesh/devices 500。防呆：读入时逐条目矫正类型
+    ——trust 非 dict → 置 {}（按 caps 重建 self 语义）、reputation 非
+    float/int → 置 1.0、caps 非 list → 置 []。坏类型不落盘扩散，接口
+    恒 200；原始文件不动（下次 register 覆写自愈）。"""
     try:
         with open(MESH_REGISTRY_FILE, encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        for e in data.values():
+            if not isinstance(e, dict):
+                continue
+            tr = e.get("trust")
+            if not isinstance(tr, dict):
+                caps = e.get("caps") if isinstance(e.get("caps"), list) else []
+                e["trust"] = {c: ("pending" if c in MESH_CAP_VERIFIED_REQUIRED
+                                  else "self") for c in caps}
+            rep = e.get("reputation")
+            if not isinstance(rep, (int, float)) or isinstance(rep, bool):
+                e["reputation"] = 1.0
+            if not isinstance(e.get("caps"), list):
+                e["caps"] = []
+        return data
     except (OSError, ValueError):
         return {}
 
