@@ -228,6 +228,23 @@ class SettingsTabJsTests(unittest.TestCase):
         self.assertIn("if (!(unlocked && on)) {", cjs)
         self.assertIn("if (row) row.remove();", cjs)
         self.assertIn("'tap7 重新点亮'", cjs)
+        # [批51 P1-3 队长工单] 老板「展开后整页空」排查副产物——四个行为/结构锚：
+        # ①tap7→回来链：already-unlocked 且 OFF 态走 setDevMode(true) 重新点亮
+        self.assertIn("setDevMode(true, 'tap7 重新点亮');", cjs)
+        # ②toggle 救场链：展开折叠条时 admin 组不在场 → 拉真源 → mode_on=true
+        #   才 loadSettings() 重渲（tap7 点亮后 admin 回来的兜底路径）
+        self.assertIn("if (hasAdmin) return;   // 已在场，无需救", cjs)
+        self.assertIn("loadSettings();   // 渲染门已开，admin 14 项必出", cjs)
+        # ③二次 OFF 幂等：OFF 分支重渲触发恰好一处（重复 OFF 不重复触发）
+        self.assertEqual(cjs.count("if (hasAdminNow) loadSettings();"), 1)
+        # ④结构锚（锁定现状防漂移）：14 项 admin 由 renderSettingsItems 渲染
+        #   在 settings-list 直挂层级（折叠条**外部**、其上方）；折叠条内部
+        #   只有 summary+开关行（老板所见「展开后空」的结构根源，2026-11-07
+        #   CDP 实测折叠条居中时 admin 组标题在视口 y=-897）。若日后把 14 项
+        #   移入折叠条内部，本锚须同步改写。
+        self.assertIn("if (tier === 'admin' && !devOn) return;", cjs)
+        self.assertIn("settingsListEl.appendChild(title);", cjs)
+        self.assertIn("txt.textContent = '高危项 TOTP 验证+审计';", cjs)
         self.assertIn("setDevMode(input.checked, 'switch')", cjs)
         self.assertIn("dev_unlocked", cjs)
         self.assertIn("dev_mode_on", cjs)
