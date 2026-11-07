@@ -169,3 +169,28 @@
 - **封板提交 `189d188`**（16 文件 / +2373 −47，2026-11-07 12:5x）。**归档缺口修复**：`_dev/` 被 `.gitignore` 整体忽略，而 `tests/test_m4_deploy_guard.py` 按路径装载 `_dev/relay/deploy_cloud.py`，不入库则换机 clone 后测试直接挂 → 本批 `git add -f` 强制纳入 `_dev/relay/deploy_cloud.py` + `_dev/m4_cloud_probe.py`；`_dev/relay/{server,auth}.py` 早已跟踪。
 - 回滚：云端远端双备份 `20261107-124245`；代码 `git revert 189d188`；安装包 v2.5.2 `b8f0e6b1…` 与旧版 APK vc67 留底。
 - 门禁在队长授权覆盖安装并复验 `[PASS]` 之前，**不得开口请测**。
+
+---
+
+## 批 48 【终章 13:0x】授权选项 A：v2.5.3 覆盖安装 + 真机开测门禁解除
+
+> 队长 12:5x 拍板 **A**：「授权你强行关停目前运行的 v2.5.2 生产进程……装完后跑 install_gate，必须给我看到 [PASS] 和全机唯一。」本轮**零代码改动**，纯运维 + 文档。
+
+| 步骤 | 实证 |
+|---|---|
+| ① 停机前 | 待装包 SHA `329f1bf75b9ff7bb6e…` 核对一致；门禁仍 `[FAIL]`（2.5.2→2.5.3 预期态）；**生产进程当时已 0 个**，`taskkill /F /IM xiaoju3.exe /T` 幂等 rc=128（无匹配进程） |
+| ② 回滚锚 | `F:\XUNandxiaoju3\xiaoju3.exe.bak-pre-2.5.3`（v2.5.2 原 exe，37,515,824 B，`16d5b544…`） |
+| ③ 静默覆盖 | `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=F:\XUNandxiaoju3` → **rc=0**，耗时 52.9s |
+| ④ 门禁 | `[PASS] 已安装版本 = v2.5.3 且全机唯一`（exit 0）；卸载记录 / HKCU Run / 两处快捷方式全部指向唯一路径，隔离区旧版只监控不参与互斥 |
+| ⑤ 二进制同源 | 生产 exe 与构建源 `dist\xiaoju3\xiaoju3.exe` **SHA256 同为 `7ea1f560859333be5f16e2b965d0506d16fe1d61a684472ef2d9249e952d1f9e`**（37,522,734 B） |
+| ⑥ 包内代码 | 从**生产 exe** 抽 `PYZ.pyz`（6,105 模块），按 TOC 偏移**手动 zlib 解压**绕开 `marshal.loads` 版本差异 → 三模块 M4 常量全命中，**「生产 exe 确含 M4 全链代码 = True」**；临时 PYZ 已清理 |
+| ⑦ 重新拉起 | `Register-ScheduledTask` + `Start-ScheduledTask`（Interactive / Limited、无 trigger）→ **跨会话复核 3 进程 / SessionId 1 / 5003 True**；`Unregister-ScheduledTask` 后 `TASK_LEFT=False` 且进程不受影响；拉起后门禁复跑仍 `[PASS] 运行中 3 个` |
+| ⑧ 现网盘点 | `/api/identity/status` → `creator / ID-000001 / 用户XUN / identity_contract:2 / via:loopback`；`/api/mesh/devices` → **`orangepi-3b` 在线**、四项能力；`/api/mesh/tasks` → 历史 `notify.push` 有 `dispatch → done` |
+
+**cap 口径订正（工程底账同步改）**：`dispatchMeshTask` 取 `caps[0]`，只有设备**完全无 caps** 才兜底 `'shell'`；当前香橙派在线且带四项能力 → 实际派发 `cap='sensor.poll'`，在 `MESH_CAP_ALLOWLIST` 六键之内，历史任务也跑到过 `done`，**不是「必然 queued」**。此前底账把兜底路径写成了常态，已订正。
+
+**两份清单分工**：`v2.5.3_M4双线验证清单_手机身份补票与中继透传_20261107.md` = 部署 / 构建 / 回归工程底账（已标注门禁解除 + cap 订正）；**唯一现行真机清单** = `v2.5.3_M4真机验收清单_电脑端与手机端_20261107.md`（电脑端 A1–A7、手机端 B1–B7、3 分钟极速路径、判定口径、回滚）。
+
+**PYZ 实抓小坑（落库）**：`ZlibArchiveReader(exe, start_offset=toc_offset)` 会报 `PYZ magic pattern mismatch`（TOC 偏移是相对 archive 数据区，非文件绝对偏移，`CArchiveReader` 新版无 `pkg_start`）；`z.extract(mod)` 又会因跨 Python 版本 marshal 格式报 `bad marshal data`。正解：`CArchiveReader.extract("PYZ.pyz")` 取整块 PYZ bytes 落临时文件 → `ZlibArchiveReader(tmp)` 拿 TOC → 按 `(pos, length)` 切块 `zlib.decompress` 后**直接搜字节常量**，不做 `marshal.loads`。
+
+🏁 **代码 / 构建产物 / 已安装实例三者对齐 v2.5.3 且全机唯一；云端已部署且验签通过；真机可开测。所有后台任务收口，进入完全静默待命。**
