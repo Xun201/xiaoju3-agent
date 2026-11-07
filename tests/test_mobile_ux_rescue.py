@@ -348,16 +348,15 @@ class BulletproofLayoutAnchors(unittest.TestCase):
         self.assertEqual(html.count('width="24" height="24"'), 4)
 
     def test_visible_version(self):
-        """锚㉛（版本无关化，2026-11-05 v2.3.3 批）：APP_VERSION 动态对齐
-        xiaoju3.py XIAOJU3_VERSION 单一事实源。历史硬编码 v2.3.2 每升一次
-        版必假红，改为实抓常量后升版零改动；三源一致性由
-        sync_front_version.py（build_exe.bat / build_apk.py 双链）保证，
-        与 test_mobile_m27_ui 锚⑩ 同款防漂移。"""
+        """锚㉛（2026-11-07 队长立宪重构）：终端版本号互不相关——手机
+        APP_VERSION 不再对齐 xiaoju3.py XIAOJU3_VERSION，唯一来源=
+        build_apk.py --version-name（打包时写入）。锚语义改为：APP_VERSION
+        常量存在 + 注释声明独立版本纪律；三源一致性由
+        sync_front_version.py（仅复制不改值）+ 闸四保证。"""
         import re
         js = _read("mobile_app.js")
-        core = _read("xiaoju3.py")
-        ver = re.search(r'XIAOJU3_VERSION\s*=\s*["\']([^"\']+)', core).group(1)
-        self.assertIn("var APP_VERSION = 'Mobile v%s';" % ver, js)
+        self.assertRegex(js, r"var APP_VERSION = 'Mobile v[\d.]+';")
+        self.assertIn("终端版本号互不相关", js)
 
 
 if __name__ == "__main__":

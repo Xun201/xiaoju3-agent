@@ -40,11 +40,12 @@ if not defined XJ3_VER (
 )
 echo     版本 %XJ3_VER%
 
-rem [2026-11-05 老板令] 打包脚本自动同步前端版本号，杜绝"PC 升了前端没升"
-echo [2.2/5] 前端版本号自动同步（xiaoju3.py → mobile_app.js 三源）...
+rem [2026-11-07 队长立宪] 终端版本号互不相关：不再把 PC 版本抄进手机前端。
+rem 本链只维护前端三源 SHA 一致（复制不改值）；手机版本由 build_apk.py --version-name 独立指定。
+echo [2.2/5] 前端三源一致性维护（仅复制，不改版本号）...
 %PY% sync_front_version.py
 if errorlevel 1 (
-    echo [FAIL] 前端版本同步失败——不带错版本出包。
+    echo [FAIL] 前端三源同步失败——不带坏源出包。
     endlocal
     exit /b 1
 )

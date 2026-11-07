@@ -200,9 +200,10 @@ def do_build(args):
     if src2 != src:
         open(gradle, "w", encoding="utf-8", newline="\n").write(src2)
         print("[build] 版本三件套 → %d / %s" % (args.version_code, args.version_name))
-    # 🧯 版本自动同步（2026-11-05 老板令：闸二曾拦版本漂移）：
-    # --version-name 自动写入 mobile_app.js APP_VERSION（三源），闸二
-    # 特征码从此不依赖人工记着改前端版本——根治"PC 版本升了前端没升"。
+    # 🧯 版本写入（2026-11-07 队长立宪重构）：
+    # 手机版本号由 --version-name 独立指定（与 PC XIAOJU3_VERSION 互不相关），
+    # 写入 APP_VERSION 仍在本链（闸二特征码载体）+ 三源复制对齐；
+    # PC 打包链（build_exe.bat）已不再触碰手机 APP_VERSION。
     _sync_front_version(args.version_name)
     gate1_sync(overwrite=True)
     gate4_three_source()
@@ -236,11 +237,13 @@ def do_build(args):
 
 
 def _sync_front_version(version_name):
-    """前端 APP_VERSION 自动对齐 --version-name（三源同步）。
+    """手机版 APP_VERSION 写入 + 三源同步（2026-11-07 队长立宪重构版）。
 
-    mobile_app.js 的 APP_VERSION 是闸二特征码的载体（'v2.3.1' 命中即
-    靠它）——人工忘改就闸二拦截假打包。此处 --build 自动改写+三源
-    SHA 对齐，闸四校验在后。version_name 无 v 前缀时补 v。
+    版本号纪律：手机版本与 PC（xiaoju3.py XIAOJU3_VERSION）互不相关，
+    唯一来源=本函数的 --version-name 参数（本链显式指定）。
+    APP_VERSION 是闸二特征码的载体——人工忘改就闸二拦截假打包，
+    此处自动改写 + 三源 SHA 对齐（闸四校验在后）。
+    version_name 无 v 前缀时补 v。
     """
     import re as _re
     tag = "v%s" % version_name.lstrip("vV")

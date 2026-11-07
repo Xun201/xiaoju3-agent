@@ -303,12 +303,13 @@ class PairRowAndVersionAnchorTests(M27SourceBase):
         self.assertNotIn("'flex:none;font-weight:600;'", self.js)
 
     def test_app_version_display(self):
-        """锚⑩（版本无关化）：APP_VERSION 必须与 PC 单一版本源 xiaoju3.py
-        对齐（发版不再打断本锚）；关于页在线/离线双路径都展示本地常量。"""
+        """锚⑩（2026-11-07 队长立宪重构）：终端版本号互不相关——手机
+        APP_VERSION 不再对齐 xiaoju3.py；唯一来源=build_apk.py
+        --version-name（打包时写入）。锚语义：常量存在 + 独立版本纪律
+        注释 + 关于页在线/离线双路径都展示本地常量。"""
         import re
-        core = _read("xiaoju3.py")
-        ver = re.search(r'XIAOJU3_VERSION\s*=\s*["\']([^"\']+)', core).group(1)
-        self.assertIn("var APP_VERSION = 'Mobile v%s';" % ver, self.js)
+        self.assertRegex(self.js, r"var APP_VERSION = 'Mobile v[\d.]+';")
+        self.assertIn("终端版本号互不相关", self.js)
         about = _span(self.js, "function renderAboutPanel(body) {", "/* ==================== 6.6")
         self.assertEqual(about.count("'App 版本：' + APP_VERSION"), 2)
 

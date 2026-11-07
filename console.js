@@ -7068,6 +7068,7 @@ var qrcode = function() {
         const list = document.getElementById('settings-list');
         if (!api || typeof api.get_dev_pref !== 'function' || !list) return;
         api.get_dev_pref().then(function (pref) {
+            const prevOn = DEV_STATE.mode_on;
             DEV_STATE.unlocked = !!(pref && pref.unlocked);
             DEV_STATE.mode_on = !!(pref && pref.mode_on);
             let row = document.getElementById('dev-switch-row');
@@ -7077,11 +7078,22 @@ var qrcode = function() {
                 return;
             }
             const on = !!(pref && pref.mode_on);
+            // [批49 修复] F5/重启后 DEV_STATE 初值恒 false——首渲染把 admin
+            // 组藏掉（14 项），此处异步拿到 mode_on=true 后若不重渲，设置页
+            // 只剩开关一行（真机实锤"开发者模式只剩一行"）。先确保开关行
+            // 在 DOM（=loadSettings 已跑过本函数至少一次），再判跃迁：仅
+            // false→true 时补一次 loadSettings()（admin 组随重渲出现）；
+            // setDevMode 拨开关路径 DEV_STATE 先行更新，prevOn 已=新值，
+            // 不触发；重渲尾部再进本函数时 prevOn 已=true，无死循环。
             if (!row) {
                 row = buildDevSwitchRow();
                 const about = document.getElementById('settings-about');
                 if (about) list.insertBefore(row, about);   // 关于条目上方
                 else list.appendChild(row);
+            }
+            if (!prevOn && on) {
+                loadSettings();   // admin 组随 DEV_STATE.mode_on=true 重渲出现
+                return;   // loadSettings 尾部会再调本函数恢复开关行/徽标
             }
             const input = row.querySelector('#dev-mode-switch');
             if (input) input.checked = on;

@@ -215,6 +215,11 @@ class SettingsTabJsTests(unittest.TestCase):
         # B2c 持久化：开关行（unlocked 才显示/ON-OFF 独立持久化/F5 恢复无重置）
         self.assertIn("function buildDevSwitchRow()", cjs)
         self.assertIn("function applyDevSwitchRow()", cjs)
+        # [批49] F5/重启"开发者模式只剩一行"根治锚：DEV_STATE 初值 false →
+        # 首渲染藏 admin 组；applyDevSwitchRow 异步拿到 mode_on=true 后必须
+        # 补一次 loadSettings() 重渲（false→true 跃迁守卫，无死循环）。
+        self.assertIn("const prevOn = DEV_STATE.mode_on;", cjs)
+        self.assertIn("if (!prevOn && on) {", cjs)
         self.assertIn("setDevMode(input.checked, 'switch')", cjs)
         self.assertIn("dev_unlocked", cjs)
         self.assertIn("dev_mode_on", cjs)

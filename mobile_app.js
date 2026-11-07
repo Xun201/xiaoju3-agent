@@ -3686,7 +3686,7 @@
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
      * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
      * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v2.5.3';   /* 版本由 xiaoju3.py 的 XIAOJU3_VERSION 单一事实源控制：sync_front_version.py 在两条打包链前自动改写本行并同步前端三源，勿手改 */
+    var APP_VERSION = 'Mobile v1.0.0';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走）；由 build_apk.py --version-name 在打包时改写并同步三源 */
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })
