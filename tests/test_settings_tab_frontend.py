@@ -266,6 +266,22 @@ class SettingsTabJsTests(unittest.TestCase):
         self.assertIn("aboutRow.remove()", cjs)    # 重渲染先摘
         self.assertIn("settingsListEl.appendChild(aboutRow)", cjs)   # 渲染后放回列表尾
 
+    def test_dev_row_block_layout_css(self):
+        """[批53 排版修复·2026-11-08 老板令] 乙方案后折叠条内含 14 项，
+        借「关于」行的 flex 横排会把内容 div 当右侧箭头挤到右边（老板截图
+        实锤「▼开发者模式在左、14 项在右、中间大片空白」）。锚=index.html
+        必须有 ID 作用域的块级覆盖（display:block + 内容全幅），
+        且 .settings-about-row 原 flex 规则原样保留（关于条目不受影响）。"""
+        html = _read("index.html")
+        self.assertIn("#dev-switch-row.settings-about-row { display: block; }", html)
+        self.assertIn("#dev-switch-row.settings-about-row > div { width: 100%; }", html)
+        # 原「关于」行 flex 横排规则不被误改（防顺手改坏）
+        self.assertIn(
+            ".settings-about-row { margin-top: 0; padding: 10px 8px; "
+            "display: flex; align-items: center; justify-content: space-between; "
+            "cursor: pointer; user-select: none; border-radius: 6px; font-size: 14px; }",
+            html)
+
     def test_settings_back_binding(self):
         """#264 B2d③ B 方案：设置页「← 返回」→ switchChatTab('console')；
         齿轮入口路径不变（switchChatTab('settings')）。"""

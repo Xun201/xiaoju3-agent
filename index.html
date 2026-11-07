@@ -424,6 +424,12 @@
         /* 关于条目（#264 B2c 修正：看齐手机列表样式——普通一项，与上方表单项视觉连续，无独立块间距/分隔线） */
         .settings-about-row { margin-top: 0; padding: 10px 8px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; user-select: none; border-radius: 6px; font-size: 14px; }
         .settings-about-row:hover { background: var(--color-progress-track, #eef2fb); }
+        /* [批53 排版修复·2026-11-08 老板令] dev 折叠条不能再借「关于」行的
+           flex 横排——乙方案后 details 内含 14 项，横排把内容 div 当「右侧
+           箭头」挤到右边=排版爆炸。ID 作用域改块级纵向：summary 在上、
+           内容全幅在下，与常规设置对齐。 */
+        #dev-switch-row.settings-about-row { display: block; }
+        #dev-switch-row.settings-about-row > div { width: 100%; }
         .settings-about-arrow { opacity: .5; font-size: 18px; line-height: 1; }
         .settings-group-title { font-weight: 600; font-size: 13px; opacity: .75; margin: 14px 0 4px; }
         .settings-empty { opacity: .65; padding: 18px 0; text-align: center; }
