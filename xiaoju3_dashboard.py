@@ -191,8 +191,8 @@ def _lan_auth_guard():
     # [批47] 请求级身份注入（铁血纪律 2）——置于所有早退之前：
     # 回环=本机主控（造物主登录态）；带 XIAOJU3_CREATOR_ID Header 且
     # 匹配=显式凭证；其余 LAN 访客。注入 identity_manager 上下文
-    # （threading.local 并发隔离）——聊天链 console_cloud_chat 据此
-    # 注入"用户XUN"或访客提示词；QQ 链无上下文=一律访客。
+    # （[批47c] ContextVar 按上下文隔离）——聊天链 console_cloud_chat
+    # 据此注入"用户XUN"或访客提示词；QQ 链无上下文=一律访客。
     try:
         from agent_state import identity_manager as _idm
         if request.remote_addr in ("127.0.0.1", "::1"):
@@ -202,7 +202,10 @@ def _lan_auth_guard():
                     or "").strip()
             _ident_snap = _idm.resolve_internal(cred)
         _idm.set_current_identity(_ident_snap)
-        _idm.set_request_snapshot(_ident_snap)   # [批47] 跨线程快照
+        # [批47c] 每请求捕获一份独立上下文快照存 flask.g（werkzeug 请求
+        # 级隔离）。流式 generator 在别的线程执行，其两个 runner 用该快照
+        # 的副本恢复身份——彻底替代旧的模块级全局 _SNAPSHOT（并发串号根因）。
+        g.xj3_identity_ctx = _idm.capture_identity_context()
     except Exception:
         pass
     if not _LAN_AUTH:
@@ -3333,6 +3336,10 @@ def api_chat_stream():
     # 🚫 硬性过滤（2026-10-28）：工具执行原始日志/解读轮不作为聊天历史
     history = brain.purge_polluted_history(data.get("history") or [])
     print(f"[香橙派收到消息][流式] {user_msg}")
+    # [批47c] 在请求线程取出本请求的身份上下文快照（闭包变量）。
+    # generator 执行时 flask.g 可能已失效，故此处只读一次；下方两个
+    # 新线程 runner 各用 ctx.copy() 独立副本，PC/手机并发绝不串号。
+    _ident_ctx = getattr(g, "xj3_identity_ctx", None)
 
     def generate():
         _t_stream0 = time.time()   # M2.11.4：think_secs 数据源（丢卡案还原用时胶囊）
@@ -3458,17 +3465,14 @@ def api_chat_stream():
                     q.put(_sse_frame(et, {"delta": ev.get("delta", "")}))
 
             def _cloud_runner():
-                # [批47] 身份上下文穿透线程边界：读 guard 线程的请求快照
-                # （_cloud_runner 是全新线程，threading.local 无值——快照
-                # 机制保证身份跟随请求而非线程）
+                # [批47c] 身份随「请求上下文」而非线程：用 guard 捕获的
+                # Context 的独立副本执行整条云端链，ContextVar 自动生效
+                # ——无模块级全局快照、无线程复用串号、无手动清理。
                 try:
                     from agent_state import identity_manager as _idm
-                    _idm.set_current_identity(_idm.get_request_snapshot())
-                except Exception:
-                    pass
-                try:
-                    holder["reply"] = main.console_cloud_chat(
-                        user_msg, history, on_event=_cloud_event)
+                    holder["reply"] = _idm.run_in_identity_context(
+                        _ident_ctx, lambda: main.console_cloud_chat(
+                            user_msg, history, on_event=_cloud_event))
                 except Exception as e:
                     holder["error"] = str(e)
                 finally:
@@ -3521,10 +3525,15 @@ def api_chat_stream():
                     "name": event.get("name", "")}))
 
         def runner():
+            # [批47c] 本地链同样在新线程——用本请求上下文副本执行，
+            # 与云端链口径一致（两条链都不再依赖任何全局身份状态）。
             try:
-                reply, source = brain.smart_ask_stream(
-                    _take_doc_attachments(user_msg), history, on_event=on_event,
-                    user_id="owner")   # 控制台=owner 语境（persona 修复同 api_chat）
+                from agent_state import identity_manager as _idm
+                reply, source = _idm.run_in_identity_context(
+                    _ident_ctx, lambda: brain.smart_ask_stream(
+                        _take_doc_attachments(user_msg), history,
+                        on_event=on_event, user_id="owner"))
+                # 控制台=owner 语境（persona 修复同 api_chat）
                 holder["reply"] = reply
                 holder["source"] = source
             except Exception as e:

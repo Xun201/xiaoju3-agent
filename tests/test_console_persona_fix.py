@@ -15,7 +15,10 @@ def test_dashboard_endpoints_pass_owner_uid():
     with open("xiaoju3_dashboard.py", encoding="utf-8") as f:
         src = f.read()
     assert "smart_ask(_take_doc_attachments(user_msg)," in src
-    assert "user_id=\"owner\")   # 控制台=owner 语境" in src
+    # [批47c 锚演进] 锚语句形态而非注释文本：本地 runner 现经身份上下文
+    # 副本（run_in_identity_context）执行，缩进/注释位置变化不应误报。
+    assert src.count('user_id="owner"') >= 2   # 同步链 + 流式链都传 owner
+    assert "run_in_identity_context(" in src   # 身份随请求上下文走
 
 
 # 2 行为链：user_id="owner" 时 persona 段真注入 system 消息；

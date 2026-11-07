@@ -573,8 +573,12 @@ class Ui3UploadTests(unittest.TestCase):
         self.assertIn("def _take_doc_attachments", self.dash)
         # 注入点=进大脑前、前置钩子后（斜杠指令不吃附件）
         self.assertIn("smart_ask(_take_doc_attachments(user_msg),", self.dash)
-        self.assertIn("brain.smart_ask_stream(\n                    "
-                      "_take_doc_attachments(user_msg)", self.dash)
+        # [批47c 锚演进] 锚调用形态而非缩进文本：流式链现包在身份上下文
+        # 副本里（run_in_identity_context），前缀/缩进演进不应误报。
+        self.assertRegex(
+            self.dash,
+            r"brain\.smart_ask_stream\(\s*_take_doc_attachments\(user_msg\)")
+        self.assertIn("run_in_identity_context(", self.dash)
         self.assertIn('"/api/doc_attach/clear"', self.dash)
         self.assertIn("def pick_docs", self.launcher)
         self.assertIn("allow_multiple=True", self.launcher)

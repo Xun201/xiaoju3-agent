@@ -19,6 +19,7 @@
       注入【身份认证】当前对话者是访客，严禁使用"用户XUN"称呼，
       请称呼为"朋友"。
 """
+import contextvars
 import os
 import sqlite3
 import threading
@@ -146,44 +147,58 @@ def level_of(identity_id):
 
 CREATOR_TITLE = "用户XUN"   # 造物主补充令：称呼精准定死（弃旧称）
 
-# ── 请求级身份上下文（批47）：dashboard 鉴权后注入，聊天链读取 ──
-import threading as _threading
-_ctx = _threading.local()
+# ── 请求级身份上下文（批47c 并发加固）：ContextVar 天然按上下文隔离 ──
+# 依据（Python 官方 docs.python.org/3/library/contextvars.html）：
+#   ① 「Context managers that have state should use Context Variables instead
+#      of threading.local() to prevent their state from bleeding to other
+#      code unexpectedly, when used in concurrent code.」
+#   ② 「Since each thread has its own context stack」——新线程默认不继承
+#      上下文，跨线程必须显式 copy_context().run()。
+#   ③ 「Attempting to enter an already entered context, including contexts
+#      entered in other threads, raises a RuntimeError.」——故每个 runner
+#      用 Context.copy() 拿独立副本，绝不共用同一个 Context 对象。
+# 结论：旧的模块级 _SNAPSHOT 单值 dict 已彻底删除——它是并发串号根因
+#（最后写入者覆盖全局身份）；现在身份只存在于「每请求一份的 Context」里，
+# 随闭包生命周期 GC，无全局状态、无需清理、PC/手机并发绝不串号。
+_IDENTITY_VAR = contextvars.ContextVar("xiaoju3_identity", default=None)
 
 
 def set_current_identity(identity_id):
     """当前请求身份注入（dashboard 鉴权层调用——Header 校验后）。"""
-    _ctx.identity_id = str(identity_id or "").strip()
+    _IDENTITY_VAR.set(str(identity_id or "").strip() or None)
 
 
 def current_identity(default_guest=True):
-    """读当前请求身份；未注入=访客（default_guest）或 None。"""
-    ident = getattr(_ctx, "identity_id", None)
+    """读当前上下文身份；未注入=访客（default_guest）或 None。"""
+    ident = _IDENTITY_VAR.get()
     if ident:
         return ident
     return _guest_id("internal", "anonymous") if default_guest else None
 
 
 def clear_current_identity():
-    """请求结束清理（防线程复用串号——werkzeug 每连接一线程）。"""
-    _ctx.identity_id = None
+    """请求结束清理（复位当前上下文，防线程/上下文复用串号）。"""
+    _IDENTITY_VAR.set(None)
 
 
-# ── 请求身份快照（批47）：跨线程传递（流式云端 runner 场景）──
-_SNAPSHOT = {"identity": None}
+def capture_identity_context():
+    """请求线程调用：捕获当前上下文快照（含身份 ContextVar）。
+
+    每请求一份，作为闭包变量传进流式 generator；O(1) 拷贝、随闭包
+    GC，无需全局映射或显式清理。"""
+    return contextvars.copy_context()
 
 
-def set_request_snapshot(identity_id):
-    """guard 线程写入（每请求覆盖——同步处理下最后写入即当前请求）。"""
-    _SNAPSHOT["identity"] = str(identity_id or "").strip() or None
+def run_in_identity_context(ctx, fn, *args, **kwargs):
+    """新线程调用：用独立副本进入请求上下文执行，身份随请求而非线程。
 
-
-def get_request_snapshot(default_guest=True):
-    """runner 线程读取（无快照=访客默认）。"""
-    v = _SNAPSHOT.get("identity")
-    if v:
-        return v
-    return _guest_id("internal", "anonymous") if default_guest else None
+    用 ctx.copy() 而非 ctx.run()：官方明确同一 Context 被并发/跨线程
+    重复进入会抛 RuntimeError——每个 runner 拿自己的副本即可并发安全。
+    ctx 为 None（无 guard，如 QQ 链/测试直调）时退化为普通调用，
+    此时 current_identity() 按默认访客处理。"""
+    if ctx is None:
+        return fn(*args, **kwargs)
+    return ctx.copy().run(fn, *args, **kwargs)
 
 
 def display_name(identity_id, claimed_name=""):
