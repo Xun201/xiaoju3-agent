@@ -100,3 +100,71 @@
 **小底账**：拉起后门禁复核时，脚本内部一次 `reg.exe` 查询被沙箱程序黑名单拦截，脚本兜底后输出完整 `[PASS]`；停机后那次门禁（无拦截）同样 `[PASS]`，判定不受影响。
 
 🏁 **彻底封板**：代码（`a9f2425` / `33ac5c3`）、构建产物、已安装实例三者对齐且全机唯一，生产正常运行；所有后台任务收口，**完全静默待命**。
+
+---
+
+## 批 48【12:0x–12:5x】双线并行：手机身份补票 + 中继身份透传（造物主指令）
+
+### 一、队长令
+
+> 「双线并行：手机端补票 + 中继身份透传，打通多端全链路！」第一线查 `mobile_app.js` 的 fetch / WS 请求组装，注入最新 `Identity_ID`，让 PC 端经 `contextvars` 准确识别手机是造物主设备还是访客设备，关于页显示身份状态，`build_apk.py` 重打 vc68 / 2.5.3；第二线改云端中继 `server.py`，WS 握手/注册阶段把带 `Identity_ID` 的签名透传给 PC，隧道里身份不可篡改，手机能读 `/api/mesh/devices` 与任务列表并一键派发给香橙派，改完走 `deploy_cloud.py` 一键部署。纪律：**协议升级必须旧版兼容、不要断连**；全仓回归 3623+ 全绿；打包 PC v2.5.3 + APK vc68 + 最新验证清单。
+
+### 二、架构决策：身份绝不放在客户端能自报的地方
+
+三条签名链组成「谁能证明我是谁」的闭环，全部 `hmac.compare_digest`、异常/过期/类型错一律降级访客、绝不因身份字段拒连：
+
+| # | 签发方 | 公式 | 校验点 |
+|---|---|---|---|
+| 1 | PC 配对 | `HMAC(secret, "device_id\|identity_id\|exp")` | 云端注册验签 |
+| 2 | 云端盖章 | `HMAC(secret, "device_id\|identity_id\|account_id")` | PC `trusted_peer_identity()` |
+| 3 | PC 本机桥接 | `HMAC(secret, "identity_id\|path")` | dashboard guard，绑定 path 防跨路径重放 |
+
+- **外层帧由服务端覆盖写入**：`register_ack` / `presence` / `snapshot_online` / `relay_data` 的 `identity_id` / `identity_sig` 一律服务端盖章；`relay_data` 密文 `data` 一字节不动，仍是盲中继。
+- **relay 主通道不走 `op:http` 自定义头**：手机端 `tunnelFetch()` 最终删掉空转 `headers: idHeaders`，PC `dispatch_plain_payload()` 显式 `op.pop("headers", None)`。身份只由「WS register 三字段 → 云端盖章 → PC 本机签名头」承载。
+- **兼容口径**：`PROTOCOL_VERSION` **冻结 1**、`pairing payload v=1` 冻结；register 只新增三个**可选**字段。当前 v2.5.2 客户端（带 protocol_version 但无身份三字段）正常注册、按访客处理；完全不带 protocol_version 的史前 M1-f 帧仍按既有版本闸拒绝。
+
+### 三、改了什么
+
+| 文件 | 变更 |
+|---|---|
+| `xiaoju3_dashboard.py` | 三处签名 helper + `_m4_secret()` 缓存；guard 的 relay 分支先验本机桥接签名再 `resolve_relay()`（修掉「127.0.0.1:5003 回环被误判 creator」旧漏洞）；LAN 四头验签；`/api/relay/pairing` 载荷加三可选字段；新增 `GET /api/identity/status`；`POST /api/mesh/dispatch` 加 LV4 creator 门禁（访客 403 + 人话）；CORS allow-headers 扩展 |
+| `tunnel_client.py` | `_PEER_IDENTITY` 缓存、`derive/verify_relay_attestation`、`build_identity_headers`、`observe_identity_frame`、`trusted_peer_identity`；`handle_http_op(_stream)` 支持 `extra_headers`；`_on_assembled()` 从 `from_identity/from_identity_sig` 取可信身份；`op.pop("headers", None)` 防伪造 |
+| `_dev/relay/server.py` | `Device.__slots__` 加 `identity_id`；`_identity_attest()`；注册阶段读三可选字段验签（失败只记日志不拒连）；四种外帧盖章；**模块级内联 4 个签名 helper**（运行期零依赖 `auth.py` 新符号） |
+| `_dev/relay/auth.py` | 契约副本新增 4 个纯函数，与 `server.py` 内联副本派生结果逐字一致 |
+| `_dev/relay/deploy_cloud.py` | 双文件上传 + 双远端 `ast.parse` + 备份双份 + `rollback(ts)` **真回滚**（旧脚本只 sys.exit 不回滚，云端会停摆） |
+| `mobile_app.js`（三源） | `identityCred()` / `identityHeaders()` / `parseRelayPayload()` / `adoptRelayPayload()`；WS register 三字段；LAN 四头；关于页 `appendIdentityStatus()`（离线只显示「未校验」，绝不臆造 LV4）；`renderMeshPanel()` / `dispatchMeshTask()`；`APP_VERSION = 'Mobile v2.5.3'` |
+| `xiaoju3.py` / `build.gradle` | 2.5.3 / vc68 |
+| 测试 | 新增 `test_m4_relay_identity.py`(18) / `test_m4_identity_bridge.py`(8) / `test_m4_deploy_guard.py`(3)；`test_relay_pairing.py` 键集闭合更新为 13 键并加真实签名派生断言 |
+| 新增工具 | `_dev/m4_cloud_probe.py`（部署前后公网对比探针：真实连 wss，发带签名 register，验 ack 盖章 HMAC） |
+
+### 四、验证证据（不拿「构建成功」当证据）
+
+- **云端一键部署六步全过**：连通 `VM-0-11-ubuntu` → 双备份 `*.bak-20261107-124245` → 上传 `server.py.new + auth.py.new` → 双 AST OK → 重启 PID `1592153` → `HEALTH_OK(第3次)` + `/api/capabilities` OK。
+- **公网探针前后对比**：部署前带身份 register `ok=True` 但 ack 无身份字段（旧版忽略可选字段、不断连）；部署后 `identity_id='ID-000001'` 且**服务端盖章 HMAC 验签 True**。
+- **旧端兼容实测（部署后再打）**：等价 v2.5.2 帧（`protocol_version:1`、无身份三字段）→ `ok=True`、`identity_id=''`、按访客处理，**注册正常不断连**。
+- **全仓终验**：`3652 passed / 18 skipped / 229 subtests passed / 0 failed`（3m56s）；基线 3623 + 29 新用例（18+8+3）数字自洽，只增不减。
+- **PC 包 PYZ 实抓**：`xiaoju3_dashboard` / `tunnel_client` / `identity_manager` 三模块 M4 关键常量全命中 → 「PC 包确含 M4 全链代码 = True」。
+- **APK 包内实抓**：包内 `assets/public/mobile_app.js` SHA = 三源源码 SHA `4e42cd58…`；gate2「当前身份」/「多端调度」各命中 5，空转 `headers: idHeaders` 已清。
+- 呈报件：`交付中心/汇报资料/v2.5.3_M4双线验证清单_手机身份补票与中继透传_20261107.md`。
+
+### 五、本批踩过的坑（按发生顺序）
+
+1. **`deploy_cloud.py` 只传 `server.py`**：`server.py` 一度 `from auth import <新符号>`，而云端 `auth.py` 可能旧版 → systemd `Restart=always` 会反复拉不起 = 断连事故。修法：双文件上传 + 双 AST + 真回滚；同时 `server.py` **内联 4 个 helper** 作为第一道保险，实测「改造版 server.py + 旧版 95 行 auth.py」独立目录零 ImportError、注册/转发/盖章全正常。
+2. **`tests/test_relay_pairing.py` 键集闭合断言红**：配对载荷多三键，闭合断言从 10 键改 13 键，并补真实签名派生断言。
+3. **`NameError: hmac is not defined`**：`tunnel_client.py` 新增 HMAC helper 漏 `import hmac`，定向 `43 passed / 1 skipped` 收口。
+4. **手机三源 SHA 漂移 + APK 打进旧 JS**：根文件实时编辑而 www/assets 仍旧；且初版 APK 内 JS 是 `814d7648…` 含空转 headers。修法：显式 `--build --marker ...` 重打（gate1 自动 `_sync_front_version()` 整文件同步），最终三源全等、包内 = 源码。
+5. **中期全仓 1 红**（`test_mobile_relay.py` 契约环，单跑即过）：与并行 APK 构建/文件改写撞车；最终不与构建并行的终验不复现。
+6. **`server.py` 内联注释过时**：仍写「部署脚本只传 server.py」，改为双保险描述后复跑 `29 passed / 46 subtests`。
+
+### 六、诚实挂账
+
+- **LAN 直连仍受 `_lan_auth_guard` 401 约束**，四头只作预留增强，本批不放宽；SSE `EventSource` 天生无法带自定义头 → `/api/events` 恒按访客。
+- `dispatchMeshTask` cap 兜底 `'shell'` 不在 `mesh_registry` 六键白名单，`submit` 不校验 cap，不报错但任务可能长期 `queued`——**派发成功 ≠ 已执行**。
+- 真实 PC + 真手机物理双端同时发消息未做真机（并发正确性由 contextvars 单测与端到端竞速保证）。
+- **生产实例仍是 v2.5.2，v2.5.3 未安装**：`install_gate.py --check` 当前 `[FAIL] 存在非期望版本 2.5.2（期望 2.5.3）`，这是版本源升级后的预期态；`--expect 2.5.2` 复核 `[PASS] 全机唯一`、`--plan` 已出 7 步收敛清单且第 0 步是「先征得老板同意」。按铁律**不擅自停机覆盖**，作为收卷唯一一道题集中请示。
+
+### 七、终态与回滚
+
+- 全仓 **3652 passed / 0 failed**；云端已部署且公网验签通过、旧端不断连；PC 包 `329f1bf7…`（136,203,011 B）、APK `f412b595…`（5,004,229 B / vc68）已归位。
+- 回滚：云端远端双备份 `20261107-124245`；代码以本批封板提交为锚；安装包 v2.5.2 `b8f0e6b1…` 与旧版 APK vc67 留底。
+- 门禁在队长授权覆盖安装并复验 `[PASS]` 之前，**不得开口请测**。

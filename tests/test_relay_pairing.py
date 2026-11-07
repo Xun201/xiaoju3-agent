@@ -122,10 +122,13 @@ class RelayPairingEndpointTests(unittest.TestCase):
         # 键集闭合：多一个字段=泄漏面（内部字段/密钥禁入）；
         # M2.4 增 pair_code（云端暂存码；云侧 mock 不可达 → None）
         # S1-1（2026-11-04）增 ttl_token/ttl_exp（短时凭证，A 口径降级）
+        # 批48 / M4 增 identity_id/identity_sig/identity_exp（配对签发的
+        # 身份凭证，旧手机忽略三键=载荷契约 v1 零破坏）
         self.assertEqual(set(data.keys()),
                          {"v", "type", "url", "account", "device_id",
                           "token", "fp", "pair_code",
-                          "ttl_token", "ttl_exp"})
+                          "ttl_token", "ttl_exp",
+                          "identity_id", "identity_sig", "identity_exp"})
         # S1-1：ttl 字段形状锚（64hex + 7 天窗口）
         self.assertRegex(data["ttl_token"], r"^[0-9a-f]{64}$")
         self.assertGreater(data["ttl_exp"], 6.9 * 86400)   # 相对锚留给实现
@@ -139,6 +142,16 @@ class RelayPairingEndpointTests(unittest.TestCase):
         self.assertEqual(data["fp"], CONTRACT_FP)
         self.assertEqual(data["fp"], dashboard.RELAY_SERVER_CERT_FP)
         self.assertIsNone(data["pair_code"])
+        # 批48 / M4：身份凭证形状 + 签名为本机 master_secret 真实派生
+        from agent_state import identity_manager as _idm
+        self.assertEqual(data["identity_id"], _idm.CREATOR_ID)
+        self.assertEqual(data["identity_exp"], data["ttl_exp"])
+        self.assertRegex(data["identity_sig"], r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            data["identity_sig"],
+            dashboard.m4_derive_identity_sig(
+                bytes.fromhex(self.secret_hex), data["device_id"],
+                data["identity_id"], data["identity_exp"]))
         # 🔴 密钥隔离：master_secret 原文（及其 hex）绝不在响应里
         self.assertNotIn(self.secret_hex, resp.get_data(as_text=True))
 
@@ -268,9 +281,12 @@ class RelayPairCodeFieldTests(unittest.TestCase):
         # 云侧存的是契约载荷（pair_code 不进云侧——GET /pair 返回体与
         # QR 载荷同构，手机 adoptRelayPayload 零改动）。
         # S1-1（2026-11-04）：+ttl_token/ttl_exp（手机扫码领养路径同享短时凭证）
+        # 批48 / M4：云侧暂存载荷与 QR 同源，同样带三个可选身份字段
+        # （旧手机 adoptRelayPayload 忽略三键，零破坏）
         self.assertEqual(set(body.keys()),
                          {"v", "type", "url", "account", "device_id",
-                          "token", "fp", "ttl_token", "ttl_exp"})
+                          "token", "fp", "ttl_token", "ttl_exp",
+                          "identity_id", "identity_sig", "identity_exp"})
         self.assertEqual(body, {k: data[k] for k in body})
         # 管理令牌 = SHA256(secret||PAIR-ADMIN)（云侧 token_matches 同口径）
         self.assertEqual(headers["X-Relay-Token"],

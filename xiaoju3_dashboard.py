@@ -138,6 +138,80 @@ app = Flask(__name__)
 RELAY_VIA_HEADER = "X-XJ3-Via"   # 与 tunnel_client.RELAY_VIA_HEADER 镜像（测试锚双断言）
 RELAY_VIA_VALUE = "relay"
 
+# ---- 批48 / M4 身份透传（2026-11-07）：PC 侧签名口径 ----
+# 与 _dev/relay/auth.py 的 derive_identity_sig / derive_relay_attestation
+# 完全同源（同一份 master_secret），但绝不 import _dev（M1 铁律：_dev 不入库、
+# 不进 exe）。三道签名链：①PC 配对签发 → ②云端验签盖章 → ③本机桥接头。
+# 旧版零破坏：所有新字段/新头都可选；缺签名头或验签失败一律降级访客，
+# 绝不拒连、绝不提权。
+IDENTITY_ID_HEADER = "X-XJ3-Relay-Identity"
+IDENTITY_SIG_HEADER = "X-XJ3-Relay-Identity-Sig"
+_M4_SECRET_CACHE = {"secret": None, "tried": False}
+
+
+def m4_reset_secret_cache():
+    """测试/配置变更后重读密钥（生产一次加载，零每请求 IO）。"""
+    _M4_SECRET_CACHE["secret"] = None
+    _M4_SECRET_CACHE["tried"] = False
+
+
+def _m4_secret():
+    """懒加载 master_secret（与云中继同源）；缺失/损坏=None=验签失败降级访客。"""
+    if _M4_SECRET_CACHE["tried"]:
+        return _M4_SECRET_CACHE["secret"]
+    _M4_SECRET_CACHE["tried"] = True
+    try:
+        import tunnel_client
+        env = tunnel_client._load_env()
+        path = env.get("XIAOJU3_TUNNEL_SECRET") or os.path.join(
+            tunnel_client._ROOT, "_dev", "relay", "secret.key")
+        _M4_SECRET_CACHE["secret"] = tunnel_client.read_master_secret_file(path)
+    except Exception:
+        _M4_SECRET_CACHE["secret"] = None
+    return _M4_SECRET_CACHE["secret"]
+
+
+def m4_derive_identity_sig(secret, device_id, identity_id, exp):
+    """配对签发的身份凭证：HMAC-SHA256(secret, device|identity|exp)。"""
+    import hashlib as _hl
+    import hmac as _hm
+    mac = _hm.new(bytes(secret),
+                  ("%s|%s|%d" % (device_id, identity_id, int(exp))).encode("utf-8"),
+                  _hl.sha256)
+    return mac.hexdigest()
+
+
+def m4_derive_relay_attestation(secret, device_id, identity_id, account_id):
+    """云端盖章口径（PC 侧复刻，用于校验服务端广播的身份）。"""
+    import hashlib as _hl
+    import hmac as _hm
+    mac = _hm.new(bytes(secret),
+                  ("%s|%s|%s" % (device_id, identity_id or "", account_id)).encode("utf-8"),
+                  _hl.sha256)
+    return mac.hexdigest()
+
+
+def m4_derive_bridge_sig(secret, identity_id, path):
+    """本机桥接头签名：绑定身份 + 请求路径，防进程外伪造与跨路径重放。"""
+    import hashlib as _hl
+    import hmac as _hm
+    mac = _hm.new(bytes(secret),
+                  ("%s|%s" % (identity_id or "", path or "")).encode("utf-8"),
+                  _hl.sha256)
+    return mac.hexdigest()
+
+
+def m4_verify_bridge_sig(secret, identity_id, path, presented):
+    """常数时间校验桥接头；密钥缺失/类型异常一律 False（绝不抛、绝不提权）。"""
+    import hmac as _hm
+    if not secret or not isinstance(presented, str):
+        return False
+    try:
+        expected = m4_derive_bridge_sig(secret, identity_id, path)
+    except Exception:
+        return False
+    return _hm.compare_digest(presented, expected)
+
 
 @app.before_request
 def _relay_source_mark():
@@ -195,12 +269,44 @@ def _lan_auth_guard():
     # 据此注入"用户XUN"或访客提示词；QQ 链无上下文=一律访客。
     try:
         from agent_state import identity_manager as _idm
-        if request.remote_addr in ("127.0.0.1", "::1"):
+        _via = (request.headers.get(RELAY_VIA_HEADER) or "").strip().lower()
+        if _via == RELAY_VIA_VALUE:
+            # [批48 / M4] 隧道来源：桥接请求虽从 127.0.0.1 进来，但绝不能
+            # 沿用「回环=造物主」——身份必须由云端盖章后经本机桥接签名保护。
+            # 旧手机无凭证=签空身份 → resolve_relay("") 访客；伪造/缺签名
+            # 一律访客。只收紧不放宽，且不改变连接生命周期。
+            _relay_ident = (request.headers.get(IDENTITY_ID_HEADER) or "").strip()
+            _relay_sig = request.headers.get(IDENTITY_SIG_HEADER) or ""
+            _sig_ok = m4_verify_bridge_sig(_m4_secret(), _relay_ident,
+                                           request.path, _relay_sig)
+            _ident_snap = (_idm.resolve_relay(_relay_ident) if _sig_ok
+                           else _idm.resolve_relay(""))
+        elif request.remote_addr in ("127.0.0.1", "::1"):
             _ident_snap = _idm.CREATOR_ID
         else:
-            cred = (request.headers.get("XIAOJU3_CREATOR_ID")
-                    or "").strip()
-            _ident_snap = _idm.resolve_internal(cred)
+            # [批48 / M4] LAN 直连手机：验配对签发的身份凭证四头
+            # （identity_id/sig/exp/device，HMAC 绑定 device_id 与有效期）；
+            # 验过才信任身份，否则退回旧的内部凭证通道（一律访客）。
+            _lan_ident = ""
+            try:
+                import hmac as _hm
+                _lid = (request.headers.get("X-XJ3-Identity-Id") or "").strip()
+                _lsig = request.headers.get("X-XJ3-Identity-Sig") or ""
+                _lexp = int(request.headers.get("X-XJ3-Identity-Exp") or "0")
+                _ldev = (request.headers.get("X-XJ3-Identity-Device") or "").strip()
+                _lsec = _m4_secret()
+                if (_lsec and _lid and _ldev and _lexp > int(time.time())
+                        and _hm.compare_digest(
+                            _lsig, m4_derive_identity_sig(_lsec, _ldev, _lid, _lexp))):
+                    _lan_ident = _lid
+            except Exception:
+                _lan_ident = ""
+            if _lan_ident:
+                _ident_snap = _idm.resolve_relay(_lan_ident)
+            else:
+                cred = (request.headers.get("XIAOJU3_CREATOR_ID")
+                        or "").strip()
+                _ident_snap = _idm.resolve_internal(cred)
         _idm.set_current_identity(_ident_snap)
         # [批47c] 每请求捕获一份独立上下文快照存 flask.g（werkzeug 请求
         # 级隔离）。流式 generator 在别的线程执行，其两个 runner 用该快照
@@ -653,11 +759,23 @@ def api_relay_pairing():
         ttl_token = _hl.sha256(
             secret + device_id.encode("utf-8")
             + str(ttl_exp).encode("ascii")).hexdigest()
+        # [批48 / M4] 身份凭证（载荷契约 v2 的三个可选字段）：PC 用
+        # master_secret 给本机 CREATOR_ID 签发，手机领养后随 register/HTTP
+        # 携带，云端验签、盖章透传回 PC。旧手机不认识这三键=忽略，零破坏；
+        # 密钥本身绝不进载荷。identity_exp 复用 ttl_exp（同 7 天窗口）。
+        from agent_state import identity_manager as _idm
+        _identity_id = _idm.CREATOR_ID
+        _identity_exp = int(ttl_exp)
+        _identity_sig = m4_derive_identity_sig(
+            secret, device_id, _identity_id, _identity_exp)
         payload = {"v": RELAY_PAIRING_PAYLOAD_VERSION,
                    "type": RELAY_PAIRING_PAYLOAD_TYPE,
                    "url": url, "account": account,
                    "device_id": device_id, "token": token,
                    "ttl_token": ttl_token, "ttl_exp": ttl_exp,
+                   "identity_id": _identity_id,
+                   "identity_sig": _identity_sig,
+                   "identity_exp": _identity_exp,
                    "fp": RELAY_SERVER_CERT_FP}
         # —— M2.4: 云端暂存 6 位码（失败降级 pair_code=None，二维码照旧）——
         pair_code = None
@@ -756,7 +874,12 @@ def _apk_cors_headers(resp):
         if request.headers.get("Origin"):
             resp.headers["Access-Control-Allow-Origin"] = "*"
             resp.headers["Access-Control-Allow-Headers"] = (
-                "Content-Type, Authorization, X-API-Key")
+                "Content-Type, Authorization, X-API-Key"
+                # [批48 / M4] 手机身份凭证四头 + 隧道桥接两头 + LAN 码
+                ", X-Auth, XIAOJU3_CREATOR_ID, X-XJ3-Via"
+                ", X-XJ3-Identity-Id, X-XJ3-Identity-Sig"
+                ", X-XJ3-Identity-Exp, X-XJ3-Identity-Device"
+                ", X-XJ3-Relay-Identity, X-XJ3-Relay-Identity-Sig")
             resp.headers["Access-Control-Allow-Methods"] = (
                 "GET, POST, PUT, DELETE, OPTIONS")
     except Exception:
@@ -1206,6 +1329,30 @@ L0_HEARTBEAT_FILE = os.path.join(AGENT_STATE_DIR, "l0_heartbeat.json")
 # ══════════ M1 脊柱期（批39，2026-11-06 大当家批复开工）══════════
 # 《多端能力协商与设备级调度架构设计草案》M1 落地：注册/心跳能力位/
 # 能力视图三端点。协议细节与白名单见 agent_state/mesh_registry.py。
+@app.route('/api/identity/status')
+def api_identity_status():
+    """[批48 / M4] 当前请求身份视图（手机关于页 + 多端调度 UI 的数据源）。
+
+    身份来自 guard 写入的 contextvars：隧道来源由云端盖章 + 本机桥接签名
+    判定；回环=造物主；LAN=内部凭证。只读端点，绝不返回 master_secret。
+    旧手机不带身份凭证 → level=guest，UI 据此显示「访客设备」。"""
+    try:
+        from agent_state import identity_manager as _idm
+        ident = _idm.current_identity()
+        via = ("relay" if getattr(g, "relay", False)
+               else ("loopback" if request.remote_addr in ("127.0.0.1", "::1")
+                     else "lan"))
+        return jsonify({"code": 200, "data": {
+            "identity_id": ident,
+            "level": _idm.level_of(ident),
+            "title": (_idm.CREATOR_TITLE if _idm.is_creator(ident) else "朋友"),
+            "display_name": _idm.display_name(ident),
+            "via": via,
+            "identity_contract": 2}})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
 @app.route('/api/mesh/register', methods=['POST'])
 def api_mesh_register():
     """设备能力注册（M1）：caps 白名单过滤 + res 余量 + TTL + 自治边界。
@@ -1293,8 +1440,17 @@ def api_mesh_ping(device):
 
 @app.route('/api/mesh/dispatch', methods=['POST'])
 def api_mesh_dispatch():
-    """任务下发（M2）：入队+即时仲裁——幂等键防重复下发。"""
+    """任务下发（M2）：入队+即时仲裁——幂等键防重复下发。
+
+    [批48 / M4] 造物主门禁：派发属高权限动作，仅 LV4（creator）可发起；
+    访客设备（含未重新扫码的旧手机）403 + 人话指引，链路仍可正常读
+    devices/tasks、聊天，绝不因门禁断连。"""
     try:
+        from agent_state import identity_manager as _idm
+        if not _idm.is_creator(_idm.current_identity()):
+            return jsonify({"code": 403,
+                            "error": "派发任务需要 LV4 造物主设备——"
+                                     "请在电脑端重新扫码配对后再试"}), 403
         payload = request.get_json(force=True, silent=True) or {}
         from agent_state import mesh_scheduler as _sched
         ok, task, created = _sched.submit(

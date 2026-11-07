@@ -52,6 +52,7 @@ SealedBox 封装会话密钥(key_delivery)后，把 op:http 请求加密穿隧�
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 import random
@@ -75,6 +76,104 @@ PROTOCOL_VERSION = 1
 # 常量与 xiaoju3_dashboard.RELAY_VIA_HEADER/RELAY_VIA_VALUE 镜像（测试锚双断言防漂移）。
 RELAY_VIA_HEADER = "X-XJ3-Via"
 RELAY_VIA_VALUE = "relay"
+
+# ---- 批48 / M4 身份透传（2026-11-07，PC 侧桥接） ----
+# 云端 server.py 在注册阶段验手机携带的 identity_sig，并在转发帧上盖章
+# from_identity/from_identity_sig（服务端用 master_secret 重签，客户端
+# 无法伪造）。本端验签后，把可信身份经**本机签名头**交给 5003 的 guard
+# 落进 contextvars。旧服务端没有盖章字段 → 空身份 → 访客，不断连。
+# 口径与 xiaoju3_dashboard.m4_derive_* / _dev/relay/auth.py 三处同源。
+IDENTITY_ID_HEADER = "X-XJ3-Relay-Identity"
+IDENTITY_SIG_HEADER = "X-XJ3-Relay-Identity-Sig"
+IDENTITY_CONTRACT = 2
+_PEER_IDENTITY = {}          # device_id -> 已验签的 identity_id（空串=访客）
+_PEER_IDENTITY_LOCK = threading.Lock()
+
+
+def derive_relay_attestation(secret, device_id, identity_id, account_id):
+    """云端盖章口径（PC 侧复刻）：HMAC(secret, device|identity|account)。"""
+    mac = hmac.new(bytes(secret),
+                   ("%s|%s|%s" % (device_id, identity_id or "", account_id)).encode("utf-8"),
+                   hashlib.sha256)
+    return mac.hexdigest()
+
+
+def verify_relay_attestation(secret, device_id, identity_id, account_id, presented):
+    """常数时间校验云端盖章；密钥缺失/类型异常一律 False（不抛、不提权）。"""
+    if not secret or not isinstance(presented, str) or not isinstance(identity_id, str):
+        return False
+    try:
+        expected = derive_relay_attestation(secret, device_id, identity_id, account_id)
+    except Exception:
+        return False
+    return hmac.compare_digest(presented, expected)
+
+
+def derive_bridge_identity_sig(secret, identity_id, path):
+    """本机桥接头签名：绑定身份 + 请求路径，防伪造与跨路径重放。"""
+    mac = hmac.new(bytes(secret),
+                   ("%s|%s" % (identity_id or "", path or "")).encode("utf-8"),
+                   hashlib.sha256)
+    return mac.hexdigest()
+
+
+def build_identity_headers(secret, identity_id, path):
+    """桥接请求头（always-on）：无密钥时不带头，guard 会把 relay 来源降级访客。"""
+    if not secret:
+        return {}
+    ident = str(identity_id or "").strip()
+    return {IDENTITY_ID_HEADER: ident,
+            IDENTITY_SIG_HEADER: derive_bridge_identity_sig(secret, ident, path or "")}
+
+
+def _remember_peer(device_id, identity_id):
+    if not device_id:
+        return
+    with _PEER_IDENTITY_LOCK:
+        _PEER_IDENTITY[str(device_id)] = str(identity_id or "")
+
+
+def _peer_identity(device_id):
+    with _PEER_IDENTITY_LOCK:
+        return _PEER_IDENTITY.get(str(device_id or ""), "")
+
+
+def observe_identity_frame(frame, cfg):
+    """记录 presence / register_ack / online_list 里的服务端盖章身份（缓存兜底）。"""
+    if not isinstance(frame, dict):
+        return
+    entries = []
+    if frame.get("type") in ("presence", "register_ack"):
+        entries.append((frame.get("device_id") or frame.get("from"),
+                        frame.get("identity_id") or frame.get("from_identity"),
+                        frame.get("identity_sig") or frame.get("from_identity_sig")))
+    elif frame.get("type") == "online_list":
+        for d in (frame.get("devices") or []):
+            if isinstance(d, dict):
+                entries.append((d.get("device_id"), d.get("identity_id"),
+                                d.get("identity_sig")))
+    for device, ident, sig in entries:
+        if not device or not isinstance(ident, str) or not isinstance(sig, str):
+            continue
+        if verify_relay_attestation(getattr(cfg, "secret", None), device,
+                                    ident, getattr(cfg, "account", ""), sig):
+            _remember_peer(device, ident)
+
+
+def trusted_peer_identity(frame, cfg, sender):
+    """本帧可信身份：有盖章字段就只认验签结果（防篡改）；旧服务端无字段
+    才回退缓存。任何失败都是空串=访客，绝不因身份问题丢弃数据帧。"""
+    if "from_identity" not in frame and "identity_id" not in frame:
+        return _peer_identity(sender)
+    ident = frame.get("from_identity") or frame.get("identity_id") or ""
+    sig = frame.get("from_identity_sig") or frame.get("identity_sig") or ""
+    device = frame.get("from") or frame.get("device_id") or sender or ""
+    if isinstance(ident, str) and isinstance(sig, str) and \
+            verify_relay_attestation(getattr(cfg, "secret", None), device,
+                                     ident, getattr(cfg, "account", ""), sig):
+        _remember_peer(device, ident)
+        return ident
+    return ""
 
 # 分片：>12KB 明文按 relay_data 分片规则处理（契约阈值，保守取 12KB 明文/片）
 FRAGMENT_PLAIN_LIMIT = 12 * 1024
@@ -278,7 +377,7 @@ def build_error_resp(rid, reason):
             "body_b64": base64.b64encode(f"tunnel-local-error: {reason}".encode("utf-8")).decode("ascii")}
 
 
-async def handle_http_op(op, local_base, timeout, session):
+async def handle_http_op(op, local_base, timeout, session, extra_headers=None):
     """op:http -> 本机 aiohttp 调用 -> op:http_resp。任何失败回落 status=0 帧（绝不抛）。
     契约校验：method 仅 GET|POST；path 必须 str 且以 "/" 开头；correlation id 原样回显。
     M2.7：所有桥接请求注入 X-XJ3-Via: relay（唯一新增头）——5003 端据此对
@@ -301,6 +400,7 @@ async def handle_http_op(op, local_base, timeout, session):
     try:
         import aiohttp   # 延迟导入：工作线程/测试事件循环内装载，不进主线程 import 链
         headers = {RELAY_VIA_HEADER: RELAY_VIA_VALUE}   # M2.7：唯一新增头
+        headers.update(extra_headers or {})   # [批48] 云端盖章身份 + 本机签名
         if method == "POST" and body:
             headers["Content-Type"] = "application/json"
         timeout_cfg = aiohttp.ClientTimeout(total=timeout)
@@ -319,7 +419,8 @@ STREAM_SOCK_READ_SEC = 190.0
 STREAM_CHUNK_BYTES = 4096
 
 
-async def handle_http_op_stream(op, local_base, first_timeout, session, send_op):
+async def handle_http_op_stream(op, local_base, first_timeout, session, send_op,
+                                extra_headers=None):
     """流式桥（2026-11-01 思维链逐字直出修复）：op:http -> 多帧 op:http_resp。
 
     旧行为（handle_http_op 保留供兼容/测试）把整个响应攒齐一帧回投——SSE
@@ -352,6 +453,7 @@ async def handle_http_op_stream(op, local_base, first_timeout, session, send_op)
     try:
         import aiohttp   # 延迟导入：工作线程/测试事件循环内装载
         headers = {RELAY_VIA_HEADER: RELAY_VIA_VALUE}
+        headers.update(extra_headers or {})   # [批48] 云端盖章身份 + 本机签名
         if method == "POST" and body:
             headers["Content-Type"] = "application/json"
         timeout_cfg = aiohttp.ClientTimeout(total=None,
@@ -384,6 +486,10 @@ def dispatch_plain_payload(plaintext):
         return None, "payload not object"
     if op.get("op") != "http":
         return None, f"unsupported op {op.get('op')!r}"
+    # [批48 / M4] 客户端自报的 headers 一律不采信：隧道身份只认服务端
+    # 盖章（from_identity + 签名）经本机桥接签名头落地，绝不读手机自报头。
+    # 旧端/手机预留字段在此显式丢弃，防止未来有人误把它当身份来源。
+    op.pop("headers", None)
     return op, ""
 
 
@@ -455,6 +561,8 @@ async def _client_loop(cfg, stop_event):
                         _log(f"收到非JSON帧，丢弃: {str(msg.data)[:120]!r}")
                         continue
                     mtype = frame.get("type")
+                    # [批48 / M4] 记录服务端在注册/在线广播里盖章的身份
+                    observe_identity_frame(frame, cfg)
 
                     if mtype == "register_ack":
                         attempt = 0   # 注册成功重置退避
@@ -494,6 +602,9 @@ async def _client_loop(cfg, stop_event):
                             _log(f"未识别 signal_type={st!r}，忽略")
                     elif mtype == "relay_data":
                         sender = frame.get("from")
+                        # [批48 / M4] 本帧可信身份（服务端盖章验签；旧服务端
+                        # 无字段则回退缓存；失败=空串访客，绝不丢数据帧）
+                        peer_ident = trusted_peer_identity(frame, cfg, sender)
                         if state["session_key"] is None:
                             _log("密文先于会话密钥到达(协议乱序)，丢弃本帧")
                             continue
@@ -508,7 +619,8 @@ async def _client_loop(cfg, stop_event):
                                                        bool(frame.get("final")), frag)
                         if status == "complete":
                             asyncio.ensure_future(_on_assembled(sess, state, sender,
-                                                                assembled, send_lock, ws, cfg))
+                                                                assembled, send_lock, ws, cfg,
+                                                                peer_ident))
                     elif mtype == "delivery_failed":
                         _log(f"投递失败回执: {encode_frame(frame)[:200]}")
                     elif mtype == "error":
@@ -547,7 +659,8 @@ async def _client_loop(cfg, stop_event):
     _log("隧道线程退出")
 
 
-async def _on_assembled(sess, state, sender, assembled, send_lock, ws, cfg):
+async def _on_assembled(sess, state, sender, assembled, send_lock, ws, cfg,
+                        identity=""):
     """重组完成的明文 -> op:http -> 流式桥 -> 加密分片回投。
     独立任务执行（不阻塞接收循环）；任何异常自兜（红线：绝不向主进程抛）。
     2026-11-01：切换 handle_http_op_stream（SSE 逐块回投，思维链逐字直出）。"""
@@ -570,7 +683,11 @@ async def _on_assembled(sess, state, sender, assembled, send_lock, ws, cfg):
         if op is None:
             _log(f"丢弃无法派发的载荷: {why}")
             return
-        await handle_http_op_stream(op, cfg.local_base, cfg.local_timeout, sess, send_op)
+        # [批48 / M4] 身份绑定请求路径的本机签名头（guard 校验后落 contextvars）
+        extra_headers = build_identity_headers(
+            cfg.secret, identity, op.get("path") or "")
+        await handle_http_op_stream(op, cfg.local_base, cfg.local_timeout, sess,
+                                    send_op, extra_headers=extra_headers)
         _log(f"op 流式桥完成 id={op.get('id')!r}")
     except Exception as e:
         _log(f"op 处理异常(已兜住): {e!r}")

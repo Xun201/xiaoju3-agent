@@ -1422,6 +1422,10 @@
                 }, timeoutMs)
             };
             try {
+                /* M4：op:http 契约不含 headers（tunnel_client.dispatch_plain_payload
+                 * 忽略多余键，桥接只读 extra_headers），隧道帧一律不带头。
+                 * relay 身份主通道 = WS register 三字段 → 云端盖章 → PC 桥接签名；
+                 * LAN 直连四头由 withIdentityHeaders 注入 native fetch（预留增强）。 */
                 tunnelSendPlain({ op: 'http', id: id, method: method, path: path, body_b64: bodyB64 });
             } catch (e) {
                 clearTimeout(RELAY.pending[id].timer);
@@ -1495,6 +1499,42 @@
         };
     }
 
+    /* ---- M4 身份请求头（统一组装处：installTransportFetch + tunnelFetch 共用） ----
+     * 三件齐全且未过期才返回四个 X-XJ3-Identity-* 头；否则返回空对象——
+     * 调用方据此「一个头都不带」，旧版零破坏、访客零报错。 */
+    function identityHeaders() {
+        var cred = identityCred();
+        if (!cred) { return {}; }
+        return {
+            'X-XJ3-Identity-Id': cred.id,
+            'X-XJ3-Identity-Sig': cred.sig,
+            'X-XJ3-Identity-Exp': String(cred.exp),
+            'X-XJ3-Identity-Device': identityDevice()
+        };
+    }
+    function withIdentityHeaders(init) {
+        /* 把身份头合并进 init.headers（不改调用方原对象）；无凭证=原样返回。
+         * 兼容普通对象/数组/Headers 三种 init.headers 形态，桩环境兜底空对象。 */
+        var idh = identityHeaders();
+        if (!Object.keys(idh).length) { return init; }
+        var base = (init && init.headers) || {};
+        var h = {};
+        try {
+            if (Array.isArray(base)) {
+                base.forEach(function (p) { if (p && p.length >= 2) { h[p[0]] = p[1]; } });
+            } else if (base && typeof base.forEach === 'function') {
+                base.forEach(function (v, k) { h[k] = v; });
+            } else {
+                Object.keys(base).forEach(function (k) { h[k] = base[k]; });
+            }
+        } catch (e) { h = {}; }
+        Object.keys(idh).forEach(function (k) { h[k] = idh[k]; });
+        var out = {};
+        Object.keys(init || {}).forEach(function (k) { if (k !== 'headers') { out[k] = init[k]; } });
+        out.headers = h;
+        return out;
+    }
+
     /* ---- transportFetch：开关开=替代 fetch 的运输层（硬前置③统一入口） ----
      * 安装即全局接管 window.fetch（native 实现存 __xj3NativeFetch 供降级直连）；
      * 只路由 /api/ 路径（相对 / BASE 前缀 / 本页同源绝对），其余（配对候选
@@ -1511,11 +1551,14 @@
         window.__xj3NativeFetch = nativeFetch;
         window.fetch = function (input, init) {
             try {
-                if (!RELAY.on) { return nativeFetch(input, init); }
                 var url = (typeof input === 'string') ? input
                     : (input && input.url) || String(input);
                 var path = apiPathOf(url);
                 if (path === null) { return nativeFetch(input, init); }
+                /* M4：所有 /api/ 请求统一注入身份头（直连/隧道两路共用同一组装处；
+                 * 三件不齐/过期=一个头都不带，旧行为不变）。 */
+                init = withIdentityHeaders(init);
+                if (!RELAY.on) { return nativeFetch(input, init); }
                 /* M2.7② V5 局域网优先：直连探活通过（LINK.lanAlive）→
                  * /api/ 流量走原生直连（省电省流量），隧道只作外出兜底。 */
                 if (LINK.lanAlive) { return nativeFetch(input, init); }
@@ -1523,10 +1566,7 @@
                  * 流式 Response 已有 json()/text()，再过 tunnelResponse 会读
                  * 不存在的 body_b64 → 空数据 → json 解析空串 → catch 吞 → 白屏。
                  * tunnelFetch 自己返回完整 Response（流式或单帧均已包装好）。 */
-                if (RELAY.on) {
-                    return tunnelFetch(path, init);
-                }
-                return nativeFetch(input, init);
+                return tunnelFetch(path, init);
             } catch (e) {
                 return Promise.reject(e);
             }
@@ -1656,6 +1696,14 @@
              * 服务器优先校验 ttl，缺失/过期 fallback 长期 token（日常使用不掉线）。 */
             var ttl = relayTtl();
             if (ttl) { reg.ttl_token = ttl.token; reg.ttl_exp = ttl.exp; }
+            /* M4 身份凭证：仅当本地三件齐全且未过期才追加（服务端已从 frame
+             * 拿到 device_id，勿另发 device 字段；PROTOCOL_VERSION 恒 1 不提升） */
+            var cred = identityCred();
+            if (cred) {
+                reg.identity_id = cred.id;
+                reg.identity_sig = cred.sig;
+                reg.identity_exp = cred.exp;
+            }
             wsSend(reg);
             startPhonePing();   /* M2.7③：注册即起 30s 主动 ping 心跳 */
         };
@@ -1735,6 +1783,29 @@
         toast('中继初始化失败，已停用', true);
     }
 
+    /* ---- M4 身份凭证（载荷契约 v2 三个可选字段，2026-11-07） ----
+     * PC 配对码可带 identity_id / identity_sig / identity_exp（HMAC 凭证，
+     * exp=unix 秒）；旧码无这三键 → 不写 localStorage、请求不带任何身份头
+     * → PC 判访客，绝不报错、绝不提权、绝不影响连接。所有 localStorage
+     * 读写经 try/catch（隐私模式/桩环境抛异常不崩）。 */
+    var CREATOR_ID_FALLBACK = 'ID-000001';   /* 与 PC identity_manager.CREATOR_ID 默认值一致：仅关于页离线兜底 */
+    function identityCred() {
+        /* 三件齐全且 identity_exp 未过期才返回凭证；否则 null=一个头都不带 */
+        var id = '', sig = '', exp = 0;
+        try {
+            id = String(localStorage.getItem('xj3_identity_id') || '').trim();
+            sig = String(localStorage.getItem('xj3_identity_sig') || '').trim();
+            exp = parseInt(localStorage.getItem('xj3_identity_exp') || '0', 10) || 0;
+        } catch (e) { return null; }
+        if (!id || !sig || !exp) { return null; }
+        if (Math.floor(Date.now() / 1000) >= exp) { return null; }
+        return { id: id, sig: sig, exp: exp };
+    }
+    function identityDevice() {
+        try { return RELAY.deviceId || localStorage.getItem('xj3_relay_device') || ''; }
+        catch (e) { return RELAY.deviceId || ''; }
+    }
+
     /* ---- M2.2 扫码领养（二维码载荷契约 v1：电脑签发/手机领养，2026-11-01） ----
      * 载荷=JSON 文本：{"v":1,"type":"xj3relay","url":"wss://…","account":
      * "xiaoju","device_id":"PHONE-xxxx","token":"<64hex>","fp":"<指纹>"}。
@@ -1755,9 +1826,15 @@
         var account = String(doc.account || '').trim();
         /* S1-1 TTL：短时凭证可选携带（旧签发端无此字段=undefined，零破坏） */
         var ttlExp = parseInt(doc.ttl_exp || '0', 10) || 0;
+        /* M4 载荷契约 v2：身份凭证三可选字段（旧码无=空值，零破坏） */
+        var identityId = String(doc.identity_id || '').trim();
+        var identitySig = String(doc.identity_sig || '').trim();
+        var identityExp = parseInt(doc.identity_exp || '0', 10) || 0;
         return { v: doc.v || 1, url: url, account: account || 'xiaoju',
                  deviceId: deviceId, token: token, fp: String(doc.fp || ''),
-                 ttlToken: String(doc.ttl_token || ''), ttlExp: ttlExp };
+                 ttlToken: String(doc.ttl_token || ''), ttlExp: ttlExp,
+                 identityId: identityId, identitySig: identitySig,
+                 identityExp: identityExp };
     }
     function adoptRelayPayload(text) {
         /* 领养=写四键（url/device/token/account）+自动开（xj3_relay_on=1）
@@ -1776,6 +1853,12 @@
             if (p.ttlToken && p.ttlExp) {
                 localStorage.setItem('xj3_relay_ttl_token', p.ttlToken);
                 localStorage.setItem('xj3_relay_ttl_exp', String(p.ttlExp));
+            }
+            /* M4 身份凭证：旧码无这三字段=不写键（PC 判访客，零破坏） */
+            if (p.identityId && p.identitySig && p.identityExp) {
+                localStorage.setItem('xj3_identity_id', p.identityId);
+                localStorage.setItem('xj3_identity_sig', p.identitySig);
+                localStorage.setItem('xj3_identity_exp', String(p.identityExp));
             }
         } catch (e) { /* 隐私模式忽略 */ }
         toast('中继已配置，正在连接');
@@ -3040,11 +3123,13 @@
     function openPanel(nav) {
         if (!panel) { return; }
         panel.hidden = false;
-        var titles = { todo: '待办', quick: '快捷指令', settings: '连接设置', about: '关于' };
+        var titles = { todo: '待办', quick: '快捷指令', mesh: '多端调度',
+                       settings: '连接设置', about: '关于' };
         panelTitle.textContent = titles[nav] || '';
         panelBody.textContent = '';
         if (nav === 'todo') { renderTodoPanel(panelBody); }
         else if (nav === 'quick') { renderQuickPanel(panelBody); }
+        else if (nav === 'mesh') { renderMeshPanel(panelBody); }
         else if (nav === 'settings') { renderSettingsPanel(panelBody); }
         else if (nav === 'about') { renderAboutPanel(panelBody); }
     }
@@ -3423,6 +3508,94 @@
         body.appendChild(grid);
     }
 
+    /* ---- M4 多端调度面板（极简派发：设备能力视图 + 最近任务 + 一键执行反馈） ----
+     * 复用 panel-* 既有样式类；无表单/无弹窗/无新增 CSS。米家式一键执行：
+     * 点击立刻「派发中…」→ 成功/失败 toast；403=访客人话指引，链路不断连。 */
+    function renderMeshPanel(body) {
+        body.textContent = '加载中…';
+        fetch(BASE + '/api/mesh/devices').then(function (r) { return r.json(); })
+            .then(function (res) {
+                body.textContent = '';
+                var devs = (res && res.data && res.data.devices) || [];
+                body.appendChild(el('div', 'panel-hint', '在线设备（点按钮=把任务派给香橙派）：'));
+                if (!devs.length) {
+                    body.appendChild(el('div', 'panel-hint', '暂无注册设备（设备上线后自动出现）。'));
+                } else {
+                    devs.forEach(function (d) {
+                        var card = el('div', 'panel-card');
+                        var name = String(d.device || '未命名设备');
+                        var caps = (d.caps_effective && d.caps_effective.length)
+                            ? d.caps_effective : (d.caps_registered || []);
+                        card.appendChild(el('div', 'panel-line',
+                            name + ' · ' + (d.online ? '在线' : '离线')
+                            + ' · 能力：' + (caps.length ? caps.join('/') : '无')));
+                        var btn = el('button', 'panel-btn', '派发任务给香橙派');
+                        btn.type = 'button';
+                        btn.addEventListener('click', function () {
+                            dispatchMeshTask(btn, name, caps);
+                        });
+                        card.appendChild(btn);
+                        body.appendChild(card);
+                    });
+                }
+                /* 最近任务（任务全景，仅列最近 5 条） */
+                body.appendChild(el('div', 'panel-hint', '最近任务：'));
+                var taskBox = el('div', 'panel-card');
+                taskBox.appendChild(el('div', 'panel-line', '加载中…'));
+                body.appendChild(taskBox);
+                fetch(BASE + '/api/mesh/tasks').then(function (r) { return r.json(); })
+                    .then(function (tres) {
+                        taskBox.textContent = '';
+                        var tasks = (tres && tres.data && tres.data.tasks) || [];
+                        if (!tasks.length) {
+                            taskBox.appendChild(el('div', 'panel-line', '暂无任务。'));
+                            return;
+                        }
+                        tasks.slice(-5).reverse().forEach(function (t) {
+                            taskBox.appendChild(el('div', 'panel-line',
+                                String(t.cap || '?') + ' · ' + String(t.status || '?')
+                                + ' · ' + String(t.task_id || '')));
+                        });
+                    })
+                    .catch(function () { taskBox.textContent = '最近任务加载失败'; });
+            })
+            .catch(function () { body.textContent = '设备列表加载失败（网络异常）'; });
+    }
+
+    function dispatchMeshTask(btn, name, caps) {
+        /* 米家式一键执行：立刻「派发中…」→ 成功/失败 toast；403 人话指引。
+         * cap 取设备能力第一项或固定 shell；idempotency_key 时间戳防重复。 */
+        var old = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '派发中…';
+        var cap = (caps && caps.length) ? String(caps[0]) : 'shell';
+        fetch(BASE + '/api/mesh/dispatch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                cap: cap,
+                payload: { note: '来自手机「多端调度」面板：请 ' + name + ' 执行 ' + cap + ' 能力的一次自检任务' },
+                idempotency_key: 'phone-' + Date.now() + '-' + Math.floor(Math.random() * 1000)
+            })
+        }).then(function (r) {
+            return r.json().then(function (res) { return { status: r.status, res: res }; });
+        }).then(function (out) {
+            btn.disabled = false;
+            btn.textContent = old;
+            if (out.status === 403) {
+                toast('当前是访客设备，需重新扫码配对造物主设备', true);
+            } else if (out.res && out.res.code === 200) {
+                toast('已派发给 ' + name + '：' + cap);
+            } else {
+                toast('派发失败：' + ((out.res && out.res.error) || ('HTTP ' + out.status)), true);
+            }
+        }).catch(function () {
+            btn.disabled = false;
+            btn.textContent = old;
+            toast('派发失败（网络异常）', true);
+        });
+    }
+
     /* ---- 连接设置面板 ---- */
     function renderSettingsPanel(body) {
         body.textContent = '';
@@ -3473,11 +3646,47 @@
             '说明：默认经同源/局域网直连主机；跨公网场景启用上方中继模式（加密隧道）。'));
     }
 
+    /* ---- M4 关于页身份状态条（微信「登录设备管理」式一行标注 + 小字灰显来源） ----
+     * 数据优先 GET /api/identity/status；失败/离线按本地 identity_id 兜底并
+     * 明确标注「未校验」，离线绝不显示误导性的 LV4。只读、无权限标签。 */
+    function appendIdentityStatus(card) {
+        var line = el('div', 'panel-line', '当前身份：正在校验…');
+        var hint = el('div', 'panel-hint', '凭证：扫码配对 · 最近同步：—');
+        card.appendChild(line);
+        card.appendChild(hint);
+        var stamp = function () {
+            var d = new Date();
+            return ('0' + d.getHours()).slice(-2) + ':'
+                 + ('0' + d.getMinutes()).slice(-2) + ':'
+                 + ('0' + d.getSeconds()).slice(-2);
+        };
+        var fallback = function () {
+            var id = '';
+            try { id = String(localStorage.getItem('xj3_identity_id') || '').trim(); }
+            catch (e) { id = ''; }
+            var creator = !!(id && id === CREATOR_ID_FALLBACK);
+            /* 离线/未校验：绝不出现 LV4 字样，避免误导 */
+            line.textContent = creator ? '当前身份：造物主设备（用户XUN，未校验）'
+                                       : '当前身份：访客设备（未校验）';
+            hint.textContent = '凭证：扫码配对（未校验） · 最近同步：未同步';
+        };
+        fetch(BASE + '/api/identity/status').then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (!res || res.code !== 200 || !res.data) { fallback(); return; }
+                var d = res.data;
+                line.textContent = (d.level === 'creator')
+                    ? '当前身份：LV4 造物主设备（' + (d.title || '用户XUN') + '）'
+                    : '当前身份：访客设备';
+                hint.textContent = '凭证：扫码配对 · 最近同步：' + stamp();
+            })
+            .catch(fallback);
+    }
+
     /* ---- 关于面板 ---- */
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
      * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
      * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v2.5.2';   /* 版本由 xiaoju3.py 的 XIAOJU3_VERSION 单一事实源控制：sync_front_version.py 在两条打包链前自动改写本行并同步前端三源，勿手改 */
+    var APP_VERSION = 'Mobile v2.5.3';   /* 版本由 xiaoju3.py 的 XIAOJU3_VERSION 单一事实源控制：sync_front_version.py 在两条打包链前自动改写本行并同步前端三源，勿手改 */
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })
@@ -3485,6 +3694,7 @@
                 body.textContent = '';
                 var v = (res && res.data && res.data.version) || '未知';
                 var card = el('div', 'panel-card');
+                appendIdentityStatus(card);
                 card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
                 card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
                 card.appendChild(el('div', 'panel-hint', '连点上方「App 版本」行 7 次可开启诊断模式（vConsole）'));
@@ -3497,6 +3707,7 @@
             .catch(function () {
                 body.textContent = '';
                 var card = el('div', 'panel-card');   /* 离线也亮 App 版本（本地常量） */
+                appendIdentityStatus(card);
                 card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
                 card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
                 card.appendChild(el('div', 'panel-hint', '连点上方「App 版本」行 7 次可开启诊断模式（vConsole）'));
@@ -3631,6 +3842,20 @@
         if (!keepAliveWanted()) { nativeKeepAlive(false); }
         var ds = document.getElementById('mDraftStrip');
         if (ds) { ds.addEventListener('click', openDraftDrawer); }   /* M2.11.5 草稿可视化入口 */
+        /* M4：多端调度入口（动态注入抽屉导航，零改 mobile.html / 双入口同源；
+         * 必须在 bindDrawer 之前注入，才能被 querySelectorAll('.drawer-item') 一并绑定） */
+        (function () {
+            try {
+                var nav = drawer.querySelector('.drawer-nav');
+                if (!nav || nav.querySelector('[data-nav="mesh"]')) { return; }
+                var meshBtn = el('button', 'drawer-item');
+                meshBtn.type = 'button';
+                meshBtn.setAttribute('data-nav', 'mesh');
+                meshBtn.setAttribute('data-needs-server', '');
+                meshBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg><span>多端调度</span>';
+                nav.appendChild(meshBtn);
+            } catch (e) { /* 桩环境/缺抽屉元素忽略，绝不白屏 */ }
+        })();
         bindDrawer();
         bindStream();
         bindComposer();
