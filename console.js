@@ -16,6 +16,13 @@ function __xj3ShowErrBar(msg, where) {
         bar.textContent = '[' + where + '] ' + msg + (window.__xj3ErrLog.length > 1
             ? '\n（累计 ' + window.__xj3ErrLog.length + ' 条，最新在上）' : '');
         window.__xj3ErrLog.push(where + ': ' + msg);
+        // [批52 P0-1 队长工单] 错误落盘：dev_audit → 生产 trace.db settings_log，
+        // 从此可追溯（此前仅内存+红条，W0「整页空」无法回溯的根因）。限流 12 条防刷。
+        var __api = window.pywebview && window.pywebview.api;
+        if (__api && typeof __api.dev_audit === 'function'
+            && window.__xj3ErrLog.length <= 12) {
+            __api.dev_audit('js_err ' + where + ': ' + String(msg).slice(0, 110));
+        }
     } catch (e) { /* 兜底死循环防护 */ }
 }
 window.addEventListener('error', function (e) {
@@ -27,6 +34,17 @@ window.addEventListener('unhandledrejection', function (e) {
     var r = e.reason;
     __xj3ShowErrBar((r && (r.stack || r.message)) || String(r), 'promise');
 });
+// [批52 P0-1] 仅落盘不弹红条（设置读取失败等非致命链路），限流 24 条防刷
+function __xj3Audit(msg) {
+    try {
+        window.__xj3AuditN = (window.__xj3AuditN || 0) + 1;
+        if (window.__xj3AuditN > 24) return;
+        var api = window.pywebview && window.pywebview.api;
+        if (api && typeof api.dev_audit === 'function') {
+            api.dev_audit('js_info: ' + String(msg).slice(0, 110));
+        }
+    } catch (e) { /* 忽略 */ }
+}
 
 // ==================== Vendored QR 库（MIT，本地化内嵌） ====================
 // ① qrcode-generator 1.4.4（Kazuhiko Arase，MIT）——桌面端二维码生成
@@ -6345,6 +6363,12 @@ var qrcode = function() {
     let settingsFetchSeq = 0;
     let personaFetchSeq = 0;   // 人格卡独立竞态守卫（与 settings 互不挤兑）
     const SETTINGS_STATE = { level: null, original: {}, tiers: {} };
+    // [批52 乙·队长拍板 2026-11-07] admin 14 项缓存：renderSettingsItems 填充，
+    // 折叠条内部渲染消费（外部分组取消，「展开即见全部」）。
+    let ADMIN_ITEMS_CACHE = [];
+    // [批52 乙] 重渲会连根拔掉折叠条（它在 settings-list 内）：先记展开态，
+    // applyDevSwitchRow 重建后恢复（异步时序安全：在行重建处消费并复位）。
+    let DEV_ROW_REOPEN = false;
     const SETTINGS_TIER_LABELS = {
         daily: '常规设置',
         admin: '管理员开关',
@@ -6490,6 +6514,9 @@ var qrcode = function() {
         if (personaCard && personaCard.parentElement === settingsListEl) {
             personaCard.remove();
         }
+        // [批52 乙] 折叠条已在 settings-list 内：重渲连根拔，先记展开态
+        // （applyDevSwitchRow 重建行后消费复位，异步时序安全）
+        DEV_ROW_REOPEN = !!(document.getElementById('dev-switch-row') || {}).open;
         settingsListEl.innerHTML = '';
         appendUiPrefsSection();   // #264 B2d④ 静态本地组（与 API 组并列，始终渲染）
         if (!items.length) {
@@ -6506,12 +6533,11 @@ var qrcode = function() {
             if (!byTier[tier]) { byTier[tier] = []; groups.push(tier); }
             byTier[tier].push(it);
         });
-        // #264 B2c 收尾（用户拍板）：admin 组藏进开发者模式——
-        // dev_mode_on=false 时跳过渲染（藏/显是 UI 门；能不能改仍由后端
-        // level 管=双门，此处只影响可见性）
-        const devOn = DEV_STATE.mode_on === true;
+        // [批52 乙·队长拍板 2026-11-07] admin 14 项移入折叠条内部：
+        // 外部分组「管理员开关」取消，缓存交给 renderDevAdminItems 渲染。
+        ADMIN_ITEMS_CACHE = byTier['admin'] || [];
         groups.forEach(function (tier) {
-            if (tier === 'admin' && !devOn) return;   // 藏：拨开发者模式 ON 才出现
+            if (tier === 'admin') return;   // 乙：外部分组取消（14 项在折叠条内）
             const title = document.createElement('div');
             title.className = 'settings-group-title';
             title.textContent = SETTINGS_TIER_LABELS[tier] || tier;
@@ -6528,6 +6554,17 @@ var qrcode = function() {
         applyDevSwitchRow();   // #264 B2c：开关行按 ui_pref 恢复（渲染尾）（滚动内容一部分）
     }
 
+    function settingsFallbackRebuild(errMsg) {
+        // [批52 P0-1] 失败/渲染异常统一兜底：静态组+开关行+失败提示，防白屏
+        DEV_ROW_REOPEN = !!(document.getElementById('dev-switch-row') || {}).open;
+        const aboutRow = document.getElementById('settings-about');
+        if (aboutRow) aboutRow.remove();
+        settingsListEl.innerHTML = '';
+        appendUiPrefsSection();   // 静态组不依赖 API 成败
+        applyDevSwitchRow();   // 开关行恢复（含折叠条内 admin 14 项）
+        if (aboutRow) settingsListEl.appendChild(aboutRow);
+        appendSettingsTip(errMsg);
+    }
     function loadSettings() {
         if (!settingsListEl) return;
         const seq = ++settingsFetchSeq;   // 竞态守卫（与终端页同口径）：慢响应丢弃
@@ -6536,27 +6573,23 @@ var qrcode = function() {
             .then(function (body) {
                 if (seq !== settingsFetchSeq) return;
                 if (!body || body.code !== 200) {
-                    const aboutRow = document.getElementById('settings-about');
-                    if (aboutRow) aboutRow.remove();
-                    settingsListEl.innerHTML = '';
-                    appendUiPrefsSection();   // 静态组不依赖 API 成败
-                    applyDevSwitchRow();   // 开关行恢复（失败路径）
-                    if (aboutRow) settingsListEl.appendChild(aboutRow);
-                    appendSettingsTip('设置读取失败' +
+                    __xj3Audit('settings_api_fail: ' + (body && body.error));
+                    settingsFallbackRebuild('设置读取失败' +
                         (body && body.error ? ('：' + body.error) : ''));
                     return;
                 }
-                renderSettingsItems(body);
+                try {
+                    renderSettingsItems(body);
+                } catch (e) {
+                    // [批52 P0-1] 渲染中途异常：兜底重建防白屏 + 红条+落盘可追溯
+                    __xj3ShowErrBar((e && e.message) || String(e), 'settings_render');
+                    settingsFallbackRebuild('设置渲染异常（已记录，重开设置页可重试）');
+                }
             })
             .catch(function (err) {
                 if (seq !== settingsFetchSeq) return;
-                const aboutRow = document.getElementById('settings-about');
-                if (aboutRow) aboutRow.remove();
-                settingsListEl.innerHTML = '';
-                appendUiPrefsSection();   // 静态组不依赖 API 成败
-                applyDevSwitchRow();   // 开关行恢复（catch 路径）
-                if (aboutRow) settingsListEl.appendChild(aboutRow);
-                appendSettingsTip('设置读取失败: ' + err.message);
+                __xj3Audit('settings_fetch_fail: ' + (err && err.message));
+                settingsFallbackRebuild('设置读取失败: ' + err.message);
             });
         loadPersonaCard();   // 人格卡（#271 批 4）：独立容器，与 settings-list 成败互不牵连
     }
@@ -7049,16 +7082,15 @@ var qrcode = function() {
         // 制重渲。不盲置 true（尊重 OFF 态），不依赖任何启动期状态。
         row.addEventListener('toggle', function () {
             if (!row.open) return;
-            var hasAdmin = Array.from(
-                document.querySelectorAll('.settings-group-title')
-            ).some(function (t) { return t.textContent === '管理员开关'; });
-            if (hasAdmin) return;   // 已在场，无需救
+            // [批52 乙] 14 项已在行内（缓存非空）→ 无需救；缓存空（设置项
+            // 未加载成功）→ 拉真源重拉，拉到后渲染尾自动填充折叠条内部
+            if (ADMIN_ITEMS_CACHE.length) return;
             var api = window.pywebview && window.pywebview.api;
             if (!api || typeof api.get_dev_pref !== 'function') return;
             api.get_dev_pref().then(function (pref) {
                 if (pref && pref.mode_on) {
                     DEV_STATE.mode_on = true;
-                    loadSettings();   // 渲染门已开，admin 14 项必出
+                    loadSettings();   // 缓存空救场：重拉后渲染尾填充折叠条内部
                 }
             }).catch(function () {});
         });
@@ -7083,6 +7115,15 @@ var qrcode = function() {
         txt.textContent = '高危项 TOTP 验证+审计';
         sw.appendChild(txt);
         body.appendChild(sw);
+        // [批52 乙] 折叠条内部：小标题 + 14 项容器（展开即见全部，外部分组取消）
+        const adminTitle = document.createElement('div');
+        adminTitle.style.cssText = 'font-weight:700;font-size:12px;opacity:.85;'
+            + 'margin:8px 0 2px;';
+        adminTitle.textContent = '管理员开关';
+        body.appendChild(adminTitle);
+        const adminBox = document.createElement('div');
+        adminBox.id = 'dev-admin-items';
+        body.appendChild(adminBox);
         row.appendChild(body);
         return row;
     }
@@ -7092,46 +7133,51 @@ var qrcode = function() {
         const list = document.getElementById('settings-list');
         if (!api || typeof api.get_dev_pref !== 'function' || !list) return;
         api.get_dev_pref().then(function (pref) {
-            const prevOn = DEV_STATE.mode_on;
             DEV_STATE.unlocked = !!(pref && pref.unlocked);
             DEV_STATE.mode_on = !!(pref && pref.mode_on);
             let row = document.getElementById('dev-switch-row');
             const unlocked = !!(pref && pref.unlocked);
             const on = !!(pref && pref.mode_on);
-            // admin 组在场判定（OFF/ON 共用跃迁锚）：不能用 prevOn 判跃迁
-            // ——setDevMode 已先行更新 DEV_STATE.mode_on，进本函数时 prevOn
-            // 恒=新值，跃迁判定失效（真机 CDP 实锤：OFF 后 14 项残留、
-            // tap7 点亮后 14 项不出）。改以 DOM 实况为准，自终止无死循环：
-            // 重渲后 admin 组在场性翻转 → 再次进入时条件不再满足。
-            var hasAdminNow = Array.from(
-                document.querySelectorAll('.settings-group-title')
-            ).some(function (t) { return t.textContent === '管理员开关'; });
-            // [批50 C 方案·队长拍板 2026-11-07] 对齐安卓端「关了就干净」：
-            // 未解锁 或 已解锁但 mode_on=OFF → 折叠条+🛠️徽标全部从 DOM
-            // 移除（安卓层次=DOM 不渲染，非 display:none；mobile_app.js
-            // vConsole 同款）。ON 态才常驻（安卓激活后悬浮球亦常驻）。
+            // [批52 乙·队长拍板 2026-11-07] 14 项已入折叠条内部：
+            // OFF=row.remove() 连同 14 项整体消失（残留 bug 类整体退役，
+            // 批50 跃迁判定随之作废）；ON=行在场+同步
+            // 填充（幂等：重复调用/重渲尾部反复进入均无副作用）。
+            // 批50 C 方案「关了就干净」语义保留（安卓层次=DOM 不渲染）。
             if (!(unlocked && on)) {
                 if (row) row.remove();
                 applyDevBadges(false);
-                if (hasAdminNow) loadSettings();   // 摘掉残留的 admin 组
                 return;
             }
-            // ON 态：折叠条确保在场 + admin 组不在场就重渲出来（覆盖
-            // 启动首渲/拨 ON/tap7 重新点亮三条路径）
             if (!row) {
                 row = buildDevSwitchRow();
                 const about = document.getElementById('settings-about');
                 if (about) list.insertBefore(row, about);   // 关于条目上方
                 else list.appendChild(row);
             }
-            if (!hasAdminNow) {
-                loadSettings();
-                return;   // loadSettings 尾部会再调本函数恢复 checkbox/徽标
-            }
+            // [批52 乙] 重渲前记下的展开态在此消费（build 出的 details 默认收起）
+            if (DEV_ROW_REOPEN) { row.open = true; DEV_ROW_REOPEN = false; }
+            renderDevAdminItems();   // 同步填充（缓存空→行内提示，toggle 救场重拉）
             const input = row.querySelector('#dev-mode-switch');
             if (input) input.checked = on;
             applyDevBadges(on);   // F5/重启恢复徽标
         }).catch(function () {});
+    }
+
+    function renderDevAdminItems() {
+        // [批52 乙] 折叠条内部 14 项渲染：ADMIN_ITEMS_CACHE → buildSettingsField
+        const box = document.getElementById('dev-admin-items');
+        if (!box) return;
+        box.innerHTML = '';
+        if (!ADMIN_ITEMS_CACHE.length) {
+            const hint = document.createElement('div');
+            hint.style.cssText = 'font-size:12px;opacity:.6;padding:4px 0;';
+            hint.textContent = '设置项未加载（重新展开会自动补拉）';
+            box.appendChild(hint);
+            return;
+        }
+        ADMIN_ITEMS_CACHE.forEach(function (it) {
+            box.appendChild(buildSettingsField(it));
+        });
     }
 
     // 「关于」条目 click → openAbout（复用 B2d 桌宠菜单同卡）

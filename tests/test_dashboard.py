@@ -1961,7 +1961,8 @@ class ThinkCardFrontendTests(unittest.TestCase):
                  "about-overlay", "dev-switch-row",
                  "proactive-audit", "proactive-summary",
                  "proactive-summary-text", "proactive-arrow", "queue-bar",
-                 "xj3-link-banner", "xj3-err-bar", "mesh-test-btn"}   # showToast/关于卡（#264 B2d）/开发者开关行（#264 B2c）/主动性审计框（#271③ Phase 1）/探活横幅（10-30 深夜批）/[批30] P0 错误上屏条/[批43] 调度中心测试按钮 首次调用时 createElement 自建
+                 "xj3-link-banner", "xj3-err-bar", "mesh-test-btn",   # showToast/关于卡（#264 B2d）/开发者开关行（#264 B2c）/主动性审计框（#271③ Phase 1）/探活横幅（10-30 深夜批）/[批30] P0 错误上屏条/[批43] 调度中心测试按钮 首次调用时 createElement 自建
+                 "dev-admin-items"}   # [批52 乙] 14 项管理员设置容器，buildDevSwitchRow 首次展开时 createElement 自建
         missing = js_ids - dynamic_ids - html_ids
         self.assertEqual(missing, set(),
                          msg="console.js 引用了 index.html 不存在的 id: %s" % missing)

@@ -171,10 +171,10 @@ class SettingsTabJsTests(unittest.TestCase):
         self.assertIn("submitSettingsUpdates(updates, code);", cjs)
         # c danger 组标题红色
         self.assertIn("title.style.color = 'var(--color-danger, #e0433f)'", cjs)
-        # B2c 收尾（用户拍板）：admin 组藏进开发者模式（dev_mode_on=false
-        # 跳过渲染=藏显 UI 门；能不能改仍由后端 level 管=双门）
-        self.assertIn("const devOn = DEV_STATE.mode_on === true;", cjs)
-        self.assertIn("if (tier === 'admin' && !devOn) return;", cjs)
+        # [批52 乙] admin 14 项移入折叠条内部：renderSettingsItems 缓存化 +
+        # 外部分组取消（旧 devOn 外部藏显门退役，「展开即见全部」）
+        self.assertIn("ADMIN_ITEMS_CACHE = byTier['admin'] || [];", cjs)
+        self.assertIn("if (tier === 'admin') return;   // 乙：外部分组取消（14 项在折叠条内）", cjs)
         self.assertIn("const DEV_STATE = { unlocked: false, mode_on: false };", cjs)
         # Python 侧审计接线
         py = _read("desktop_launcher.py")
@@ -215,35 +215,37 @@ class SettingsTabJsTests(unittest.TestCase):
         # B2c 持久化：开关行（unlocked 才显示/ON-OFF 独立持久化/F5 恢复无重置）
         self.assertIn("function buildDevSwitchRow()", cjs)
         self.assertIn("function applyDevSwitchRow()", cjs)
-        # [批49→批50] admin 组显隐跃迁锚：prevOn 判定失效（setDevMode 先行
-        # 更新 DEV_STATE，进 applyDevSwitchRow 时 prevOn 恒=新值，真机 CDP
-        # 实锤 OFF 残留/点亮不出）——批50 改以 DOM 实况为准（hasAdminNow）：
-        # OFF 且在场→重渲摘除；ON 且不在场→重渲渲出。自终止无死循环。
-        self.assertIn("const prevOn = DEV_STATE.mode_on;", cjs)
-        self.assertIn("var hasAdminNow = Array.from(", cjs)
-        self.assertIn("if (hasAdminNow) loadSettings();", cjs)
-        self.assertIn("if (!hasAdminNow) {", cjs)
-        # [批50 C 方案·队长拍板] 对齐安卓「关了就干净」：未解锁或 OFF 态
-        # 折叠条+徽标全从 DOM 移除（非 display:none）；tap7 重新点亮防死锁。
+        # [批49→批52] admin 组显隐演进：批50 hasAdminNow/prevOn 跃迁判定随
+        # 「乙方案」退役——14 项移入折叠条内部，OFF=row.remove() 整体消失，
+        # 残留 bug 类不复存在，跃迁判定失去消费场景。
+        # [批52 乙·队长拍板 2026-11-07] 折叠条内部含 14 项（展开即见全部，
+        # 外部分组取消，「整页空」结构根源根治）：
+        self.assertIn("let ADMIN_ITEMS_CACHE = [];", cjs)
+        self.assertIn("ADMIN_ITEMS_CACHE = byTier['admin'] || [];", cjs)
+        self.assertIn("if (tier === 'admin') return;   // 乙：外部分组取消（14 项在折叠条内）", cjs)
+        self.assertIn("adminBox.id = 'dev-admin-items';", cjs)
+        self.assertIn("adminTitle.textContent = '管理员开关';", cjs)
+        self.assertIn("function renderDevAdminItems()", cjs)
+        self.assertIn("box.appendChild(buildSettingsField(it));", cjs)
+        self.assertNotIn("hasAdminNow", cjs)   # 跃迁坑判定彻底退役
+        self.assertNotIn("const prevOn", cjs)
+        # tap7 重新点亮防死锁（批50 语义保留）
+        self.assertIn("'tap7 重新点亮'", cjs)
+        self.assertIn("setDevMode(true, 'tap7 重新点亮');", cjs)
+        # toggle 救场链（乙版）：行内缓存空 → 拉真源 → loadSettings 重拉填充
+        self.assertIn("if (ADMIN_ITEMS_CACHE.length) return;", cjs)
+        self.assertIn("loadSettings();   // 缓存空救场：重拉后渲染尾填充折叠条内部", cjs)
+        # OFF 整体消失（批50 C 方案语义保留）：折叠条+徽标+14 项一并移除
         self.assertIn("if (!(unlocked && on)) {", cjs)
         self.assertIn("if (row) row.remove();", cjs)
-        self.assertIn("'tap7 重新点亮'", cjs)
-        # [批51 P1-3 队长工单] 老板「展开后整页空」排查副产物——四个行为/结构锚：
-        # ①tap7→回来链：already-unlocked 且 OFF 态走 setDevMode(true) 重新点亮
-        self.assertIn("setDevMode(true, 'tap7 重新点亮');", cjs)
-        # ②toggle 救场链：展开折叠条时 admin 组不在场 → 拉真源 → mode_on=true
-        #   才 loadSettings() 重渲（tap7 点亮后 admin 回来的兜底路径）
-        self.assertIn("if (hasAdmin) return;   // 已在场，无需救", cjs)
-        self.assertIn("loadSettings();   // 渲染门已开，admin 14 项必出", cjs)
-        # ③二次 OFF 幂等：OFF 分支重渲触发恰好一处（重复 OFF 不重复触发）
-        self.assertEqual(cjs.count("if (hasAdminNow) loadSettings();"), 1)
-        # ④结构锚（锁定现状防漂移）：14 项 admin 由 renderSettingsItems 渲染
-        #   在 settings-list 直挂层级（折叠条**外部**、其上方）；折叠条内部
-        #   只有 summary+开关行（老板所见「展开后空」的结构根源，2026-11-07
-        #   CDP 实测折叠条居中时 admin 组标题在视口 y=-897）。若日后把 14 项
-        #   移入折叠条内部，本锚须同步改写。
-        self.assertIn("if (tier === 'admin' && !devOn) return;", cjs)
-        self.assertIn("settingsListEl.appendChild(title);", cjs)
+        # [批52 P0-1] 前端错误落盘：批30 红条接线 dev_audit → trace.db 可追溯
+        self.assertIn("__api.dev_audit('js_err ' + where + ': '", cjs)
+        self.assertIn("function __xj3Audit(", cjs)
+        self.assertIn("__xj3ShowErrBar((e && e.message) || String(e), 'settings_render')", cjs)
+        self.assertIn("function settingsFallbackRebuild(errMsg)", cjs)
+        # 展开态跨重渲保持（重渲连根拔折叠条→重建后恢复 open）
+        self.assertIn("let DEV_ROW_REOPEN = false;", cjs)
+        self.assertIn("if (DEV_ROW_REOPEN) { row.open = true; DEV_ROW_REOPEN = false; }", cjs)
         self.assertIn("txt.textContent = '高危项 TOTP 验证+审计';", cjs)
         self.assertIn("setDevMode(input.checked, 'switch')", cjs)
         self.assertIn("dev_unlocked", cjs)
