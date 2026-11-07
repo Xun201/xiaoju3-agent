@@ -226,6 +226,49 @@ def execute_task(task):
     cap = task.get("cap")
     payload = task.get("payload") or {}
     try:
+        if cap == "sensor.poll":
+            # [批49++ 2026-11-07] 自报 CAPS 含 sensor.poll 但执行体曾缺席——
+            # 收到即 unsupported cap → 报失败 → 死信（9 条死信事故根因）。
+            # 补实现：读板载传感器状态（温度/负载/内存）返回真实数据。
+            import time as _t, os as _os
+            def _read(path, default=None):
+                try:
+                    return open(path).read().strip()
+                except Exception:
+                    return default
+            temps = []
+            try:
+                for z in sorted(_os.listdir('/sys/class/thermal'))[:4]:
+                    if z.startswith('thermal_zone'):
+                        v = _read(f'/sys/class/thermal/{z}/temp')
+                        if v and v.isdigit():
+                            temps.append(round(int(v) / 1000.0, 1))
+            except Exception:
+                pass
+            load1 = 0.0
+            try:
+                loads = open('/proc/loadavg').read().split()
+                load1 = round(float(loads[0]), 2)
+            except Exception:
+                pass
+            mem = {}
+            try:
+                for line in open('/proc/meminfo'):
+                    k = line.split(':')[0]
+                    v = line.split()[1]
+                    if k in ('MemTotal', 'MemAvailable'):
+                        mem[k] = round(int(v) / 1024.0)
+            except Exception:
+                pass
+            return True, {
+                'sensor': 'orangepi-3b onboard',
+                'temps_c': temps,
+                'load1': load1,
+                'mem_total_mb': mem.get('MemTotal'),
+                'mem_available_mb': mem.get('MemAvailable'),
+                'ts': int(_t.time()),
+                'note': str(payload.get('note') or ''),
+            }
         if cap == "notify.push":
             text = payload.get("text") or "(空提醒)"
             print(f"[🔔 推送] {text}")

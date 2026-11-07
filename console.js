@@ -7038,18 +7038,23 @@ var qrcode = function() {
         const row = document.createElement('details');
         row.className = 'settings-about-row';
         row.id = 'dev-switch-row';
-        // [批49+ 兜底·队长令] toggle（展开）时若 admin 组还没渲染（异步
-        // 重渲竞态的最后一道保险），强制同步补一次 loadSettings()——
-        // 不依赖启动时序，展开即保证管理员开关 14 项在场。DEV_STATE.mode_on
-        // 为 false 时（正常关闭态）不触发，避免关着也重拉。
+        // [批49++ 死循环兜底·队长令] 别管启动时序：展开「开发者模式」时
+        // 若 admin 组不在场，异步核对 ui_pref（真源）——mode_on=true 才强
+        // 制重渲。不盲置 true（尊重 OFF 态），不依赖任何启动期状态。
         row.addEventListener('toggle', function () {
-            if (row.open && DEV_STATE.mode_on === true
-                    && !document.querySelector('.settings-group-title + .settings-field, [data-tier="admin"]')) {
-                const hasAdmin = Array.from(
-                    document.querySelectorAll('.settings-group-title')
-                ).some(function (t) { return t.textContent === '管理员开关'; });
-                if (!hasAdmin) loadSettings();
-            }
+            if (!row.open) return;
+            var hasAdmin = Array.from(
+                document.querySelectorAll('.settings-group-title')
+            ).some(function (t) { return t.textContent === '管理员开关'; });
+            if (hasAdmin) return;   // 已在场，无需救
+            var api = window.pywebview && window.pywebview.api;
+            if (!api || typeof api.get_dev_pref !== 'function') return;
+            api.get_dev_pref().then(function (pref) {
+                if (pref && pref.mode_on) {
+                    DEV_STATE.mode_on = true;
+                    loadSettings();   // 渲染门已开，admin 14 项必出
+                }
+            }).catch(function () {});
         });
         const sum = document.createElement('summary');
         sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:13px;'
