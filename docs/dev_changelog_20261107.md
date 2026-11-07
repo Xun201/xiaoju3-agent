@@ -166,5 +166,6 @@
 ### 七、终态与回滚
 
 - 全仓 **3652 passed / 0 failed**；云端已部署且公网验签通过、旧端不断连；PC 包 `329f1bf7…`（136,203,011 B）、APK `f412b595…`（5,004,229 B / vc68）已归位。
-- 回滚：云端远端双备份 `20261107-124245`；代码以本批封板提交为锚；安装包 v2.5.2 `b8f0e6b1…` 与旧版 APK vc67 留底。
+- **封板提交 `189d188`**（16 文件 / +2373 −47，2026-11-07 12:5x）。**归档缺口修复**：`_dev/` 被 `.gitignore` 整体忽略，而 `tests/test_m4_deploy_guard.py` 按路径装载 `_dev/relay/deploy_cloud.py`，不入库则换机 clone 后测试直接挂 → 本批 `git add -f` 强制纳入 `_dev/relay/deploy_cloud.py` + `_dev/m4_cloud_probe.py`；`_dev/relay/{server,auth}.py` 早已跟踪。
+- 回滚：云端远端双备份 `20261107-124245`；代码 `git revert 189d188`；安装包 v2.5.2 `b8f0e6b1…` 与旧版 APK vc67 留底。
 - 门禁在队长授权覆盖安装并复验 `[PASS]` 之前，**不得开口请测**。
