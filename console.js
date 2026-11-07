@@ -6985,10 +6985,16 @@ var qrcode = function() {
             return;
         }
         api.get_dev_pref().then(function (pref) {
-            if (pref && pref.unlocked) {
-                // 已解锁：不重复仪式，指路开关行
+            if (pref && pref.unlocked && pref.mode_on) {
+                // 已解锁且点亮：不重复仪式，指路开关行
                 showToast('开发者模式开关已在下方（设置页底部）');
                 if (api.dev_audit) api.dev_audit('tap7 already-unlocked level=' + level);
+                return;
+            }
+            if (pref && pref.unlocked && !pref.mode_on) {
+                // [批50 C 方案] 已解锁但 OFF（折叠条已隐藏）：tap7 重新点亮，
+                // 防死锁——否则 OFF 后唯一入口消失且 tap7 只 toast 指路
+                setDevMode(true, 'tap7 重新点亮');
                 return;
             }
             // 首次解锁：unlocked+mode_on 同写 true + 徽标 + 开关行 + 审计
@@ -7090,28 +7096,37 @@ var qrcode = function() {
             DEV_STATE.unlocked = !!(pref && pref.unlocked);
             DEV_STATE.mode_on = !!(pref && pref.mode_on);
             let row = document.getElementById('dev-switch-row');
-            if (!(pref && pref.unlocked)) {
-                if (row) row.remove();   // 未解锁：开关行不显示
+            const unlocked = !!(pref && pref.unlocked);
+            const on = !!(pref && pref.mode_on);
+            // admin 组在场判定（OFF/ON 共用跃迁锚）：不能用 prevOn 判跃迁
+            // ——setDevMode 已先行更新 DEV_STATE.mode_on，进本函数时 prevOn
+            // 恒=新值，跃迁判定失效（真机 CDP 实锤：OFF 后 14 项残留、
+            // tap7 点亮后 14 项不出）。改以 DOM 实况为准，自终止无死循环：
+            // 重渲后 admin 组在场性翻转 → 再次进入时条件不再满足。
+            var hasAdminNow = Array.from(
+                document.querySelectorAll('.settings-group-title')
+            ).some(function (t) { return t.textContent === '管理员开关'; });
+            // [批50 C 方案·队长拍板 2026-11-07] 对齐安卓端「关了就干净」：
+            // 未解锁 或 已解锁但 mode_on=OFF → 折叠条+🛠️徽标全部从 DOM
+            // 移除（安卓层次=DOM 不渲染，非 display:none；mobile_app.js
+            // vConsole 同款）。ON 态才常驻（安卓激活后悬浮球亦常驻）。
+            if (!(unlocked && on)) {
+                if (row) row.remove();
                 applyDevBadges(false);
+                if (hasAdminNow) loadSettings();   // 摘掉残留的 admin 组
                 return;
             }
-            const on = !!(pref && pref.mode_on);
-            // [批49 修复] F5/重启后 DEV_STATE 初值恒 false——首渲染把 admin
-            // 组藏掉（14 项），此处异步拿到 mode_on=true 后若不重渲，设置页
-            // 只剩开关一行（真机实锤"开发者模式只剩一行"）。先确保开关行
-            // 在 DOM（=loadSettings 已跑过本函数至少一次），再判跃迁：仅
-            // false→true 时补一次 loadSettings()（admin 组随重渲出现）；
-            // setDevMode 拨开关路径 DEV_STATE 先行更新，prevOn 已=新值，
-            // 不触发；重渲尾部再进本函数时 prevOn 已=true，无死循环。
+            // ON 态：折叠条确保在场 + admin 组不在场就重渲出来（覆盖
+            // 启动首渲/拨 ON/tap7 重新点亮三条路径）
             if (!row) {
                 row = buildDevSwitchRow();
                 const about = document.getElementById('settings-about');
                 if (about) list.insertBefore(row, about);   // 关于条目上方
                 else list.appendChild(row);
             }
-            if (!prevOn && on) {
-                loadSettings();   // admin 组随 DEV_STATE.mode_on=true 重渲出现
-                return;   // loadSettings 尾部会再调本函数恢复开关行/徽标
+            if (!hasAdminNow) {
+                loadSettings();
+                return;   // loadSettings 尾部会再调本函数恢复 checkbox/徽标
             }
             const input = row.querySelector('#dev-mode-switch');
             if (input) input.checked = on;

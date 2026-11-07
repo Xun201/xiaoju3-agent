@@ -215,11 +215,19 @@ class SettingsTabJsTests(unittest.TestCase):
         # B2c 持久化：开关行（unlocked 才显示/ON-OFF 独立持久化/F5 恢复无重置）
         self.assertIn("function buildDevSwitchRow()", cjs)
         self.assertIn("function applyDevSwitchRow()", cjs)
-        # [批49] F5/重启"开发者模式只剩一行"根治锚：DEV_STATE 初值 false →
-        # 首渲染藏 admin 组；applyDevSwitchRow 异步拿到 mode_on=true 后必须
-        # 补一次 loadSettings() 重渲（false→true 跃迁守卫，无死循环）。
+        # [批49→批50] admin 组显隐跃迁锚：prevOn 判定失效（setDevMode 先行
+        # 更新 DEV_STATE，进 applyDevSwitchRow 时 prevOn 恒=新值，真机 CDP
+        # 实锤 OFF 残留/点亮不出）——批50 改以 DOM 实况为准（hasAdminNow）：
+        # OFF 且在场→重渲摘除；ON 且不在场→重渲渲出。自终止无死循环。
         self.assertIn("const prevOn = DEV_STATE.mode_on;", cjs)
-        self.assertIn("if (!prevOn && on) {", cjs)
+        self.assertIn("var hasAdminNow = Array.from(", cjs)
+        self.assertIn("if (hasAdminNow) loadSettings();", cjs)
+        self.assertIn("if (!hasAdminNow) {", cjs)
+        # [批50 C 方案·队长拍板] 对齐安卓「关了就干净」：未解锁或 OFF 态
+        # 折叠条+徽标全从 DOM 移除（非 display:none）；tap7 重新点亮防死锁。
+        self.assertIn("if (!(unlocked && on)) {", cjs)
+        self.assertIn("if (row) row.remove();", cjs)
+        self.assertIn("'tap7 重新点亮'", cjs)
         self.assertIn("setDevMode(input.checked, 'switch')", cjs)
         self.assertIn("dev_unlocked", cjs)
         self.assertIn("dev_mode_on", cjs)
