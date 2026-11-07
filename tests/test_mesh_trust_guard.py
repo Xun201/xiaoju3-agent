@@ -59,6 +59,48 @@ class TrustTypeGuardTests(unittest.TestCase):
         self.assertEqual(reg["d3"]["trust"]["sensor.poll"], "self")
         self.assertEqual(reg["d3"]["trust"]["tts.local"], "pending")
 
+    def test_save_registry_rejects_bad_trust_type(self):
+        """[批49+++ 双保险] 写入时校验：trust=float → TypeError 拒落盘。"""
+        import tempfile, os
+        tmp = tempfile.mktemp(suffix=".json")
+        orig = mr.MESH_REGISTRY_FILE
+        mr.MESH_REGISTRY_FILE = tmp
+        self.addCleanup(lambda: (mr.__setattr__("MESH_REGISTRY_FILE", orig),
+                                 os.path.exists(tmp) and os.remove(tmp)))
+        bad = {"orangepi-3b": {"device": "orangepi-3b", "caps": ["sensor.poll"],
+                               "trust": 1.0, "reputation": 0.5}}   # 事故形态
+        with self.assertRaises(TypeError):
+            mr.save_registry(bad)
+        self.assertFalse(os.path.exists(tmp))   # 坏数据未落盘
+
+    def test_save_registry_rejects_bad_reputation_type(self):
+        """reputation=字符串 → TypeError 拒落盘（双保险第二锚）。"""
+        import tempfile, os
+        tmp = tempfile.mktemp(suffix=".json")
+        orig = mr.MESH_REGISTRY_FILE
+        mr.MESH_REGISTRY_FILE = tmp
+        self.addCleanup(lambda: (mr.__setattr__("MESH_REGISTRY_FILE", orig),
+                                 os.path.exists(tmp) and os.remove(tmp)))
+        bad = {"orangepi-3b": {"device": "orangepi-3b", "caps": [],
+                               "trust": {}, "reputation": "high"}}
+        with self.assertRaises(TypeError):
+            mr.save_registry(bad)
+
+    def test_save_registry_accepts_valid(self):
+        """合法数据照常落盘（防呆不误伤）。"""
+        import tempfile, os
+        tmp = tempfile.mktemp(suffix=".json")
+        orig = mr.MESH_REGISTRY_FILE
+        mr.MESH_REGISTRY_FILE = tmp
+        self.addCleanup(lambda: (mr.__setattr__("MESH_REGISTRY_FILE", orig),
+                                 os.path.exists(tmp) and os.remove(tmp)))
+        good = {"orangepi-3b": {"device": "orangepi-3b",
+                                "caps": ["sensor.poll"],
+                                "trust": {"sensor.poll": "self"},
+                                "reputation": 1.1}}
+        mr.save_registry(good)
+        self.assertTrue(os.path.exists(tmp))
+
 
 if __name__ == "__main__":
     unittest.main()

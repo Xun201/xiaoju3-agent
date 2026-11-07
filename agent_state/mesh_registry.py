@@ -107,7 +107,30 @@ def load_registry():
 
 
 def save_registry(registry):
-    """原子写注册表（tmp+replace，防半写损坏）。"""
+    """原子写注册表（tmp+replace，防半写损坏）。
+
+    [批49+++ 双保险·秘书工单] 写前类型校验：trust 必须 dict、reputation
+    必须 int/float、caps 必须 list——类型不对**拒绝落盘**并抛
+    TypeError（调用方可见），坏数据不再静默扩散（load 层矫正是第二道墙，
+    见 load_registry 注释：读时容错防崩接口，写时拒绝防落盘）。"""
+    for device, e in registry.items():
+        if not isinstance(e, dict):
+            continue
+        tr = e.get("trust")
+        if tr is not None and not isinstance(tr, dict):
+            raise TypeError(
+                "save_registry: %s.trust 必须 dict（per-cap 分级），"
+                "收到 %r——疑似 reputation 误写（float）" % (device, tr))
+        rep = e.get("reputation")
+        if rep is not None and (not isinstance(rep, (int, float))
+                                or isinstance(rep, bool)):
+            raise TypeError(
+                "save_registry: %s.reputation 必须 float，收到 %r"
+                % (device, rep))
+        if e.get("caps") is not None and not isinstance(e.get("caps"), list):
+            raise TypeError(
+                "save_registry: %s.caps 必须 list，收到 %r"
+                % (device, e.get("caps")))
     tmp = MESH_REGISTRY_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(registry, f, ensure_ascii=False, indent=1)
