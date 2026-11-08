@@ -3509,7 +3509,7 @@
     }
 
     /* ---- M4 多端调度面板（批58：一句话自动派发——老板说人话，系统拆活、
-     * 选设备、派发、回报全自动；手动按钮退役。复用 panel-*/hitl- 既有样式） ---- */
+     * 选设备、派发、回报全自动；手动按钮退役。复用既有 panel、hitl 样式类） ---- */
     function renderMeshPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/mesh/devices').then(function (r) { return r.json(); })

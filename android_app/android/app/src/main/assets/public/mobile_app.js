@@ -3508,16 +3508,35 @@
         body.appendChild(grid);
     }
 
-    /* ---- M4 多端调度面板（极简派发：设备能力视图 + 最近任务 + 一键执行反馈） ----
-     * 复用 panel-* 既有样式类；无表单/无弹窗/无新增 CSS。米家式一键执行：
-     * 点击立刻「派发中…」→ 成功/失败 toast；403=访客人话指引，链路不断连。 */
+    /* ---- M4 多端调度面板（批58：一句话自动派发——老板说人话，系统拆活、
+     * 选设备、派发、回报全自动；手动按钮退役。复用既有 panel、hitl 样式类） ---- */
     function renderMeshPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/mesh/devices').then(function (r) { return r.json(); })
             .then(function (res) {
                 body.textContent = '';
                 var devs = (res && res.data && res.data.devices) || [];
-                body.appendChild(el('div', 'panel-hint', '在线设备（点按钮=把任务派给香橙派）：'));
+                /* 一句话派活（自动拆解+自动选设备） */
+                var cmdCard = el('div', 'panel-card');
+                cmdCard.appendChild(el('div', 'panel-line', '跟小橘说一句话（自动派活）：'));
+                var input = el('input', 'hitl-input');
+                input.type = 'text';
+                input.placeholder = '例：看下温度 / 30分钟后提醒我喝水 / 明天8点提醒我开会';
+                input.maxLength = 120;
+                cmdCard.appendChild(input);
+                var sendBtn = el('button', 'panel-btn', '派活');
+                sendBtn.type = 'button';
+                sendBtn.addEventListener('click', function () {
+                    autoDispatchTask(sendBtn, input);
+                });
+                cmdCard.appendChild(sendBtn);
+                input.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter') autoDispatchTask(sendBtn, input);
+                });
+                cmdCard.appendChild(el('div', 'panel-hint',
+                    '会：查温度/负载/内存 · X分钟后提醒我 · 明天X点提醒我 · 推送消息。不会的会直说，不装懂。'));
+                body.appendChild(cmdCard);
+                body.appendChild(el('div', 'panel-hint', '在线设备（活由小橘自动挑着派）：'));
                 if (!devs.length) {
                     body.appendChild(el('div', 'panel-hint', '暂无注册设备（设备上线后自动出现）。'));
                 } else {
@@ -3529,12 +3548,6 @@
                         card.appendChild(el('div', 'panel-line',
                             name + ' · ' + (d.online ? '在线' : '离线')
                             + ' · 能力：' + (caps.length ? caps.join('/') : '无')));
-                        var btn = el('button', 'panel-btn', '派发任务给香橙派');
-                        btn.type = 'button';
-                        btn.addEventListener('click', function () {
-                            dispatchMeshTask(btn, name, caps);
-                        });
-                        card.appendChild(btn);
                         body.appendChild(card);
                     });
                 }
@@ -3562,37 +3575,46 @@
             .catch(function () { body.textContent = '设备列表加载失败（网络异常）'; });
     }
 
-    function dispatchMeshTask(btn, name, caps) {
-        /* 米家式一键执行：立刻「派发中…」→ 成功/失败 toast；403 人话指引。
-         * cap 取设备能力第一项或固定 shell；idempotency_key 时间戳防重复。 */
+    function autoDispatchTask(btn, input) {
+        /* 一句话自动派发：立刻「派活中…」→ 人话回执 toast；403 人话指引。
+         * 回执后 2.5s 刷新最近任务（能看到新任务进队列）。 */
+        var text = String(input.value || '').trim();
+        if (!text) { toast('先跟小橘说句话'); return; }
         var old = btn.textContent;
         btn.disabled = true;
-        btn.textContent = '派发中…';
-        var cap = (caps && caps.length) ? String(caps[0]) : 'shell';
-        fetch(BASE + '/api/mesh/dispatch', {
+        input.disabled = true;
+        btn.textContent = '派活中…';
+        fetch(BASE + '/api/mesh/auto_dispatch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                cap: cap,
-                payload: { note: '来自手机「多端调度」面板：请 ' + name + ' 执行 ' + cap + ' 能力的一次自检任务' },
+                text: text,
                 idempotency_key: 'phone-' + Date.now() + '-' + Math.floor(Math.random() * 1000)
             })
         }).then(function (r) {
             return r.json().then(function (res) { return { status: r.status, res: res }; });
         }).then(function (out) {
             btn.disabled = false;
+            input.disabled = false;
             btn.textContent = old;
             if (out.status === 403) {
                 toast('当前是访客设备，需重新扫码配对造物主设备', true);
             } else if (out.res && out.res.code === 200) {
-                toast('已派发给 ' + name + '：' + cap);
+                var data = out.res.data || {};
+                toast(data.reply || '已派活');
+                if (data.parsed_count > 0) input.value = '';
+                setTimeout(function () {
+                    var panel = document.querySelector('[data-panel="mesh"]');
+                    if (panel) renderMeshPanel(panel);
+                }, 2500);
             } else {
-                toast('派发失败：' + ((out.res && out.res.error) || ('HTTP ' + out.status)), true);
+                toast('派活失败：' + ((out.res && out.res.error) || ('HTTP ' + out.status)), true);
             }
         }).catch(function () {
             btn.disabled = false;
+            input.disabled = false;
             btn.textContent = old;
-            toast('派发失败（网络异常）', true);
+            toast('派活失败（网络异常）', true);
         });
     }
 
@@ -3686,7 +3708,7 @@
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
      * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
      * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v1.0.0';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走）；由 build_apk.py --version-name 在打包时改写并同步三源 */
+    var APP_VERSION = 'Mobile v1.0.1';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走）；由 build_apk.py --version-name 在打包时改写并同步三源。1.0.1=一句话自动派发（批58） */
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })
