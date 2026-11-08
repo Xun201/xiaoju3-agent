@@ -223,3 +223,162 @@ class MeshChatInflightTests(unittest.TestCase):
         self.assertIn("正在查", reply)
         self.assertIn("再问一句", reply)
         ms.assert_not_called()
+
+
+# ==================== 批61 P0-1：流式一次发问自动出结果 ====================
+
+def _drain(gen):
+    """消费帧生成器 → [(etype, data), ...]"""
+    return list(gen)
+
+
+class MeshStreamFramesTests(unittest.TestCase):
+    """批61 P0-1（老板死命令「发一次过一会直接出结果」）：
+    _mesh_stream_frames 流式挂起等真实回报，用户全程只发一次消息。"""
+
+    def setUp(self):
+        import agent_state.identity_manager as idm
+        p = mock.patch.object(idm, "is_creator", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_miss_returns_none(self):
+        """未命中 → None 透传 LLM 链。"""
+        self.assertIsNone(
+            xiaoju3_dashboard._mesh_stream_frames("给我讲个笑话"))
+
+    def test_cache_hit_single_done_frame(self):
+        """60 秒缓存命中 → 单帧 done 秒回真实读数（零派发零等待）。"""
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result",
+                               return_value={"temps_c": [31.5], "load1": 0.8,
+                                             "mem_total_mb": 7689,
+                                             "mem_available_mb": 6000}), \
+             mock.patch.object(mesh_scheduler, "submit") as ms:
+            frames = xiaoju3_dashboard._mesh_stream_frames("看下香橙派温度")
+            fs = _drain(frames)   # 生成器惰性：必须在 with 内消费
+        self.assertEqual([e for e, _ in fs], ["done"])
+        self.assertIn("31.5", fs[0][1]["reply"])
+        ms.assert_not_called()
+
+    def test_inflight_adopt_wait_and_result(self):
+        """在途任务收养 → answer 状态行 + 挂起等同一条任务落地 + done 读数。"""
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result", return_value=None), \
+             mock.patch.object(xiaoju3_dashboard, "_mesh_inflight_task",
+                               return_value={"task_id": "flying",
+                                             "cap": "sensor.poll",
+                                             "meta": {"desc": "查体温"}}), \
+             mock.patch.object(mesh_scheduler, "submit") as ms, \
+             mock.patch.object(mesh_scheduler, "load_tasks",
+                               return_value={"flying": {
+                                   "status": "done",
+                                   "result": {"temps_c": [45.6],
+                                              "load1": 1.1,
+                                              "mem_total_mb": 7689,
+                                              "mem_available_mb": 5100}}}):
+            frames = xiaoju3_dashboard._mesh_stream_frames("看下香橙派温度")
+            fs = _drain(frames)   # 生成器惰性：必须在 with 内消费
+        self.assertEqual([e for e, _ in fs], ["answer", "done"])
+        self.assertIn("正在让香橙派", fs[0][1]["delta"])
+        self.assertIn("45.6", fs[1][1]["reply"])
+        ms.assert_not_called()   # 收养不重复派发
+
+    def test_fresh_dispatch_waits_real_result(self):
+        """新派发 → answer 状态行 + 等到 done → done 帧真实读数。"""
+        task = _mk_task("sensor.poll")
+        result = {"temps_c": [46.2], "load1": 1.04,
+                  "mem_total_mb": 8164, "mem_available_mb": 6027}
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result", return_value=None), \
+             mock.patch.object(xiaoju3_dashboard, "_mesh_inflight_task",
+                               return_value=None), \
+             mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)) as ms, \
+             mock.patch.object(mesh_scheduler, "load_tasks",
+                               return_value={task["task_id"]: {
+                                   "status": "done", "result": result}}):
+            frames = xiaoju3_dashboard._mesh_stream_frames("看下香橙派温度")
+            fs = _drain(frames)   # 生成器惰性：必须在 with 内消费
+        self.assertEqual([e for e, _ in fs], ["answer", "done"])
+        self.assertIn("正在让香橙派", fs[0][1]["delta"])
+        self.assertIn("46.2", fs[1][1]["reply"])
+        self.assertIn("刚出炉的实时读数", fs[1][1]["reply"])
+        self.assertEqual(ms.call_args.kwargs.get("meta", {}).get("source"),
+                         "chat_intercept")
+
+    def test_timeout_done_frame_never_hangs(self):
+        """20 秒超时仍没回报 → done 人话收口（前端绝不卡死）。"""
+        task = _mk_task("sensor.poll")
+
+        class _Clock:
+            t = 0.0
+
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result", return_value=None), \
+             mock.patch.object(xiaoju3_dashboard, "_mesh_inflight_task",
+                               return_value=None), \
+             mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)), \
+             mock.patch.object(mesh_scheduler, "load_tasks",
+                               return_value={task["task_id"]: {
+                                   "status": "dispatched"}}), \
+             mock.patch("time.time", side_effect=lambda: _Clock.t), \
+             mock.patch("time.sleep",
+                        side_effect=lambda s: setattr(_Clock, "t",
+                                                      _Clock.t + s)):
+            frames = xiaoju3_dashboard._mesh_stream_frames(
+                "看下香橙派温度", max_wait=2.0)
+            fs = _drain(frames)   # 生成器惰性：必须在 with 内消费
+        self.assertEqual([e for e, _ in fs], ["answer", "done"])
+        self.assertIn("正在干", fs[1][1]["reply"])
+
+    def test_timer_cron_instant_done_no_wait(self):
+        """提醒族 → 单帧 done 即时回执（不等待不 sleep）。"""
+        task = _mk_task("timer.cron", "30 分钟 后提醒：喝水")
+        with mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)), \
+             mock.patch.object(mesh_scheduler, "load_tasks") as lt, \
+             mock.patch("time.sleep") as sl:
+            frames = xiaoju3_dashboard._mesh_stream_frames("30分钟后提醒我喝水")
+        fs = _drain(frames)
+        self.assertEqual([e for e, _ in fs], ["done"])
+        self.assertIn("提醒", fs[0][1]["reply"])
+        lt.assert_not_called()
+        sl.assert_not_called()
+
+    def test_submit_all_fail_done_frame_not_llm(self):
+        """submit 全败 → done ⚠️ 人话（绝不透传 LLM 再犯指鹿为马）。"""
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result", return_value=None), \
+             mock.patch.object(xiaoju3_dashboard, "_mesh_inflight_task",
+                               return_value=None), \
+             mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(False, None, False)):
+            frames = xiaoju3_dashboard._mesh_stream_frames("看下香橙派温度")
+            fs = _drain(frames)   # 生成器惰性：必须在 with 内消费
+        self.assertEqual([e for e, _ in fs], ["done"])
+        self.assertIn("联系不上", fs[0][1]["reply"])
+
+    def test_non_creator_refusal_done_frame(self):
+        """访客命中 → done 拒绝帧，绝不派发。"""
+        import agent_state.identity_manager as idm
+        with mock.patch.object(idm, "is_creator", return_value=False), \
+             mock.patch.object(mesh_scheduler, "submit") as ms:
+            frames = xiaoju3_dashboard._mesh_stream_frames("看下香橙派温度")
+            fs = _drain(frames)   # 生成器惰性：必须在 with 内消费
+        self.assertEqual([e for e, _ in fs], ["done"])
+        self.assertIn("主人的专属权限", fs[0][1]["reply"])
+        ms.assert_not_called()
+
+
+class MeshStreamWiringTests(unittest.TestCase):
+    """批61：流式端点接线——_mesh_stream_frames 在生成器内被消费。"""
+
+    def test_stream_intercept_uses_new_generator(self):
+        """api_chat_stream 的拦截调用点已切到 _mesh_stream_frames。"""
+        import inspect
+        src = inspect.getsource(
+            xiaoju3_dashboard.api_chat_stream)
+        self.assertIn("_mesh_stream_frames(user_msg)", src)
+        self.assertNotIn("_mesh_intent_intercept(user_msg)", src)

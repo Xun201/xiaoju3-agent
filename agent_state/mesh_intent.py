@@ -17,8 +17,13 @@ import re
 import time
 
 
-def _mk_task(cap, payload, desc):
-    return {"cap": cap, "payload": payload, "desc": desc}
+def _mk_task(cap, payload, desc, deadline=None):
+    """[批61] deadline 透传：timer.cron 的等待时长必须覆盖到点时刻，
+    否则 PC 侧默认 300s 判超时死信重派（重复推送）。"""
+    t = {"cap": cap, "payload": payload, "desc": desc}
+    if deadline is not None:
+        t["deadline"] = int(deadline)
+    return t
 
 
 # sensor.poll 一族：体温/负载/内存同源（l0_agent 一次返回三样），desc 取命中意图
@@ -130,9 +135,12 @@ def parse_intent(text):
             body = re.sub(r"(?:\d+\s*个?\s*半?\s*小时半?|\d+\s*个?\s*分钟"
                           r"|\d+\s*个?\s*秒钟?|半个?小时)(?:之?后|以后)?", "", body)
             body = body.strip(" ，,。.：:、") or "（老板没说要提醒啥）"
+            # [批61] deadline 必须覆盖等待时长——默认 300s 会让 10 分钟
+            # 提醒在 PC 侧被判超时死信重派（重复推送）。+120s 执行余量。
             return [_mk_task("timer.cron",
                              {"cron_ts": int(time.time() + rel), "text": body},
-                             "%s 后提醒：%s" % (_fmt_dur(rel), body))], \
+                             "%s 后提醒：%s" % (_fmt_dur(rel), body),
+                             deadline=rel + 120)], \
                    "收到，%s 后提醒你：%s" % (_fmt_dur(rel), body)
         epoch = _parse_absolute_epoch(text)
         if epoch:
@@ -146,7 +154,8 @@ def parse_intent(text):
             when = "明天" if epoch - (time.time()) > 12 * 3600 else ""
             return [_mk_task("timer.cron",
                              {"cron_ts": epoch, "text": body},
-                             "%s %s 提醒：%s" % (when, hhmm, body))], \
+                             "%s %s 提醒：%s" % (when, hhmm, body),
+                             deadline=max(60, int(epoch - time.time()) + 120))], \
                    "收到，%s%s 提醒你：%s" % (when, hhmm, body)
         return [], "想提醒你，但没看懂时间——试「30分钟后提醒我…」或「明天8点提醒我…」。"
 

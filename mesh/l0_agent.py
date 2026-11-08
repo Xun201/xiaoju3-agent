@@ -312,6 +312,20 @@ def report_task(pc, device, task_id, ok, result):
         "result": result or {}})
 
 
+def _execute_and_report(args, task):
+    """批61 并发化辅助：单任务 执行→回报（独立线程跑，堵不死心跳）。"""
+    try:
+        ok, result = execute_task(task)
+        try:
+            rr = report_task(args.pc, args.device,
+                             task["task_id"], ok, result)
+            print(f"[L0] 回报 {'✓' if ok else '✗'} → {rr.get('msg')}")
+        except Exception as re_:
+            print(f"[L0] 回报失败（{re_}）——下轮心跳重取重报")
+    except Exception as te:
+        print(f"[L0] 任务 {task.get('task_id')} 执行异常：{te}")
+
+
 def _probe_listener(port=9701):
     """反向探活监听（M3）：PC 直连本端口测可达性——accept 即关，零逻辑。"""
     import socket as _sock
@@ -363,17 +377,16 @@ def main():
                 fp = None
                 continue
             # [M2] 心跳响应携带受派任务 → 执行 → 回报
+            # [批61 并发化] 每任务独立线程——timer.cron 到点前自旋等待
+            # （sleep 最长 deadline 秒），串行执行会堵死心跳循环（不心跳
+            # 不取新任务），一条 10 分钟提醒能把后续 sensor.poll 饿死
+            # 5 分钟（真机实锤：老板「一次发问出结果」被此坑拖死）。
+            # 并发后 timer 自旋只占自己的线程；心跳/取件/快任务照常。
             for task in (resp.get("pending_tasks") or []):
                 print(f"[L0] 收到任务 {task.get('task_id')} "
                       f"cap={task.get('cap')}")
-                ok, result = execute_task(task)
-                try:
-                    rr = report_task(args.pc, args.device,
-                                     task["task_id"], ok, result)
-                    print(f"[L0] 回报 {'✓' if ok else '✗'} → "
-                          f"{rr.get('msg')}")
-                except Exception as re_:
-                    print(f"[L0] 回报失败（{re_}）——下轮心跳重取重报")
+                _th.Thread(target=_execute_and_report,
+                           args=(args, task), daemon=True).start()
             print(f"[L0] 心跳 OK")
             backoff = args.interval
         except (urllib.error.URLError, ConnectionError, OSError,

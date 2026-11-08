@@ -2359,7 +2359,10 @@
          * Markdown 块（M2.11.3 DeepSeek 对标）。 */
         var c = buildThinkCard();
         c.label.textContent = elapsedLabel || '已深度思考';
-        c.stream.innerHTML = renderRich(String(thinkText || '').trim() || '（无推理内容）');
+        /* 批61 P0-2：空思考=有意义的内容就不硬塞卡片——空文案兜底只留
+         * 温和人话，绝不显示机器味的「（无推理内容）」 */
+        c.stream.innerHTML = renderRich(String(thinkText || '').trim()
+            || '（这条小橘直接回答了，没走深度思考）');
         return c.row;
     }
 
@@ -2371,8 +2374,13 @@
          * 真兄弟节点垂直布局（旧形态把 think 卡行嵌进气泡行内部=横向 flex
          * 下被正文挤成细条折行，真机截图实锤）。 */
         var parts = thinkInfo
-            ? { think: thinkInfo.text || null, body: text }
+            ? { think: (thinkInfo.text && String(thinkInfo.text).trim())
+                ? thinkInfo.text : null, body: text }
             : splitThinkBlock(text);
+        /* 批61 P0-2（老板死命令）：splitThinkBlock 命中 `<think></think>`
+         * 空壳也视为无思考——空思考卡片零渲染（DeepSeek 口径：没思考就
+         * 不显示思考块），绝不出现「（无推理内容）」机器语。 */
+        if (parts.think !== null && !String(parts.think).trim()) { parts.think = null; }
         var frag = document.createDocumentFragment();
         if (parts.think !== null) {
             var lbl = thinkInfo
@@ -2456,7 +2464,8 @@
                 c.btn.classList.remove('is-loading');
                 if (spin.parentNode) { spin.remove(); }
                 c.label.textContent = thinkElapsedLabel(api.startedAt);
-                c.stream.innerHTML = renderRich(api.buf || '（无推理内容）');
+                c.stream.innerHTML = renderRich(api.buf.trim()
+                    || '（这条小橘直接回答了，没走深度思考）');
                 c.setOpen(false);
                 followIfPinned();
             }
@@ -2696,6 +2705,9 @@
             } else if (etype === 'done') {
                 finished = true;
                 var parts = splitThinkBlock((data && data.reply) || accAnswer);
+                /* 批61 P0-2：空壳 <think></think> 视同零思考——卡片退役，
+                 * 不给用户看空思考（DeepSeek 口径）。 */
+                if (parts.think !== null && !String(parts.think).trim()) { parts.think = null; }
                 /* M2.5：乐观卡原位转正（不再移除+重建静态卡——那是 done 瞬间
                  * 的整块重排跳动源）。零思考（无流式字且最终回复无 <think>）
                  * 才退役整卡；流式没接到字而回复带 <think> 时兜底补全正文。 */

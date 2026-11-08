@@ -3353,15 +3353,7 @@ def _mesh_intent_intercept(user_msg, wait_secs=3.0):
     if any(t["cap"] == "sensor.poll" for t in tasks):
         cached = _mesh_recent_done_result("sensor.poll")
         if cached:
-            temps = cached.get("temps_c") or []
-            temp_s = ("/".join("%.1f" % float(x) for x in temps) + " ℃") \
-                if temps else "读数缺席"
-            mem_s = ""
-            if cached.get("mem_available_mb") and cached.get("mem_total_mb"):
-                mem_s = "，内存可用 %d/%d MB" % (cached["mem_available_mb"],
-                                                 cached["mem_total_mb"])
-            return ("🍊 香橙派体温 %s，负载 %.2f%s（刚查过的实时读数）"
-                    % (temp_s, float(cached.get("load1") or 0.0), mem_s))
+            return ("🍊 %s（刚查过的实时读数）" % _mesh_fmt_sensor(cached))
         if _mesh_inflight_task("sensor.poll"):
             return ("🍊 香橙派正在查（约十秒出结果）——马上再问一句，"
                     "小橘就能拿到读数给你啦。")
@@ -3370,6 +3362,7 @@ def _mesh_intent_intercept(user_msg, wait_secs=3.0):
     for i, t in enumerate(tasks):
         ok, task, _created = _sched.submit(
             cap=t["cap"], payload=t["payload"],
+            deadline=t.get("deadline"),
             idempotency_key="%s-%d" % (base_key, i),
             meta={"source": "chat_intercept", "text": user_msg,
                   "desc": t["desc"]})
@@ -3411,21 +3404,152 @@ def _mesh_intent_intercept(user_msg, wait_secs=3.0):
             continue
         outcome, data = hit
         if outcome == "done" and cap == "sensor.poll":
-            temps = data.get("temps_c") or []
-            temp_s = ("/".join("%.1f" % float(x) for x in temps) + " ℃") \
-                if temps else "读数缺席"
-            mem_s = ""
-            if data.get("mem_available_mb") and data.get("mem_total_mb"):
-                mem_s = "，内存可用 %d/%d MB" % (data["mem_available_mb"],
-                                                 data["mem_total_mb"])
-            lines.append("🍊 香橙派体温 %s，负载 %.2f%s"
-                         % (temp_s, float(data.get("load1") or 0.0), mem_s))
+            lines.append("🍊 %s" % _mesh_fmt_sensor(data))
         elif outcome == "done" and cap == "notify.push":
             lines.append("🔔 已推送：「%s」" % (data.get("pushed") or ""))
         else:
             lines.append("⚠️ %s：香橙派这次没干成（已自动重试仍失败），"
                          "小橘回头再替你看一眼。" % desc)
     return "\n".join(lines)
+
+
+def _mesh_fmt_sensor(data):
+    """批61：sensor.poll 结果 → 人话（温度/负载/内存），双通道共用。"""
+    temps = data.get("temps_c") or []
+    temp_s = ("/".join("%.1f" % float(x) for x in temps) + " ℃") \
+        if temps else "读数缺席"
+    mem_s = ""
+    if data.get("mem_available_mb") and data.get("mem_total_mb"):
+        mem_s = "，内存可用 %d/%d MB" % (data["mem_available_mb"],
+                                         data["mem_total_mb"])
+    return "香橙派体温 %s，负载 %.2f%s" % (temp_s,
+        float(data.get("load1") or 0.0), mem_s)
+
+
+def _mesh_stream_frames(user_msg, max_wait=30.0):
+    """批61 P0-1（老板死命令「发一次过一会直接出结果」）：流式通道派活
+    一次发问自动出结果——同一条 SSE 连接内挂起等真实回报。
+
+    前端语义（console.js / mobile_app.js 现成行为，零前端改动）：
+      answer 帧 = 打字机状态行（"正在让香橙派执行…"）；
+      done 帧   = 最终结果整气泡替换（含 source=🍊 派活）。
+
+    返回值：命中 → 帧序列生成器 [(etype, data), ...]；未命中 → None
+    （调用方继续走 LLM 链，绝不吞消息）。
+
+    流程：① 60 秒缓存秒回真实读数 → ② 在途任务收养（不重复派发，
+    挂起等它落地）→ ③ 新派发+挂起等待（sensor.poll 全链常态 5-21s，
+    中继心跳周期决定下限，上限 max_wait=30s——前端看门狗帧间隔 90s/
+    总长 190s，30s 挂起零风险）→ ④ timer.cron 即时回执不等待。
+    超时仍没回报 → done 帧人话收口（前端绝不卡死）。"""
+    try:
+        from agent_state import mesh_intent as _intent
+        from agent_state import mesh_scheduler as _sched
+        from agent_state import identity_manager as _idm
+        from agent_state.mesh_scheduler import T_DONE, T_DEAD
+    except Exception:
+        return None
+    try:
+        if not _idm.is_creator(_idm.current_identity()):
+            tasks_probe, _ = _intent.parse_intent(str(user_msg or ""))
+            if tasks_probe:
+                refusal = ("🔐 派活是主人的专属权限——这台设备还没和主人配对。"
+                           "请在电脑端扫码配对后再试。")
+
+                def _refusal_frames():
+                    yield ("done", {"reply": sanitize_for_web(refusal),
+                                    "source": "🍊 派活"})
+                return _refusal_frames()
+            return None
+        tasks, _reply = _intent.parse_intent(str(user_msg or ""))
+    except Exception:
+        return None
+    if not tasks:
+        return None
+
+    def _frames():
+        sink = []
+        # ① 60 秒结果缓存：刚查过直接秒回真实读数（零派发零等待）
+        if any(t["cap"] == "sensor.poll" for t in tasks):
+            cached = _mesh_recent_done_result("sensor.poll")
+            if cached:
+                yield ("done", {"reply": sanitize_for_web(
+                    "🍊 %s（刚查过的实时读数）" % _mesh_fmt_sensor(cached)),
+                    "source": "🍊 派活"})
+                return
+        # ② 在途任务收养：连问不重复派发，直接挂起等同一条任务落地
+        adopt = None
+        if any(t["cap"] == "sensor.poll" for t in tasks):
+            adopt = _mesh_inflight_task("sensor.poll")
+        if adopt is not None:
+            dispatched = [adopt]
+        else:
+            dispatched = []
+            base_key = "chat-%d" % int(time.time() * 1000)
+            for i, t in enumerate(tasks):
+                ok, task, _created = _sched.submit(
+                    cap=t["cap"], payload=t["payload"],
+                    deadline=t.get("deadline"),
+                    idempotency_key="%s-%d" % (base_key, i),
+                    meta={"source": "chat_intercept", "text": user_msg,
+                          "desc": t["desc"]})
+                if ok and task:
+                    dispatched.append(task)
+        if not dispatched:
+            yield ("done", {"reply": sanitize_for_web(
+                "⚠️ 香橙派暂时联系不上，小橘先记下了，回头再替你看一眼。"),
+                "source": "🍊 派活"})
+            return
+        waitable = [t for t in dispatched if t.get("cap") != "timer.cron"]
+        for t in dispatched:
+            if t.get("cap") == "timer.cron":
+                desc = (t.get("meta") or {}).get("desc") or t.get("cap")
+                sink.append("⏰ %s——到点小橘准时喊你。" % desc)
+        if waitable:
+            desc0 = (waitable[0].get("meta") or {}).get("desc") or "任务"
+            if sink:
+                yield ("answer", {"delta": "\n".join(sink) + "\n"})
+            # 状态行：打字机气泡（用户全程只发一次消息）
+            yield ("answer", {"delta": "🍊 正在让香橙派「%s」，结果马上回来…"
+                              % desc0})
+            deadline = time.time() + max_wait
+            results = {}
+            while waitable and time.time() < deadline:
+                snap = _sched.load_tasks()
+                pending = []
+                for t in waitable:
+                    cur = snap.get(t.get("task_id")) or {}
+                    st = cur.get("status")
+                    if st == T_DONE:
+                        results[t["task_id"]] = ("done", cur.get("result") or {})
+                    elif st == T_DEAD:
+                        results[t["task_id"]] = ("dead", {})
+                    else:
+                        pending.append(t)
+                waitable = pending
+                if waitable and time.time() < deadline:
+                    time.sleep(0.4)
+            for t in dispatched:
+                cap = t.get("cap")
+                tid = t.get("task_id")
+                desc = (t.get("meta") or {}).get("desc") or cap
+                hit = results.get(tid)
+                if hit is None:
+                    sink.append("🍊 %s——活已派给香橙派，它正在干，结果马上"
+                                "回来（小橘盯着呢，不用再问）。" % desc)
+                    continue
+                outcome, data = hit
+                if outcome == "done" and cap == "sensor.poll":
+                    sink.append("🍊 %s（刚出炉的实时读数）"
+                                % _mesh_fmt_sensor(data))
+                elif outcome == "done" and cap == "notify.push":
+                    sink.append("🔔 已推送：「%s」" % (data.get("pushed") or ""))
+                else:
+                    sink.append("⚠️ %s：香橙派这次没干成（已自动重试仍失败），"
+                                "小橘回头再替你看一眼。" % desc)
+        yield ("done", {"reply": sanitize_for_web("\n".join(sink)),
+                        "source": "🍊 派活"})
+    return _frames()
 
 
 @app.route("/api/chat", methods=["POST"])
@@ -3729,12 +3853,14 @@ def api_chat_stream():
             yield _sse_frame("answer", {"delta": ack})
             yield _sse_frame("done", {"reply": ack, "source": "📣 总线"})
             return
-        # 🗣️ 一句话派活前置拦截（批60，流式通道同款）：命中 mesh 规则族
-        # → 真实派发+3秒内单帧 done 人话收口（手机主通道即此处）。
-        _mesh_reply = _mesh_intent_intercept(user_msg)
-        if _mesh_reply is not None:
-            yield _sse_frame("done", {"reply": sanitize_for_web(_mesh_reply),
-                                      "source": "🍊 派活"})
+        # 🗣️ 一句话派活前置拦截（批61 P0-1 老板死命令重做：一次发问自动
+        # 出结果）：命中 mesh 规则族 → answer 状态行 + 同连接挂起等真实
+        # 回报 + done 推结果（用户全程只发一次消息）。同步 3 秒轮询形态
+        # 仅保留在 /api/chat 兜底通道。
+        _mesh_frames = _mesh_stream_frames(user_msg)
+        if _mesh_frames is not None:
+            for _etype, _edata in _mesh_frames:
+                yield _sse_frame(_etype, _edata)
             return
         # 📷 截图就绪 → 视觉链分流（2026-10-26 切片 b，最高优先）：同步
         # 视觉应答走单帧 done（与下方斜杠拦截同款短路形态）——本地小模型

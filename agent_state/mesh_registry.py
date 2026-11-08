@@ -179,6 +179,7 @@ def register(device, caps, res=None, ttl=None, autonomy="local_automaton",
         "autonomy": autonomy,
         "meta": meta if isinstance(meta, dict) else {},
         "registered_at": now,
+        "caps_ttl": int(ttl or _DEFAULT_TTL),
         "caps_expire_at": now + int(ttl or _DEFAULT_TTL),
         "last_seen": now,
     }
@@ -205,6 +206,13 @@ def touch(device, fingerprint=None, res=None):
         if not entry:
             return False, "未注册（先 POST /api/mesh/register）"
         entry["last_seen"] = now
+        # [批61 定时炸弹修复] 心跳续约顺带续 caps TTL——原实现只续
+        # last_seen 不续 caps_expire_at，注册满 24h 后设备明明在线心跳
+        # 正常，调度器 caps 硬门槛却永远出局（任务永远 queued，真机
+        # 「一次发问出结果」被此坑拖死）。指纹一致=能力指纹没变，续约
+        # 合理；指纹漂移走 mismatch→full_sync→重注册拿新 TTL。
+        entry["caps_expire_at"] = now + int(entry.get("caps_ttl")
+                                            or _DEFAULT_TTL)
         if isinstance(res, dict):
             for k in ("cpu_idle", "mem_free_mb", "disk_free_mb",
                       "battery_pct", "load1"):

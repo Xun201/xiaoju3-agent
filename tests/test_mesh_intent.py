@@ -112,3 +112,26 @@ class HonestUnlearnedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TimerDeadlineTests(unittest.TestCase):
+    """批61：timer.cron deadline 必须覆盖等待时长（防 5 分钟默认判死重派）。"""
+
+    def test_relative_reminder_deadline_covers_wait(self):
+        tasks, _ = parse_intent("10分钟后提醒我喝水")
+        self.assertEqual(len(tasks), 1)
+        t = tasks[0]
+        self.assertEqual(t["cap"], "timer.cron")
+        wait = t["payload"]["cron_ts"] - time.time()
+        self.assertGreaterEqual(t["deadline"], wait + 60)
+
+    def test_absolute_reminder_deadline_covers_wait(self):
+        tasks, _ = parse_intent("明天8点提醒我开会")
+        self.assertEqual(len(tasks), 1)
+        t = tasks[0]
+        wait = t["payload"]["cron_ts"] - time.time()
+        self.assertGreaterEqual(t["deadline"], wait + 60)
+
+    def test_sensor_task_has_no_deadline_override(self):
+        tasks, _ = parse_intent("看下香橙派温度")
+        self.assertNotIn("deadline", tasks[0])

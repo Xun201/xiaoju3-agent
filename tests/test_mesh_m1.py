@@ -8,6 +8,7 @@ dashboard 三端点（register/heartbeat 扩展/能力视图/verify/越权拒绝
 import json
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -227,3 +228,28 @@ class MeshPruneTests(unittest.TestCase):
             from hard_delete import hard_rmtree
             MR.MESH_REGISTRY_FILE = orig
             hard_rmtree(tmp)
+
+    def test_touch_renews_caps_ttl(self):
+        """批61 定时炸弹修复：心跳续约顺带续 caps TTL。
+
+        原实现只续 last_seen 不续 caps_expire_at——注册满 24h 后设备
+        在线心跳正常但调度硬门槛永远出局（任务永远 queued，真机派活
+        被此坑拖死）。指纹一致的心跳必须把 caps_expire_at 续回未来。"""
+        ok, e = MR.register("pi", ["sensor.poll"])
+        fp = e["caps_hash"]
+        # 人为把 TTL 拨到过去（模拟注册满 24h 过期）
+        reg = MR.load_registry()
+        reg["pi"]["caps_expire_at"] = time.time() - 3600
+        MR.save_registry(reg)
+        self.assertLess(MR.load_registry()["pi"]["caps_expire_at"],
+                        time.time())
+        # 心跳一次 → TTL 续回未来
+        ok1, h1 = MR.touch("pi", fingerprint=fp)
+        self.assertTrue(ok1)
+        renewed = MR.load_registry()["pi"]
+        self.assertGreater(renewed["caps_expire_at"], time.time())
+        self.assertGreaterEqual(renewed["caps_ttl"], 86400)
+        # 续约后能力视图不再 expired
+        view = {v["device"]: v for v in MR.capability_view()["devices"]}["pi"]
+        self.assertFalse(view["caps_expired"])
+        self.assertIn("sensor.poll", view["caps_effective"])
