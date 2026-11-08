@@ -1438,6 +1438,40 @@ def api_mesh_ping(device):
         return jsonify({"code": 500, "error": str(e)}), 500
 
 
+@app.route('/api/mesh/auto_dispatch', methods=['POST'])
+def api_mesh_auto_dispatch():
+    """一句话自动派发（批58，方案 C-A）：老板说人话→规则层拆任务→调度器自动
+    选设备仲裁派发。规则打不中=code 200 + tasks 空 + reply 未学会话术
+    （诚实不装懂）；门禁与 /api/mesh/dispatch 同级（LV4 造物主）。"""
+    try:
+        from agent_state import identity_manager as _idm
+        if not _idm.is_creator(_idm.current_identity()):
+            return jsonify({"code": 403,
+                            "error": "派活需要 LV4 造物主设备——"
+                                     "请在电脑端重新扫码配对后再试"}), 403
+        payload = request.get_json(force=True, silent=True) or {}
+        text = str(payload.get("text") or "")
+        from agent_state import mesh_intent as _intent
+        from agent_state import mesh_scheduler as _sched
+        tasks, reply = _intent.parse_intent(text)
+        dispatched = []
+        base_key = str(payload.get("idempotency_key") or
+                       ("auto-%d" % int(time.time())))
+        for i, t in enumerate(tasks):
+            ok, task, created = _sched.submit(
+                cap=t["cap"], payload=t["payload"],
+                idempotency_key="%s-%d" % (base_key, i),
+                meta={"source": "auto_dispatch", "text": text,
+                      "desc": t["desc"]})
+            if ok:
+                dispatched.append(task)
+        return jsonify({"code": 200,
+                        "data": {"tasks": dispatched, "reply": reply,
+                                 "parsed_count": len(dispatched)}})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
 @app.route('/api/mesh/dispatch', methods=['POST'])
 def api_mesh_dispatch():
     """任务下发（M2）：入队+即时仲裁——幂等键防重复下发。
