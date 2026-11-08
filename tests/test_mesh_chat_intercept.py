@@ -1,0 +1,225 @@
+# -*- coding: utf-8 -*-
+"""批60 聊天链·一句话派活前置拦截单测（2026-11-08 老板真机实锤修复）。
+
+事故：手机聊天框「看下香橙派温度」落 LLM 工具链选了 HA（超时 10s 原始
+报错直吐老板）。修法：聊天文本先过 mesh_intent 规则层，命中直达调度器。
+
+验证口径（老板 P0-1/P0-2）：
+1. 「看下香橙派温度」→ 真实 submit sensor.poll（source=chat_intercept）
+   + done 结果拼人话（温度/负载/内存），绝不进 LLM/不碰 HA；
+2. 未命中 → None 透传（绝不吞消息）；
+3. 提醒族（timer.cron 到点才回报）→ 即时回执不等结果；
+4. 设备死了/超时 → ⚠️ 人话（绝不吐原始报错串）。
+"""
+import sys
+import os
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import xiaoju3_dashboard  # noqa: E402
+from agent_state import mesh_scheduler  # noqa: E402
+
+
+def _mk_task(cap, desc="查香橙派体温/负载/内存"):
+    return {"task_id": "t-%s-x" % cap.replace(".", ""),
+            "cap": cap, "meta": {"desc": desc}}
+
+
+class MeshChatInterceptTests(unittest.TestCase):
+    """聊天链派活拦截——指鹿为马根治 + 3 秒人话兜底。
+
+    本类默认 LV4 creator 身份（门禁放行）；访客行为在 AuthTests 类单测。"""
+
+    def setUp(self):
+        import agent_state.identity_manager as idm
+        p = mock.patch.object(idm, "is_creator", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_sensor_hit_submits_poll_and_returns_human_reply(self):
+        """温度命中 → 真实 submit sensor.poll + done 结果拼人话。"""
+        task = _mk_task("sensor.poll")
+        result = {"temps_c": [46.2], "load1": 1.04,
+                  "mem_total_mb": 8164, "mem_available_mb": 6027}
+        with mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)) as ms, \
+             mock.patch.object(mesh_scheduler, "load_tasks",
+                               return_value={task["task_id"]: {
+                                   "status": "done", "result": result}}):
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNotNone(reply)
+        # 真实派发了 sensor.poll
+        self.assertEqual(ms.call_args.kwargs.get("cap"), "sensor.poll")
+        self.assertEqual(ms.call_args.kwargs.get("meta", {}).get("source"),
+                         "chat_intercept")
+        # 人话含真实读数，绝不吐 HTTP 报错串
+        self.assertIn("46.2", reply)
+        self.assertIn("1.04", reply)
+        self.assertIn("6027/8164", reply)
+        self.assertNotIn("HTTPConnectionPool", reply)
+
+    def test_miss_returns_none_never_swallows(self):
+        """未命中规则 → None 透传 LLM 链（绝不吞消息）。"""
+        with mock.patch.object(mesh_scheduler, "submit") as ms:
+            reply = xiaoju3_dashboard._mesh_intent_intercept("给我讲个笑话")
+        self.assertIsNone(reply)
+        ms.assert_not_called()
+
+    def test_reminder_returns_immediate_ack_no_waiting(self):
+        """提醒族 timer.cron 到点才回报 → 即时回执（不轮询等结果）。"""
+        task = _mk_task("timer.cron", "30 分钟 后提醒：喝水")
+        with mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)), \
+             mock.patch.object(mesh_scheduler, "load_tasks") as lt, \
+             mock.patch("time.sleep") as sl:
+            reply = xiaoju3_dashboard._mesh_intent_intercept(
+                "30分钟后提醒我喝水", wait_secs=3.0)
+        self.assertIsNotNone(reply)
+        self.assertIn("提醒", reply)
+        self.assertIn("喝水", reply)
+        # 不等待：既不轮询也不 sleep
+        lt.assert_not_called()
+        sl.assert_not_called()
+
+    def test_dead_task_returns_soft_human_reply(self):
+        """任务死信（设备挂了）→ ⚠️ 人话，绝不吐报错串。"""
+        task = _mk_task("sensor.poll")
+        with mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)), \
+             mock.patch.object(mesh_scheduler, "load_tasks",
+                               return_value={task["task_id"]: {
+                                   "status": "dead"}}):
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNotNone(reply)
+        self.assertIn("没干成", reply)
+        self.assertNotIn("HTTPConnectionPool", reply)
+
+    def test_timeout_returns_dispatched_ack(self):
+        """3 秒没回报 → 「活已派给香橙派」人话（前端绝不卡死）。"""
+        task = _mk_task("sensor.poll")
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result",
+                               return_value=None), \
+             mock.patch.object(xiaoju3_dashboard, "_mesh_inflight_task",
+                               return_value=None), \
+             mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)), \
+             mock.patch.object(mesh_scheduler, "load_tasks",
+                               return_value={task["task_id"]: {
+                                   "status": "dispatched"}}), \
+             mock.patch("time.time",
+                        side_effect=[0, 0, 10]):   # 立刻耗尽等待窗口
+            reply = xiaoju3_dashboard._mesh_intent_intercept(
+                "看下香橙派温度", wait_secs=3.0)
+        self.assertIsNotNone(reply)
+        self.assertIn("正在干", reply)
+
+    def test_submit_all_fail_returns_none(self):
+        """submit 全部失败（调度器异常态）→ None 透传，不拦。"""
+        with mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(False, None, False)):
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNone(reply)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class MeshChatInterceptAuthTests(unittest.TestCase):
+    """批60 安全口径：派活=LV4 专属（与 auto_dispatch 端点同门禁）。"""
+
+    def test_non_creator_hit_gets_polite_refusal_not_dispatch(self):
+        """访客命中规则 → 人话拒绝，绝不真派发。"""
+        import agent_state.identity_manager as idm
+        task = _mk_task("sensor.poll")
+        with mock.patch.object(idm, "is_creator", return_value=False), \
+             mock.patch.object(mesh_scheduler, "submit") as ms:
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNotNone(reply)
+        self.assertIn("主人的专属权限", reply)
+        ms.assert_not_called()
+
+    def test_creator_dispatches_normally(self):
+        """LV4 正常派发（门禁放行）。"""
+        import agent_state.identity_manager as idm
+        task = _mk_task("sensor.poll")
+        result = {"temps_c": [45.0], "load1": 0.5,
+                  "mem_total_mb": 8164, "mem_available_mb": 6000}
+        with mock.patch.object(idm, "is_creator", return_value=True), \
+             mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(True, task, True)), \
+             mock.patch.object(mesh_scheduler, "load_tasks",
+                               return_value={task["task_id"]: {
+                                   "status": "done", "result": result}}):
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNotNone(reply)
+        self.assertIn("45.0", reply)
+
+    def test_non_creator_miss_still_passthrough(self):
+        """访客未命中 → 依然 None 透传（不影响正常聊天）。"""
+        import agent_state.identity_manager as idm
+        with mock.patch.object(idm, "is_creator", return_value=False):
+            reply = xiaoju3_dashboard._mesh_intent_intercept("给我讲个笑话")
+        self.assertIsNone(reply)
+
+
+class MeshChatCacheTests(unittest.TestCase):
+    """批60 60秒结果缓存：sensor.poll 链路超窗后二次问秒回真实读数。"""
+
+    def setUp(self):
+        import agent_state.identity_manager as idm
+        p = mock.patch.object(idm, "is_creator", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_recent_done_result_served_without_redispatch(self):
+        """60秒内有 done 结果 → 秒回缓存，不重复派发。"""
+        with mock.patch.object(
+                xiaoju3_dashboard, "_mesh_recent_done_result",
+                return_value={"temps_c": [31.5], "load1": 0.8,
+                              "mem_total_mb": 7689,
+                              "mem_available_mb": 6000}) as cache, \
+             mock.patch.object(mesh_scheduler, "submit") as ms:
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNotNone(reply)
+        self.assertIn("31.5", reply)
+        self.assertIn("刚查过的实时读数", reply)
+        cache.assert_called_once_with("sensor.poll")
+        ms.assert_not_called()
+
+    def test_no_cache_falls_through_to_dispatch(self):
+        """无缓存 → 照常派发路径。"""
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result",
+                               return_value=None), \
+             mock.patch.object(mesh_scheduler, "submit",
+                               return_value=(False, None, False)):
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNone(reply)   # submit 全败 → 透传
+
+
+class MeshChatInflightTests(unittest.TestCase):
+    """批60 在途去重：链路 5-9 秒常态下连问不重复派发。"""
+
+    def setUp(self):
+        import agent_state.identity_manager as idm
+        p = mock.patch.object(idm, "is_creator", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_inflight_returns_expected_mgmt_no_redispatch(self):
+        """有在途任务 → 预期管理人话，不重复派发。"""
+        with mock.patch.object(xiaoju3_dashboard,
+                               "_mesh_recent_done_result",
+                               return_value=None), \
+             mock.patch.object(xiaoju3_dashboard, "_mesh_inflight_task",
+                               return_value={"task_id": "flying"}), \
+             mock.patch.object(mesh_scheduler, "submit") as ms:
+            reply = xiaoju3_dashboard._mesh_intent_intercept("看下香橙派温度")
+        self.assertIsNotNone(reply)
+        self.assertIn("正在查", reply)
+        self.assertIn("再问一句", reply)
+        ms.assert_not_called()

@@ -47,11 +47,15 @@ def _headers():
 
 
 def get_ha_devices():
-    """获取所有智能家居设备的状态（用于让AI了解有哪些设备可以控制）"""
+    """获取所有智能家居设备的状态（用于让AI了解有哪些设备可以控制）
+
+    [批60 2026-11-08 老板真机实锤修复]：①timeout 10→3 秒（快速失败，
+    绝不让前端死等）；②连接类错误人话化——原始 HTTP 报错串（如
+    HTTPConnectionPool...）严禁直吐老板，统一转「家居中枢没连上」话术。"""
     if not HA_URL:
         return _UNSET_HA.format("获取设备列表")
     try:
-        response = requests.get(f"{HA_URL}/api/states", headers=_headers(), timeout=10)
+        response = requests.get(f"{HA_URL}/api/states", headers=_headers(), timeout=3)
         response.raise_for_status()
         devices = response.json()
 
@@ -66,8 +70,10 @@ def get_ha_devices():
                 summary.append(f"- {friendly_name} (ID: {entity_id}) 当前状态: {state}")
 
         return "\n".join(summary) if summary else "当前没有发现可控设备。"
-    except Exception as e:
-        return f"❌ 获取HA设备列表失败: {e}"
+    except Exception:
+        return ("❌ 家居中枢（HA）没连上——可能没部署或暂时离线。"
+                "查香橙派体温/负载这类活直接跟我说「看下香橙派温度」，"
+                "小橘走设备直连，不经过家居中枢。")
 
 
 def get_ha_states():
@@ -79,7 +85,7 @@ def get_ha_states():
     if not HA_URL:
         return []
     try:
-        response = requests.get(f"{HA_URL}/api/states", headers=_headers(), timeout=10)
+        response = requests.get(f"{HA_URL}/api/states", headers=_headers(), timeout=3)
         response.raise_for_status()
         devices = response.json()
         states = []
@@ -140,7 +146,7 @@ def control_ha_device(entity_id, action, temperature=None):
         try:
             url = f"{HA_URL}/api/services/climate/set_temperature"
             payload = {"entity_id": entity_id, "temperature": temperature}
-            response = requests.post(url, headers=_headers(), json=payload, timeout=10)
+            response = requests.post(url, headers=_headers(), json=payload, timeout=3)
             response.raise_for_status()
             return f"✅ 设备 {entity_id} 温度已设为 {temperature} 度！"
         except Exception as e:
@@ -153,7 +159,7 @@ def control_ha_device(entity_id, action, temperature=None):
     try:
         url = f"{HA_URL}/api/services/homeassistant/{action}"
         payload = {"entity_id": entity_id}
-        response = requests.post(url, headers=_headers(), json=payload, timeout=10)
+        response = requests.post(url, headers=_headers(), json=payload, timeout=3)
         response.raise_for_status()
         return f"✅ 设备 {entity_id} 执行 {action} 成功！"
     except Exception as e:

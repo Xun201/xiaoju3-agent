@@ -114,7 +114,7 @@ class GetHaDevicesTests(HomeToolsTestBase):
                 "Authorization": f"Bearer {self.HA_TOKEN}",
                 "Content-Type": "application/json",
             },
-            timeout=10,
+            timeout=3,
         )
 
     def test_all_irrelevant_entities_returns_empty_hint(self):
@@ -126,7 +126,11 @@ class GetHaDevicesTests(HomeToolsTestBase):
         with mock.patch.object(home_tools.requests, "get",
                              side_effect=ConnectionError("refused")):
             result = home_tools.get_ha_devices()
-        self.assertTrue(result.startswith("❌ 获取HA设备列表失败: "))
+        # 批60（2026-11-08 老板真机实锤）：错误人话化——原始 HTTP 报错串
+        # 严禁直吐用户，统一「家居中枢没连上」话术 + 指引走设备直连。
+        self.assertTrue(result.startswith("❌ 家居中枢（HA）没连上"))
+        self.assertNotIn("HTTPConnectionPool", result)
+        self.assertIn("看下香橙派温度", result)
 
     def test_missing_ha_url_returns_clear_error(self):
         home_tools.HA_URL = ""
@@ -151,7 +155,7 @@ class ControlHaDeviceTests(HomeToolsTestBase):
                 "Content-Type": "application/json",
             },
             json={"entity_id": "light.living_room"},
-            timeout=10,
+            timeout=3,
         )
 
     def test_turn_off(self):
@@ -208,7 +212,7 @@ class SetTemperatureTests(HomeToolsTestBase):
                 "Content-Type": "application/json",
             },
             json={"entity_id": "climate.ac", "temperature": 26},
-            timeout=10,
+            timeout=3,
         )
 
     def test_set_temperature_without_temperature_rejected(self):

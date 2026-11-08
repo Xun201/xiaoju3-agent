@@ -3271,6 +3271,163 @@ def api_balance():
         return _balance_fallback(f"余额查询失败: {e}")
 
 
+# === 🗣️ 聊天链·一句话派活前置拦截（批60，2026-11-08 老板真机实锤修复）===
+# 事故：手机聊天框说「看下香橙派温度」落进 LLM 工具链，LLM 选了 HA 查询
+# （198.18.4.0:8123 超时 10s，原始报错串直吐老板，前端 [思考] 卡死）。
+# 修法：聊天文本先过 mesh_intent 规则层——命中（提醒/传感器/推送三族）
+# 直达调度器真实派发，绝不进 LLM、不碰 HA；未命中返回 None 透传
+# （绝不吞消息，LLM 链照旧）。等待上限 3 秒，超时回「已派活后台执行」
+# ——前端 3 秒内必有人话（P0-2 兜底），绝不卡死。
+def _mesh_recent_done_result(cap, window_secs=60):
+    """批60：取最近 window_secs 秒内同 cap 的 done 任务结果（缓存直回）。
+
+    背景：sensor.poll 全链（派发→中继→L0 心跳取件→执行→回报）常态略超
+    3 秒等待窗——首问回「正在干」，结果落地后 60 秒内再问同句直接秒回
+    真实读数，绝不重复派发刷任务表。无命中返回 None。"""
+    try:
+        from agent_state import mesh_scheduler as _sched
+        from agent_state.mesh_scheduler import T_DONE
+        now = time.time()
+        snap = _sched.load_tasks()
+        best = None
+        for t in snap.values():
+            if not isinstance(t, dict) or t.get("cap") != cap:
+                continue
+            if t.get("status") != T_DONE or not t.get("result"):
+                continue
+            created = float(t.get("created_at") or 0)
+            if now - created > window_secs:
+                continue
+            if best is None or created > float(best.get("created_at") or 0):
+                best = t
+        return (best or {}).get("result")
+    except Exception:
+        return None
+
+
+def _mesh_inflight_task(cap, window_secs=60):
+    """批60：60 秒内同 cap 的在途任务（queued/dispatched）——防连问重复派发。"""
+    try:
+        from agent_state import mesh_scheduler as _sched
+        from agent_state.mesh_scheduler import T_QUEUED, T_DISPATCHED
+        now = time.time()
+        snap = _sched.load_tasks()
+        for t in snap.values():
+            if not isinstance(t, dict) or t.get("cap") != cap:
+                continue
+            if t.get("status") in (T_QUEUED, T_DISPATCHED) and \
+                    now - float(t.get("created_at") or 0) <= window_secs:
+                return t
+    except Exception:
+        pass
+    return None
+
+
+def _mesh_intent_intercept(user_msg, wait_secs=3.0):
+    """聊天框人话 → mesh 规则层 → 调度器。命中返回人话回复串，未命中 None。
+
+    [批60 安全口径] 派活=高权限动作（与 /api/mesh/auto_dispatch 同级）：
+    非 LV4 造物主命中规则 → 不真派发，回人话拒绝始（防访客设备探测
+    内网设备信息/滥派任务）。"""
+    try:
+        from agent_state import mesh_intent as _intent
+        from agent_state import mesh_scheduler as _sched
+        from agent_state import identity_manager as _idm
+        from agent_state.mesh_scheduler import T_DONE, T_DEAD
+    except Exception:
+        return None
+    try:
+        if not _idm.is_creator(_idm.current_identity()):
+            tasks_probe, _ = _intent.parse_intent(str(user_msg or ""))
+            if tasks_probe:
+                return ("🔐 派活是主人的专属权限——这台设备还没和主人配对。"
+                        "请在电脑端扫码配对后再试。")
+            return None
+        tasks, _reply = _intent.parse_intent(str(user_msg or ""))
+    except Exception:
+        return None
+    if not tasks:
+        return None
+    # 📦 60 秒结果缓存：sensor.poll 链路常态 5-9 秒（中继心跳周期）——
+    # 刚查过直接秒回真实读数；还在途则不重复派发，只回预期管理人话。
+    if any(t["cap"] == "sensor.poll" for t in tasks):
+        cached = _mesh_recent_done_result("sensor.poll")
+        if cached:
+            temps = cached.get("temps_c") or []
+            temp_s = ("/".join("%.1f" % float(x) for x in temps) + " ℃") \
+                if temps else "读数缺席"
+            mem_s = ""
+            if cached.get("mem_available_mb") and cached.get("mem_total_mb"):
+                mem_s = "，内存可用 %d/%d MB" % (cached["mem_available_mb"],
+                                                 cached["mem_total_mb"])
+            return ("🍊 香橙派体温 %s，负载 %.2f%s（刚查过的实时读数）"
+                    % (temp_s, float(cached.get("load1") or 0.0), mem_s))
+        if _mesh_inflight_task("sensor.poll"):
+            return ("🍊 香橙派正在查（约十秒出结果）——马上再问一句，"
+                    "小橘就能拿到读数给你啦。")
+    dispatched = []
+    base_key = "chat-%d" % int(time.time() * 1000)
+    for i, t in enumerate(tasks):
+        ok, task, _created = _sched.submit(
+            cap=t["cap"], payload=t["payload"],
+            idempotency_key="%s-%d" % (base_key, i),
+            meta={"source": "chat_intercept", "text": user_msg,
+                  "desc": t["desc"]})
+        if ok and task:
+            dispatched.append(task)
+    if not dispatched:
+        return None
+    # 快任务（sensor.poll/notify.push）轮询最多 wait_secs 秒拿真实结果；
+    # timer.cron 到点才回报（L0 自旋），不等待直接给即时回执。
+    waitable = [t for t in dispatched if t.get("cap") != "timer.cron"]
+    results = {}
+    deadline = time.time() + wait_secs
+    while waitable and time.time() < deadline:
+        snap = _sched.load_tasks()
+        pending = []
+        for t in waitable:
+            cur = snap.get(t.get("task_id")) or {}
+            st = cur.get("status")
+            if st == T_DONE:
+                results[t["task_id"]] = ("done", cur.get("result") or {})
+            elif st == T_DEAD:
+                results[t["task_id"]] = ("dead", {})
+            else:
+                pending.append(t)
+        waitable = pending
+        if waitable and time.time() < deadline:
+            time.sleep(0.3)
+    lines = []
+    for t in dispatched:
+        cap = t.get("cap")
+        tid = t.get("task_id")
+        desc = (t.get("meta") or {}).get("desc") or cap
+        hit = results.get(tid)
+        if hit is None:
+            if cap == "timer.cron":
+                lines.append("⏰ %s——到点小橘准时喊你。" % desc)
+            else:
+                lines.append("🍊 %s——活已派给香橙派，它正在干，结果稍后回报。" % desc)
+            continue
+        outcome, data = hit
+        if outcome == "done" and cap == "sensor.poll":
+            temps = data.get("temps_c") or []
+            temp_s = ("/".join("%.1f" % float(x) for x in temps) + " ℃") \
+                if temps else "读数缺席"
+            mem_s = ""
+            if data.get("mem_available_mb") and data.get("mem_total_mb"):
+                mem_s = "，内存可用 %d/%d MB" % (data["mem_available_mb"],
+                                                 data["mem_total_mb"])
+            lines.append("🍊 香橙派体温 %s，负载 %.2f%s"
+                         % (temp_s, float(data.get("load1") or 0.0), mem_s))
+        elif outcome == "done" and cap == "notify.push":
+            lines.append("🔔 已推送：「%s」" % (data.get("pushed") or ""))
+        else:
+            lines.append("⚠️ %s：香橙派这次没干成（已自动重试仍失败），"
+                         "小橘回头再替你看一眼。" % desc)
+    return "\n".join(lines)
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
     """聊天 API：直连 brain.smart_ask，返回 {code, data:{reply, source}}。
@@ -3327,6 +3484,16 @@ def api_chat():
                 "code": 200,
                 "data": {"reply": sanitize_for_web(_bus_state["ack"] or ""),
                          "source": "📣 总线"}
+            })
+
+        # 🗣️ 一句话派活前置拦截（批60）：聊天框人话命中 mesh 规则族
+        # （提醒/传感器/推送）→ 真实派发+3秒内人话，绝不进 LLM/不碰 HA。
+        _mesh_reply = _mesh_intent_intercept(user_msg)
+        if _mesh_reply is not None:
+            return jsonify({
+                "code": 200,
+                "data": {"reply": sanitize_for_web(_mesh_reply),
+                         "source": "🍊 派活"}
             })
 
         # 📍 位置指令（2026-10-02 隐私口径）：与 QQ 通道同一处理逻辑
@@ -3561,6 +3728,13 @@ def api_chat_stream():
             ack = _bus_state["ack"] or ""
             yield _sse_frame("answer", {"delta": ack})
             yield _sse_frame("done", {"reply": ack, "source": "📣 总线"})
+            return
+        # 🗣️ 一句话派活前置拦截（批60，流式通道同款）：命中 mesh 规则族
+        # → 真实派发+3秒内单帧 done 人话收口（手机主通道即此处）。
+        _mesh_reply = _mesh_intent_intercept(user_msg)
+        if _mesh_reply is not None:
+            yield _sse_frame("done", {"reply": sanitize_for_web(_mesh_reply),
+                                      "source": "🍊 派活"})
             return
         # 📷 截图就绪 → 视觉链分流（2026-10-26 切片 b，最高优先）：同步
         # 视觉应答走单帧 done（与下方斜杠拦截同款短路形态）——本地小模型
