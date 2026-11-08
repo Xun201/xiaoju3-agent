@@ -40,9 +40,10 @@ class TestVersionParsing(unittest.TestCase):
         finally:
             os.unlink(p)
 
-    def test_repo_version_is_three_segments(self):
+    def test_repo_version_is_three_or_four_segments(self):
+        # 2026-11-08 老板令：前三位谨慎动，第四位随便动（内部补丁如 2.5.3.1）
         v = install_gate.repo_version()
-        self.assertRegex(v, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(v, r"^\d+\.\d+\.\d+(?:\.\d+)?$")
 
 
 class TestLnkParsing(unittest.TestCase):
