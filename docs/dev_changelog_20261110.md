@@ -159,3 +159,21 @@
   +1793/-86）+ **6bff215**（changelog 2 文件）→ push origin/main
   b206309..6bff215 EXIT=0。
 - **待办移交**：手机 v1.0.1.5 真机装机归老板（vc74 及更早已废勿装）。
+
+
+## 九、批65 续：打包链编码 P0 根治（2026-11-10 06:0x，全速主线令）
+
+- **根因**（05:49 实锤）：make_build_assets.py 的 ✅ Emoji print 排在
+  VERSION= 机器行之前——GBK 子进程管道下 UnicodeEncodeError rc=1 连坐，
+  build_exe.bat 版本抓不到 → [FAIL] 不出包（批65 首跑即炸，env 临时绕过）。
+- **产品级根治（两层）**：①build_exe.bat 版本抓取前 set PYTHONUTF8=1 +
+  PYTHONIO_ENCODING=utf-8（stdio env，比 chcp 65001 可靠——后者只管控制台
+  显示不管 stdio 编码）；②make_build_assets.py 机器行最先直写 stdout
+  buffer（先于一切人类可读输出），human 行 UnicodeEncodeError 降级 ASCII
+  输出绝不阻断 rc=0。GBK 环境真跑复验：rc=0 / VERSION=2.5.3.12 在管。
+- **守卫锚**：tests/test_build_chain_utf8.py 3 条（bat env 在位+顺序 /
+  GBK 管道真跑 VERSION= 存活 / 版本单一事实源现值 2.5.3.12 防误回退）；
+  定向 19 passed（含 install_gate 11 锚）。
+- **VERSIONS.md** 变更记录补 v2.5.3.12 / v2.5.3.11 两条（此前停更在
+  v2.4.0，与「版本清单单一事实源」铁律不符，本批刷新）。
+- 生产不受影响：本批只动打包链与测试锚，已装的 2.5.3.12 无需重装。
