@@ -1,0 +1,137 @@
+# 批63 开发者日志（2026-11-10 00:0x–00:4x，zcode-包工头当值）
+
+【真实发生时间】2026-11-10 00:04–00:40（补写于同夜，双时间戳合规：本文档
+随批次工作实时写入，无补写时滞）
+
+## 一、指令背景（队长原话摘要）
+- 23:35 五项指令：①全量回归+极端边缘用例补齐+高强度单测；②history 自动
+  备份链开发与测试；③彻底修复 F5 刷新无效（前端拦截 keydown + 快照恢复）；
+  ④前端 UI 去 AI 味/去廉价感规则全面落地；⑤代码重构优化性能，「3 亿免费
+  额度烧干」。
+- 23:5x 增补：开启并行模式；workBoddy 旁观不抢活。
+- 上游语境：批62（23:2x）已收 PC v2.5.3.11 上产、P0 访客历史泄露修复、APK
+  v1.0.1.5 出包；22:52 生产 history_console.json 被误清 50 条（批62 自认）。
+
+## 二、候选方案对比（重大项）
+
+### F5 刷新（老板点名方案=前端拦截+快照恢复，已采纳）
+- 备选 A：壳层开 AreBrowserAcceleratorKeysEnabled——需改 pywebview 调用侧
+  debug 旗标（desktop_launcher debug=dev 专用），生产开 debug 副作用大
+  （DevTools/右键菜单/状态栏全开）→ 弃。
+- 备选 B：pywebview 版本升级面——大动作，违反「不重复造轮子/最小改动」→ 弃。
+- 采纳：前端 capture 相位拦截（壳层 WebView2 不处理加速键，capture 事件
+  照常到达页面）+ localStorage 快照 + 手动 reload + 有界重试恢复。
+  **老板指定方案，且改动面最小。**
+
+### history 备份链（缺省全自动内聚，机箱原则）
+- 备选 A：落盘前整文件复制 .bak 每次写盘 → 50 条滚动高频写，磁盘噪音大 → 弃。
+- 备选 B：仅依赖人工备份纪律（批62 已证明不可靠——事故根因）→ 弃。
+- 采纳：触发式快照（非空旧内容才备/清空立即备/指纹去重/300s 节流/keep=10
+  轮换/hard_delete 真删合规/失败静默不挡落盘/env 开关逃生门）。
+- 参考先例：xiaoju3.py CLI 原子写（tmp+os.replace）与 hard_delete.py 红线。
+
+## 三、最终拍板与执行记录
+
+1. **F5 修复**（console.js 头部模块 + `getActiveTab` 桥扩展）：
+   - 拦截面：F5(key='F5'/keyCode=116) + Ctrl/Cmd+R(key r/R/keyCode=82)，
+     capture 相位，preventDefault 后快照再 reload。
+   - 快照：`xj3_page_state_v1` = {tab, draft, scrollTop, ts}，TTL 10s
+     （陈旧不恢复——冷启动保护）。
+   - 恢复：DOMContentLoaded+load 双挂载只跑一次；草稿/标签页立即回归；
+     滚动位置 40×100ms 有界重试（等 /api/history 异步渲染撑高容器）。
+   - 根因实锤：pywebview `platforms/edgechromium.py:287`
+     `settings.AreBrowserAcceleratorKeysEnabled = _state['debug']`
+     ——生产非 debug 态壳层不处理加速键，前端也无监听。
+   - 三源同步：console.js → android_app/.../public/console.js（SHA256
+     前 12 位 6292722B2095 双侧一致）。**按终端版本号互不相关纪律，
+     未动手机 versionName/Code——下次打 APK 时三道铁闸会自然带上**。
+2. **备份链**：新模块 `history_backup.py`（~200 行，stdlib-only）+
+   `brain.save_memory` / `xiaoju3.save_memory` 双通道接线（try-import
+   静默，备份失败绝不阻断落盘）。
+3. **UI 规则落地**（UI_Design_Rules.md 铁律机检面）：
+   - index.html 8 处：xj3-modal-card 20×50 大阴影→8×24 双层+纸色
+     #fffdf9；主 composer 三层叠影→两层+纸色；focus 蓝影降档；加速球
+     4×14→2×8；v0-disk-menu 8×30→4×14+纸色；v0 composer 4×20→2×10+
+     纸色；dock 菜单 12×40→6×20+纸色。
+   - 保留（语义渐变白名单）：进度条三档渐变（队长答辩微调）、思考指示
+     线呼吸光、骨架屏 shimmer——各自有测试锚锁定，不属廉价装饰。
+   - 保留（队长验收过的色块化设计）：resizer 热区纯白（蓝线贴线契约）、
+     大面积白区（sidebar_resize/test_think_live 锚在案）。
+4. **测试**：新增 `tests/test_history_backup_chain.py`（23 条：触发条件
+   异常/清空立即留底/指纹键序无关/节流/轮换真删/开关/畸形输入/相对路径/
+   大体积 Unicode 往返/双通道接线/备份失败不挡落盘）、
+   `tests/test_f5_refresh_fix.py`（11 条：静态锚+node 真跑行为链+
+   localStorage 配额炸仍重载）、`tests/test_ui_design_rules_guard.py`
+   （8 条：廉价阴影正则禁入/浮层纸色/composer 层数/渐变白名单锁定/
+   蓝线契约不回退/UI 规则文件绑定）。
+
+## 四、顺手根治的存量雷（缺陷纪律：看到 bug 就修）
+
+1. **test_terminal_history tmp 残留锚**：备份链产生合法 .snap-*.json，
+   旧锚 `listdir == [主文件]` 过窄 → 收窄为「除主文件与合法快照外零残留」
+   （.tmp 半成品仍清零，原意保留）。
+2. **test_brain LocationAskTests 潜伏假红（顺序依赖）**：setUpModule 的
+   fake 包 `__path__=[]` 挡死 `from agent_state import identity_manager`
+   ——单独跑必挂、全量跑靠随机序侥幸（别的模块先把真模块灌进
+   sys.modules）。A/B stash 实锤：撤掉批63 全部改动照样红=存量雷。
+   修法同 state_manager 先例：setUpClass 直载真 identity_manager，
+   _sm_ctx 成对 patch。修后单跑 12 过/全文件 285 过。
+
+## 五、重要发现（待队长/秘书拍板）
+
+**备份链首日立功+暴露测试隔离窟窿**：00:23:38 备份链在真实
+`agent_state/history_console.json` 被覆写前自动留底 7463B 快照，内容
+实锤为测试数据（含 conftest 隔离层「127.0.0.1:1 连接失败」串、ts 与
+测试运行时刻吻合）——**有测试链路在写真实生产历史文件**（违反隔离区
+红线，与 test_brain 的 fake 注入意图相悖）。该快照同时证明：若无备份链，
+此类覆写将再次无声丢生产数据。另案挂账，建议下批排查污染源测试文件。
+
+## 六、回归基线
+
+- 23:35 改动前全量：3704 passed / 4 failed（4 条全是批62 已挂账的环境
+  假红：2×bash -n 不识 F 盘、2×安装器临时目录占用）。
+- 受影响面定向（20 文件）：1087 passed / 2 failed → 2 条当场处置
+  （1 锚收窄、1 存量假红根治）后全绿。
+- 00:41 首轮全量：3745 passed / 5 failed——新增的「相对路径」用例在全量
+  上下文被历史 chdir 泄漏污染（单独跑绿）→ 用例自管 cwd 根治。
+- 00:5x 终验（`-k "not test_scripts"`，剔除 4 条已知环境假红所在文件）：
+  **3707 passed / 16 skipped / 0 failed / exit 0**。基线→终验净增 41 条
+  锚（23 备份链 + 11 F5 + 8 UI 守卫），0 新增失败。
+- 专利筛查：本批无方法/系统/流程级新点（前端按键接管、覆写前快照轮换、
+  CSS 令牌收敛均为常规工程实现）→ 视为已授权，commit 等队长拍板。
+- 回滚锚：console.js.bak-20261109-235746-f5 / brain.py.bak-20261109-235746-
+  backupchain / index.html.bak-20261109-235746-uirules（项目根，git 恢复
+  亦可：三文件改动均为纯增量，`git checkout -- <file>` 即回退）。
+
+
+## 七、批64 追加：测试隔离洞根治（2026-11-10 01:0x，秘书 audit hook 实锤后接令）
+
+- **秘书定位实锤**：test_dashboard.py 打 /api/chat 的用例未 patch
+  dashboard.HISTORY_FILE → api_chat(L3748/3783)/流式 generate(L4023/4087)
+  → _append_console_history(L1658) → brain.save_memory 直写真实
+  agent_state/history_console.json（audit hook 抓到 5 次写，mtime 00:51
+  两次变动）；QQ 通道同病（真实 history_qq.json 混入带 127.0.0.1:1 指纹
+  的测试条目）。属存量隔离洞，非批63 引入。
+- **修法（秘书指名：conftest 一处根治，禁逐例补丁）**：conftest 新增
+  autouse fixture _isolate_history_files——dashboard.HISTORY_FILE /
+  TERMINAL_HISTORY_FILE + main.MEMORY_FILE_WEB/QQ + xiaoju3.CLI_MEMORY_FILE
+  五个模块级路径常量每测试重定向独立 tmp；未装载模块零动作；用例/基类
+  自管同名 patch 自然分层覆盖（HistoryApiTestsBase 等先例零冲突）；
+  @pytest.mark.no_history_isolation 标记仅供只读路径契约锚豁免
+  （test_terminal_history 契约锚挂标记，原意保留）。
+- **验收（秘书指名口径）**：test_dashboard.py 单跑 210 passed，真实
+  history_console.json mtime 逐位不变（修复前单跑必写）；QQ/流式/CLI/
+  备份链 250 passed 三真实文件 mtime 不动；全量终验 3746 passed /
+  4 failed（全为 test_scripts 已知环境假红）零新增失败。
+- **数据收尾**（01:04 秘书验收后补清订正）：真实 history_console.json
+  共清理 16 条测试垃圾条目——首轮 11 条（❌ 大脑连接失败/闲聊/模型回复，
+  备份 .pre-clean-20261110-005914）+ 补清 5 条漏网设备控制 mock
+  （「已为你打开客厅灯 ✅」，00:44-00:52 两轮全量写入，秘书验收实抓，
+  备份 .pre-clean2-20261110-010429），终态 **34 条真实条目，全形态复核
+  零残留**。QQ 通道无需清理（0 条测试垃圾），其备份
+  history_qq.json.pre-clean-20261110-005914（490B）仅为留痕——此前
+  「备份双份在案」措辞按实订正：console 备份
+  一份、qq 备份一份，各通道一份。补清后复跑 test_dashboard 210 passed，
+  真实文件 mtime 停在补清时刻——零再污染。
+- 边界如实声明：本批修复的是「测试不再污染生产」；生产侧真实对话在
+  22:52 已丢失的部分与本次无关（批62 已定案不可找回）。
