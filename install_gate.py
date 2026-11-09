@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import os
 import re
 import struct
@@ -180,14 +181,21 @@ def uninstall_locations() -> list[tuple[str, str]]:
     return out
 
 
-def running_exes() -> list[str]:
-    """只读列出正在运行的 xiaoju3.exe 路径；拿得到就拿，拿不到不阻塞门禁。"""
+def running_exes() -> list[tuple]:
+    """返回 (pid, exe路径, 启动时间字符串, 父 PID)；拿不到 PID 时 pid=-1。
+    只读，不杀进程；拿不到就不阻塞门禁。父 PID 用于区分「同一次启动的主/子
+    进程」和「两次互不相干的启动」（见 independent_instances）。"""
     try:
         import psutil  # 项目白名单内依赖
         out = []
-        for p in psutil.process_iter(["name", "exe"]):
+        for p in psutil.process_iter(["name", "exe", "pid", "create_time", "ppid"]):
             if (p.info.get("name") or "").lower() == EXE_NAME and p.info.get("exe"):
-                out.append(p.info["exe"])
+                try:
+                    ct = datetime.datetime.fromtimestamp(
+                        p.info["create_time"]).strftime("%Y-%m-%d %H:%M:%S")
+                except (TypeError, OSError, ValueError):
+                    ct = "?"
+                out.append((p.info["pid"], p.info["exe"], ct, p.info.get("ppid")))
         if out:
             return out
     except Exception:
@@ -196,12 +204,58 @@ def running_exes() -> list[str]:
         r = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
              "Get-CimInstance Win32_Process -Filter \"Name='xiaoju3.exe'\" | "
-             "ForEach-Object { $_.ExecutablePath }"],
+             "ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)|"
+             "$($_.CreationDate)|$($_.ParentProcessId)\" }"],
             capture_output=True, text=True, timeout=15, errors="replace")
-        return [ln.strip() for ln in (r.stdout or "").splitlines()
-                if ln.strip().lower().endswith(EXE_NAME)]
+        out = []
+        for ln in (r.stdout or "").splitlines():
+            parts = ln.strip().split("|", 3)
+            if len(parts) == 4 and parts[1].lower().endswith(EXE_NAME):
+                try:
+                    ppid = int(parts[3])
+                except ValueError:
+                    ppid = None
+                out.append((int(parts[0]), parts[1], parts[2], ppid))
+        return out
     except Exception:
         return []
+
+
+def _run_fields(rec) -> tuple:
+    """兼容 3 元组（旧口径，无父 PID）与 4 元组（带父 PID）的运行记录。"""
+    return (rec[0], rec[1], rec[2], rec[3] if len(rec) > 3 else None)
+
+
+def independent_instances(running: list) -> list:
+    """把同一父链上的进程收拢成「独立根实例」，只数真正独立的启动。
+
+    小橘3号生产实例是 1 个主进程 + N 个子进程，父链一节扣一节（根进程的父是
+    svchost/任务计划）。同一条父链上的子进程**不算多开**；多开指的是互不相干
+    的根进程同时存在（2026-11-09 实锤：PID 12944→33480→39036 是正常单实例，
+    旧口径 len(running)>1 直接判 FAIL，把测前门禁自己锁死）。
+    无父 PID 信息时退回保守口径：每个进程都算独立实例。
+    """
+    recs = [_run_fields(r) for r in running]
+    parent = {pid: ppid for pid, _e, _c, ppid in recs if pid is not None}
+    pids = set(parent)
+
+    def has_ancestor_in(pid: int, pool: set) -> bool:
+        seen = set()
+        cur = parent.get(pid)
+        while cur is not None and cur not in seen:
+            if cur in pool:
+                return True
+            seen.add(cur)
+            cur = parent.get(cur)
+        return False
+
+    roots = []
+    for rec in recs:
+        others = pids - {rec[0]}
+        if others and has_ancestor_in(rec[0], others):
+            continue
+        roots.append(rec)
+    return roots
 
 
 def scan():
@@ -253,21 +307,28 @@ def scan():
     for d in LNK_DIRS:
         if not d or not os.path.isdir(d):
             continue
+        if d == os.path.join(os.environ.get("USERPROFILE", ""), "Desktop"):
+            src_dir = "桌面"
+        elif "Roaming" in d:
+            src_dir = "开始菜单(用户)"
+        else:
+            src_dir = "开始菜单(公共)"
         for root, _dirs, files in os.walk(d):
             for fn in files:
                 if fn.lower().endswith(".lnk") and ("小橘" in fn or "xiaoju" in fn.lower()):
                     lp = os.path.join(root, fn)
                     for tgt in lnk_targets(lp):
-                        lnk_rows.append((lp, tgt))
-                        add(tgt, "快捷方式:" + fn)
+                        lnk_rows.append((lp, tgt, src_dir))
+                        # 来源标签带目录，sources 里能分清是哪条 lnk（2026-11-09 秘书意见）
+                        add(tgt, "快捷方式[%s]:" % src_dir + fn)
 
     uninstall_rows = uninstall_locations()
     for loc, label in uninstall_rows:
         add(os.path.join(loc, EXE_NAME), label)
 
     running = running_exes()
-    for exe in running:
-        add(exe, "运行中进程")
+    for rec in running:
+        add(rec[1], "运行中进程")
 
     for e in points.values():
         e["version"] = pe_file_version(e["path"])
@@ -278,10 +339,10 @@ def scan():
     active_roots = set()
     for _name, exe, _label in run_rows:
         active_roots.add(os.path.dirname(os.path.normpath(exe)))
-    for _lp, tgt in lnk_rows:
+    for _lp, tgt, _src in lnk_rows:
         active_roots.add(os.path.dirname(os.path.normpath(tgt)))
-    for exe in running:
-        active_roots.add(os.path.dirname(os.path.normpath(exe)))
+    for rec in running:
+        active_roots.add(os.path.dirname(os.path.normpath(rec[1])))
 
     return points, active_roots, running, run_rows, lnk_rows, uninstall_rows
 
@@ -291,20 +352,56 @@ def judge(points: dict, active_roots: set, expect: str, running: list) -> tuple[
     reasons: list[str] = []
     if not points:
         reasons.append("全机没找到任何已安装的 xiaoju3.exe（等于没装）")
+    # 2026-11-09 批62 复核加固（秘书指出）：running 允许 str/元组混用，
+    # 入口统一 normalize 成 (pid, exe, cmdline, ppid) 元组——str 形态
+    # rec[0] 取到字符会让多开格式化抛 TypeError。纯函数不留隐患。
+    norm_running: list[tuple] = []
+    for rec in running or []:
+        if isinstance(rec, str):
+            norm_running.append((None, rec, "", None))
+        else:
+            norm_running.append(_run_fields(rec))
+    running = norm_running
     for e in points.values():
         v = e.get("version")
         # 隔离区退役副本豁免；一旦被活动指向，scan() 已清掉该标记
         if v != expect and not e.get("quarantined", False):
             reasons.append("存在非期望版本：%s → %s（期望 %s，违反版本互斥）"
                            % (e["path"], v or "读不到版本资源", expect))
-    roots = {r.lower() for r in active_roots} | {
-        os.path.dirname(os.path.normpath(p)).lower() for p in running
+    def _run_dir(rec) -> str:
+        # 2026-11-09 批62 回归修复：running 记录有两种形态——
+        # 元组 (pid, exe_path, cmdline, ppid)（_run_fields 口径）或
+        # 整条字符串路径（老调用方）。字符串形态 rec[1] 会取到 ':'
+        # 这类残根，dirname 出空串导致「活动指向分散到 2 个目录：、f:\...」。
+        if isinstance(rec, str):
+            exe = rec
+        else:
+            try:
+                exe = rec[1]
+            except (IndexError, TypeError):
+                return ""
+        if not isinstance(exe, str) or len(exe) < 3:
+            return ""
+        return os.path.dirname(os.path.normpath(exe))
+
+    roots = {os.path.normpath(r).lower() for r in active_roots if r} | {
+        os.path.normpath(d).lower()
+        for d in (_run_dir(rec) for rec in running) if d
     }
     for r in sorted(roots):
         if is_quarantined(r):
             reasons.append("活动指向落在隔离区：%s（旧副本不得被自启/快捷方式/进程指向）" % r)
     if len(roots) > 1:
         reasons.append("活动指向分散到 %d 个目录：%s" % (len(roots), "、".join(sorted(roots))))
+    # 多开拦截（2026-11-09 老板令）：独立根实例多于 1 个直接 FAIL。
+    # 同一条父链上的子进程属于同一次启动，不算多开（见 independent_instances）。
+    instances = independent_instances(running)
+    if len(instances) > 1:
+        reasons.append("检测到 %d 个独立的运行实例（多开绝对不允许）：%s"
+                       % (len(instances), "、".join(
+                           "PID %s %s 启动于 %s" % (rec[0] if rec[0] is not None else "?",
+                                                    rec[1], rec[2])
+                           for rec in instances)))
     if not active_roots and points:
         reasons.append("装了但没有自启/快捷方式/进程指向它（无法确认哪个是活动版本）")
     return (not reasons), reasons
@@ -336,11 +433,28 @@ def report(expect: str) -> bool:
     print("--- 活动指向 ---")
     for name, exe, label in run_rows:
         print("  %-28s → %s" % (label, exe))
-    for lp, tgt in lnk_rows:
-        print("  快捷方式 %-20s → %s" % (os.path.basename(lp), tgt))
+    # 去重：只按（lnk 全路径, 目标）去重——不同目录的同名 .lnk 是真实存在的
+    # 两个快捷方式，必须分别展示（2026-11-09 秘书意见：删行会吞掉真实情况）
+    seen_lnk = set()
+    dedup_lnk_rows = []
+    for lp, tgt, src_dir in lnk_rows:
+        key = (os.path.normcase(os.path.normpath(lp)),
+               os.path.normcase(os.path.normpath(tgt)))
+        if key in seen_lnk:
+            continue
+        seen_lnk.add(key)
+        dedup_lnk_rows.append((lp, tgt, src_dir))
+    lnk_rows = dedup_lnk_rows
+    for lp, tgt, src_dir in lnk_rows:
+        print("  快捷方式[%s] %s → %s" % (src_dir, os.path.basename(lp), tgt))
     for loc, label in uninstall_rows:
         print("  %s → %s" % (label, loc))
-    print("  运行中 xiaoju3.exe：%d 个" % len(running))
+    print("  运行中 xiaoju3.exe：%d 个（独立根实例 %d 个）"
+          % (len(running), len(independent_instances(running))))
+    for rec in running:
+        _pid, _exe, _ct, _ppid = _run_fields(rec)
+        print("    PID %-6d 父 PID %-6s 启动于 %s  %s"
+              % (_pid, _ppid if _ppid is not None else "?", _ct, _exe))
     setup = expected_setup(expect)
     print("--- 待测安装包 ---")
     print("  %s  %s" % (setup, "存在" if os.path.isfile(setup) else "缺失"))
@@ -386,9 +500,10 @@ def plan(expect: str) -> None:
     for name, exe, label in run_rows:
         if os.path.dirname(os.path.normpath(exe)).lower() != root.lower():
             print('   [修正] %s 当前指向 %s' % (label, exe))
-    for lp, tgt in lnk_rows:
+    for lp, tgt, _src in lnk_rows:
         if os.path.dirname(os.path.normpath(tgt)).lower() != root.lower():
-            print('   [修正] 快捷方式 %s 当前指向 %s' % (os.path.basename(lp), tgt))
+            print('   [修正] 快捷方式[%s] %s 当前指向 %s'
+                  % (_src, os.path.basename(lp), tgt))
     for loc, label in uninstall_rows:
         if os.path.normpath(loc).lower().rstrip("\\") != root.lower().rstrip("\\"):
             print('   [修正] %s 记录目录 %s（与实际不符）' % (label, loc))

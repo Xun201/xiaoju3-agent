@@ -80,9 +80,47 @@ class TestJudge(unittest.TestCase):
         root = os.path.normpath(r"C:\app")
         exe = os.path.join(root, "xiaoju3.exe")
         points = {exe.lower(): _point(exe, "2.3.3")}
-        ok, reasons = install_gate.judge(points, {root.lower()}, "2.3.3", [exe])
+        ok, reasons = install_gate.judge(points, {root.lower()}, "2.3.3",
+                                         [(100, exe, "2026-11-09 12:00:00")])
         self.assertTrue(ok, reasons)
         self.assertEqual(reasons, [])
+
+    def test_fail_multi_instance_running(self):
+        """多开拦截（2026-11-09 老板令）：独立的运行实例 >1 个直接 FAIL。
+        无父 PID 信息时按保守口径——每个都算独立实例。"""
+        root = os.path.normpath(r"C:\app")
+        exe = os.path.join(root, "xiaoju3.exe")
+        points = {exe.lower(): _point(exe, "2.3.3")}
+        running = [(101, exe, "2026-11-09 12:00:00"),
+                   (102, exe, "2026-11-09 12:00:05")]
+        ok, reasons = install_gate.judge(points, {root.lower()}, "2.3.3", running)
+        self.assertFalse(ok)
+        self.assertTrue(any("多开绝对不允许" in r for r in reasons), reasons)
+
+    def test_pass_single_instance_with_child_processes(self):
+        """1 主 + 2 子在同一父链上 = 正常单实例，不是多开。
+        实锤：生产 PID 12944(父 svchost) → 33480 → 39036。"""
+        root = os.path.normpath(r"F:\XUNandxiaoju3")
+        exe = os.path.join(root, "xiaoju3.exe")
+        points = {exe.lower(): _point(exe, "2.5.3.11")}
+        running = [(12944, exe, "2026-11-09 22:18:40", 2860),
+                   (33480, exe, "2026-11-09 22:18:43", 12944),
+                   (39036, exe, "2026-11-09 22:18:46", 33480)]
+        ok, reasons = install_gate.judge(points, {root.lower()}, "2.5.3.11", running)
+        self.assertTrue(ok, reasons)
+
+    def test_fail_two_independent_root_chains(self):
+        """两条互不相干的父链 = 真多开，必须 FAIL。"""
+        root = os.path.normpath(r"C:\app")
+        exe = os.path.join(root, "xiaoju3.exe")
+        points = {exe.lower(): _point(exe, "2.5.3.11")}
+        running = [(500, exe, "2026-11-09 12:00:00", 4),
+                   (501, exe, "2026-11-09 12:00:01", 500),
+                   (700, exe, "2026-11-09 12:05:00", 4)]
+        ok, reasons = install_gate.judge(points, {root.lower()}, "2.5.3.11", running)
+        self.assertFalse(ok)
+        self.assertTrue(any("独立的运行实例" in r for r in reasons), reasons)
+        self.assertTrue(any("PID 500" in r and "PID 700" in r for r in reasons), reasons)
 
     def test_fail_old_version_coexists(self):
         """两个版本实体并存 = 违反互斥，即使活动指向只有一个。"""
@@ -119,6 +157,20 @@ class TestJudge(unittest.TestCase):
         ok, reasons = install_gate.judge(points, {a.lower(), b.lower()}, "2.3.3", [])
         self.assertFalse(ok)
         self.assertTrue(any("分散到 2 个目录" in r for r in reasons), reasons)
+
+
+class TestIndependentInstances(unittest.TestCase):
+    """多开判定的纯函数：只数独立根进程，父链上的子进程归并到根。"""
+
+    def test_child_not_counted_as_instance(self):
+        running = [(10, "x.exe", "t", 4), (11, "x.exe", "t", 10),
+                   (12, "x.exe", "t", 11)]
+        self.assertEqual([r[0] for r in install_gate.independent_instances(running)],
+                         [10])
+
+    def test_unknown_ppid_each_counts(self):
+        running = [(10, "x.exe", "t"), (11, "x.exe", "t")]
+        self.assertEqual(len(install_gate.independent_instances(running)), 2)
 
 
 if __name__ == "__main__":

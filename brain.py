@@ -1846,6 +1846,14 @@ def save_memory(history, filepath):
     """会话落盘：滚动保留最近 MAX_MESSAGES=50 条（架构设计文档 §4）。
     P0-2：落盘前 PII 打码（QQ/手机/身份证）——history_*.json 永不存明文
     隐私（env XIAOJU3_LOG_PLAIN=1 开发者逃生门）。"""
+    # 🗄️ 批63 覆写前备份链（2026-11-09 22:52 清库事故根治）：旧内容非空时
+    # 先快照再覆写（清空立即留底/指纹去重/节流/keep=10 轮换/真删合规）。
+    # 任何失败静默——备份是保险丝，绝不阻断主落盘。开关 XIAOJU3_HISTORY_BACKUP=0。
+    try:
+        import history_backup
+        history_backup.snapshot_before_save(filepath, history)
+    except Exception:
+        pass
     if len(history) > MAX_MESSAGES:
         history = history[-MAX_MESSAGES:]
     history = _mask_pii_history(history)

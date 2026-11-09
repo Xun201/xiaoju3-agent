@@ -1698,7 +1698,19 @@ def api_history():
     - 缺省：控制台聊天历史 history_console.json（现状不变）；
     - source=terminal：终端 CLI 通道 history_terminal.json（文件缺失返回
       空列表，接口恒 200）；格式与控制台通道一致（纯 [{role, content}]）。
-    """
+
+    🔒 P0 隐私红线（2026-11-09 老板令，访客历史泄露事故修复）：聊天历史
+    属于造物主私有数据，**只有 LV4 造物主设备可读**。非 creator 一律返回
+    空列表（HTTP 200——403 会触发前端错误条，空列表=访客干净登录页），
+    绝不泄露任何历史内容。身份由 before_request 的 guard 注入 contextvars，
+    无上下文默认访客（identity_manager 兜底口径）。"""
+    try:
+        from agent_state import identity_manager as _idm
+        if not _idm.is_creator(_idm.current_identity()):
+            return jsonify({"code": 200, "data": {"messages": []}})
+    except Exception:
+        # 身份链异常=宁可空也不泄（fail-closed：历史读取的红线方向）
+        return jsonify({"code": 200, "data": {"messages": []}})
     if (request.args.get("source") or "").strip().lower() == "terminal":
         return jsonify({"code": 200, "data": {"messages": load_memory(TERMINAL_HISTORY_FILE)}})
     # 🚫 硬性过滤（2026-10-28）：污染轮（设备操作解读/工具日志）不回给前端
@@ -1709,9 +1721,22 @@ def api_history():
 
 
 @app.route("/api/history", methods=["DELETE"])
-@_relay_forbidden
 def api_history_delete():
-    """清空控制台聊天历史：返回清空后的空列表结构。"""
+    """清空控制台聊天历史：返回清空后的空列表结构。
+
+    🔒 P0 隐私红线（2026-11-09）：与 GET 同一身份口径——只有 LV4 造物主
+    可清历史。旧写法 @_relay_forbidden 方向反了：挡住经中继的老板手机，
+    却对 LAN 访客放行。改为 creator 门禁（访客 403+人话，绝不静默）。"""
+    try:
+        from agent_state import identity_manager as _idm
+        _ident = _idm.current_identity()
+        _is_creator = _idm.is_creator(_ident)
+    except Exception:
+        _is_creator = False   # 身份链异常=宁可拒（写操作 fail-closed）
+    if not _is_creator:
+        return jsonify({"code": 403,
+                        "error": "清空聊天历史需要 LV4 造物主设备——"
+                                 "请在电脑端控制台操作"}), 403
     _clear_console_history()
     return jsonify({"code": 200, "data": {"messages": []}})
 

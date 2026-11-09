@@ -46,6 +46,102 @@ function __xj3Audit(msg) {
     } catch (e) { /* 忽略 */ }
 }
 
+// ==================== F5/Ctrl+R 刷新修复（批63，2026-11-10 老板令） ====================
+// 根因（实锤）：pywebview 生产非 debug 态关闭 AreBrowserAcceleratorKeysEnabled
+//（webview/platforms/edgechromium.py:287 `= _state['debug']`）——壳层不处理
+// 加速键，前端也无监听，F5/Ctrl+R 按了没反应。前端接管三件套：
+// ①拦截 F5(key=1792/keyCode=116)/Ctrl+R/Cmd+R（capture，吞默认行为）
+//   → 快照 → window.location.reload() 手动重载；
+// ②快照持久化 localStorage(xj3_page_state_v1)：当前标签页/输入草稿/
+//   聊天滚动位置 + ts 时效戳——F5 是同会话重载，WebView2 InPrivate 也能恢复；
+// ③恢复：DOMContentLoaded/load 双挂载只跑一次；草稿与标签页立即回归，
+//   滚动位置等 /api/history 异步渲染撑高容器后有界重试（40×100ms）回归。
+(function () {
+    'use strict';
+    var STATE_KEY = 'xj3_page_state_v1';
+    var STATE_TTL_MS = 10000;   // 陈旧快照不恢复（冷启动/跨会话保护）
+
+    function snapshot() {
+        var state = { ts: Date.now() };
+        try {
+            if (window.__xiaoju3Console
+                    && typeof window.__xiaoju3Console.getActiveTab === 'function') {
+                state.tab = window.__xiaoju3Console.getActiveTab();
+            }
+        } catch (e) { /* 桥缺席时仅丢标签页维度 */ }
+        try {
+            var ta = document.getElementById('chat-input');
+            if (ta && typeof ta.value === 'string' && ta.value) {
+                state.draft = ta.value;
+            }
+        } catch (e) {}
+        try {
+            var h = document.getElementById('chat-history');
+            if (h && typeof h.scrollTop === 'number' && h.scrollTop > 0) {
+                state.scrollTop = h.scrollTop;
+            }
+        } catch (e) {}
+        return state;
+    }
+
+    function saveSnapshot() {
+        try {
+            localStorage.setItem(STATE_KEY, JSON.stringify(snapshot()));
+        } catch (e) { /* 存档失败不挡重载 */ }
+    }
+
+    function onKeyDown(e) {
+        var isF5 = e.key === 'F5' || e.keyCode === 116;
+        var isCtrlR = (e.ctrlKey || e.metaKey)
+            && (e.key === 'r' || e.key === 'R' || e.keyCode === 82);
+        if (!isF5 && !isCtrlR) return;
+        e.preventDefault();
+        saveSnapshot();
+        window.location.reload();
+    }
+
+    var __restored = false;
+    function restore() {
+        if (__restored) return;
+        __restored = true;
+        var state = null;
+        try { state = JSON.parse(localStorage.getItem(STATE_KEY) || 'null'); }
+        catch (e) {}
+        if (!state || typeof state.ts !== 'number') return;
+        if (Date.now() - state.ts > STATE_TTL_MS) return;   // 陈旧：不恢复
+        try {
+            if (typeof state.draft === 'string' && state.draft) {
+                var ta = document.getElementById('chat-input');
+                if (ta) ta.value = state.draft;
+            }
+        } catch (e) {}
+        try {
+            if (state.tab && state.tab !== 'console' && window.__xiaoju3Console
+                    && typeof window.__xiaoju3Console.switchTab === 'function') {
+                window.__xiaoju3Console.switchTab(state.tab);
+            }
+        } catch (e) {}
+        if (typeof state.scrollTop === 'number' && state.scrollTop > 0) {
+            var tries = 0;
+            var timer = setInterval(function () {
+                tries += 1;
+                var h = document.getElementById('chat-history');
+                if (!h) { clearInterval(timer); return; }
+                if (h.scrollHeight - h.clientHeight >= state.scrollTop - 40
+                        || tries >= 40) {
+                    clearInterval(timer);
+                    h.scrollTop = state.scrollTop;
+                }
+            }, 100);
+        }
+    }
+
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('DOMContentLoaded', restore);
+    window.addEventListener('load', restore);
+    window.__xj3SavePageState = saveSnapshot;   // 调试/后续扩展钩子
+})();
+
 // ==================== Vendored QR 库（MIT，本地化内嵌） ====================
 // ① qrcode-generator 1.4.4（Kazuhiko Arase，MIT）——桌面端二维码生成
 // ② jsQR 1.4.0（Cozmo，MIT）——手机端扫码解码（getUserMedia+canvas）
@@ -7789,6 +7885,7 @@ var qrcode = function() {
 
     window.__xiaoju3Console = {
         switchTab: switchChatTab,
+        getActiveTab: function () { return activeChatTab; },   // F5 快照恢复依赖（批63）
         setPetMinimized: setPetMinimized,
         toggleTheme: toggleTheme,
         openAbout: openAbout,

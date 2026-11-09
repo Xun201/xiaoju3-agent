@@ -121,6 +121,67 @@ def _reset_search_rate_limit():
 
 
 # ---------------------------------------------------------------------------
+# 6. 会话历史文件隔离层（批63，2026-11-10 凌晨·生产数据事故后立宪）
+#    根因（秘书 audit hook 实锤）：test_dashboard.py 打 /api/chat 的用例
+#    未 patch dashboard.HISTORY_FILE → api_chat / chat_stream generate →
+#    _append_console_history → brain.save_memory 直写真实
+#    agent_state/history_console.json（QQ 通道同病：带 127.0.0.1:1 指纹的
+#    测试条目混进真实 history_qq.json）。每例自管 patch 不可靠——补一个
+#    类漏一个，永远追着窟窿跑。
+#    本层（autouse，通用层根治）：凡下列四模块已装载，其"历史文件路径
+#    常量"一律重定向到每测试独立 tmp；用例/基类自管同名 patch 自然分层
+#    覆盖（mock.patch.object 优先级高于本层，HistoryApiTestsBase 等既有
+#    先例零冲突）。真实文件在本层在位期间只读不可写。
+#    注意 TERMINAL_HISTORY_FILE 只是读展示端点（load_memory），一并隔离
+#    防测试读生产；CLI 写端 xiaoju3.CLI_MEMORY_FILE 同口径。
+#    豁免：标 `@pytest.mark.no_history_isolation` 的用例不重定向（仅供
+#    纯路径契约锚这类"只读常量形态、零写盘"的测试使用；任何会写盘的
+#    用例禁用本标记）。
+#    ⚠️ 残余风险（2026-11-10 秘书验收指正，勿当"已完全封死"引用）：本
+#    fixture 在 setup 期查 sys.modules——若某用例在本 fixture 之后才
+#    lazy import xiaoju3_dashboard / main / xiaoju3，其常量不在装载面，
+#    仍是真实路径。当前套件无此形态（三模块均被 conftest 早于用例的
+#    收集链装载），但新增测试若引入"用例内才首import"的形态，必须显式
+#    自管 patch，不得依赖本层。
+# ---------------------------------------------------------------------------
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "no_history_isolation: 跳过会话历史文件隔离（仅限只读路径契约锚）")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_history_files(request, tmp_path):
+    if request.node.get_closest_marker("no_history_isolation"):
+        yield
+        return
+    import sys as _sys
+    from unittest import mock as _mock
+
+    targets = {
+        ("xiaoju3_dashboard", "HISTORY_FILE"): "history_console.json",
+        ("xiaoju3_dashboard", "TERMINAL_HISTORY_FILE"): "history_terminal.json",
+        ("main", "MEMORY_FILE_WEB"): "history_web.json",
+        ("main", "MEMORY_FILE_QQ"): "history_qq.json",
+        ("xiaoju3", "CLI_MEMORY_FILE"): "history_terminal.json",
+    }
+    patchers = []
+    for (mod_name, attr), fname in targets.items():
+        mod = _sys.modules.get(mod_name)
+        if mod is None or not hasattr(mod, attr):
+            continue   # 未装载的模块零动作（绝不为本层强行 import 生产模块）
+        patchers.append(_mock.patch.object(
+            mod, attr, str(tmp_path / fname)))
+    for p in patchers:
+        p.start()
+    try:
+        yield
+    finally:
+        for p in patchers:
+            p.stop()
+
+
+# ---------------------------------------------------------------------------
 # 5. pytest 临时目录归位（2026-11-05 老板令：safe-delete 钩子拦截根治）
 #    根因：系统 Temp 下 pytest-of-Xun/garbage-* 累积了 285 个文件，pytest
 #    每轮启动会批量 rmtree 清理历史 garbage，触发本机 safe-delete 钩子

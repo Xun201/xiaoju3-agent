@@ -3647,20 +3647,39 @@ class LocationAskTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import importlib.util
-        real_path = os.path.join(PROJECT_ROOT, "agent_state", "state_manager.py")
+        real_path = os.path.join(PROJECT_ROOT, "agent_state",
+                                 "state_manager.py")
         spec = importlib.util.spec_from_file_location(
             "agent_state.state_manager", real_path)
         cls.real_sm = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.real_sm)
+        # [批63 顺序依赖根治] setUpModule 的 fake 包 __path__=[] 会挡死
+        # brain._inject_location_context 里的
+        # `from agent_state import identity_manager`（fake 包无子模块可查，
+        # 全量跑靠随机序别的模块先把真 identity_manager 灌进 sys.modules
+        # 才侥幸通过——潜伏假红）。同 state_manager 先例：按真实路径直载
+        # 一份真模块，_sm_ctx 内成对 patch，行为与真实包命中完全等价。
+        idm_path = os.path.join(PROJECT_ROOT, "agent_state",
+                                "identity_manager.py")
+        idm_spec = importlib.util.spec_from_file_location(
+            "agent_state.identity_manager", idm_path)
+        cls.real_idm = importlib.util.module_from_spec(idm_spec)
+        idm_spec.loader.exec_module(cls.real_idm)
 
     def setUp(self):
-        self.real_sm.clear_user_location()   # 起点干净
+        self.real_sm.clear_user_location()   # 清旧值
         self.addCleanup(self.real_sm.clear_user_location)
 
     def _sm_ctx(self):
-        """让 brain 的延迟导入在 patch.dict 生效期间绑定真实 state_manager。"""
-        return mock.patch.dict(sys.modules,
-                               {"agent_state.state_manager": self.real_sm})
+        """给 brain 延迟导入的 patch.dict（fake 在位期间注入真实实现）。
+
+        state_manager 与 identity_manager 成对注入——身份段注入只读
+        identity_manager 自身常量，不受 fake state_manager 影响。"""
+        return mock.patch.dict(sys.modules, {
+            "agent_state.state_manager": self.real_sm,
+            "agent_state.identity_manager": self.real_idm,
+        })
+
 
     def test_no_location_anywhere_returns_none(self):
         """.env 未配置 + 本地位置记忆不存在 → _inject_location 返回 None

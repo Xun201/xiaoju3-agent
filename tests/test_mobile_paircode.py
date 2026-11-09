@@ -400,7 +400,10 @@ class PairCodeRuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(p["rMain"]["reason"], "notfound")
         self.assertEqual(p["rMain"]["status"], 404)
         self.assertEqual(p["rMain"]["url"], "https://198.18.6.73:8443/pair/888777")
-        self.assertEqual(r["store"], {}, "404 绝不写任何中继键")
+        # 2026-11-09 批62：xj3_install_ver 安装域钥匙不属中继键，断言收窄为
+        # 「没有任何 xj3_relay_* 键」——原意（404 绝不写中继键）保留，不放宽。
+        relay_keys = {k for k in r["store"] if k.startswith("xj3_relay_")}
+        self.assertEqual(relay_keys, set(), "404 绝不写任何中继键")
         self.assertEqual(r["reloads"], 0, "404 不触发整体重生")
         proc2 = _run_node("netfail")
         self.assertEqual(proc2.returncode, 0, proc2.stderr.decode("utf-8", "replace"))

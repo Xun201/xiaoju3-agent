@@ -114,7 +114,6 @@ class M27SecurityTests(unittest.TestCase):
             ("GET", "/api/memory/list", None),
             ("POST", "/api/plugins/toggle", {"name": "ebook_export"}),
             ("POST", "/api/todos/1/done", {}),
-            ("DELETE", "/api/history", None),
             ("GET", "/api/desktop/skills", None),
             ("GET", "/api/relay/pairing", None),
             ("POST", "/api/collab/send", {"text": "伪拍板"}),
@@ -124,6 +123,15 @@ class M27SecurityTests(unittest.TestCase):
             r = self.client.open(path, method=method, json=body, headers=VIA)
             self.assertEqual(r.status_code, 403, f"{method} {path}")
             self.assertIn("中继", r.get_json()["error"])
+        # DELETE /api/history（2026-11-09 P0 升级为 creator 门禁）：
+        # 中继来源仍 403（但文案是 LV4 口径，不再是中继拦截口径）；
+        # GET /api/history 中继来源=200+空列表（隐私隔离，不 403）。
+        r = self.client.delete("/api/history", headers=VIA)
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("LV4", r.get_json()["error"])
+        r = self.client.get("/api/history", headers=VIA)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["data"]["messages"], [])
         # 本机同端点不 403（旧行为：404/400/200 均可，但绝不是 403 中继拒）
         for method, path, body in [("GET", "/api/memory/list", None),
                                    ("GET", "/api/desktop/skills", None),

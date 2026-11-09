@@ -48,6 +48,34 @@
     var drawerConnDot = $('#mDrawerConnDot');
     var drawerConnText = $('#mDrawerConnText');
 
+    /* ---------- P0 安装域钥匙（2026-11-09 老板令，隐私红线事故修复） ----------
+     * 覆盖安装不清 WebView localStorage → 旧 device_id/token/identity 全存活
+     * → 新包未扫码即自动连上旧主机。钥匙=APP_VERSION 常量（本文件唯一定义，
+     * build_apk.py --version-name 改写的就是这一处）：本构建号不在
+     * localStorage（新包首启）或与记录不符（覆盖安装/清数据）→ 清空全部
+     * xj3_* 键，强制回到扫码配对。清空后立刻回写本构建号；同一构建重开
+     * App 幂等不误清。 */
+    var APP_VERSION = 'Mobile v1.0.1.5';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走）；由 build_apk.py --version-name 在打包时改写并同步三源。安装域钥匙同源于本常量（2026-11-09 P0 修复） */
+    var INSTALL_KEY = 'xj3_install_ver';
+    (function installDomainGate() {
+        try {
+            var seen = localStorage.getItem(INSTALL_KEY) || '';
+            if (seen !== APP_VERSION) {
+                var doomed = [];
+                for (var i = 0; i < localStorage.length; i++) {
+                    var k = localStorage.key(i);
+                    if (k && k.indexOf('xj3_') === 0) { doomed.push(k); }
+                }
+                for (var j = 0; j < doomed.length; j++) { localStorage.removeItem(doomed[j]); }
+                try { sessionStorage.clear(); } catch (e) { /* 忽略 */ }
+                localStorage.setItem(INSTALL_KEY, APP_VERSION);
+                /* 事故快照留痕（仅本次会话可见，供 vConsole 排查） */
+                try { window.__XJ3_INSTALL_WIPE = { from: seen || '(空)', wiped: doomed.length }; }
+                catch (e) { /* */ }
+            }
+        } catch (e) { /* 隐私模式：清不了也比泄露强，后续逻辑按未配对走 */ }
+    })();
+
     /* ---------- API 基址（单点；MA3 接候选切换） ----------
      * 缺省 ''=同源相对路径（mobile.html 经 /console/mobile.html 同源托管，
      * 对齐 console.js 的相对路径策略——探活函数已按 base 参数化）。
@@ -2867,7 +2895,53 @@
         if (s.lastElementChild) { s.lastElementChild.id = 'mWelcome'; }
     }
 
+    /* P0 身份先行（2026-11-09 老板令）：历史是造物主私有数据——先问身份，
+     * creator 才拉；访客绝不发 history 请求（后端虽已空列表兜底，前端
+     * 不发才是零暴露），并清空聊天 DOM 防任何残留渲染。
+     * v1.0.1.4 修正（秘书探针拦截）：弃同步 XHR——①带 owning window 的
+     * 同步请求设 timeout 会抛 InvalidAccessError→全员误判访客；②XHR 未被
+     * 中继隧道劫持（window.fetch 才被劫持），中继模式下探测根本走不出
+     * 隧道。改为异步 fetch（自动走隧道），loadHistory 侧 .then 接续。
+     * 探测失败/超时/非 200 一律按访客（fail-closed：不拉历史不泄露）。 */
+    var identityVerifiedCreator = false;
+    function ensureIdentityBeforeHistory() {
+        if (identityVerifiedCreator) { return Promise.resolve(true); }
+        return fetch(BASE + '/api/identity/status')
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (j) {
+                var done = !!(j && j.data && (j.data.level === 'creator'
+                    || j.data.identity_id === 'ID-000001'));
+                identityVerifiedCreator = done;
+                return done;
+            })
+            .catch(function () {
+                identityVerifiedCreator = false;
+                return false;
+            });
+    }
+
     function loadHistory() {
+        /* 2026-11-09 批62 回归修复：空基址守卫必须先于身份探测——
+         * APK 未配对时连 /api/identity/status 也不许发（netfix 铁律：
+         * 空基址零请求）。探测失败=访客路径（绝不静默拉历史）。 */
+        if (!BASE && inApk() && !RELAY.on) { return; }
+        /* P0 红线：未验证 creator=绝不发历史请求。访客路径：清聊天 DOM
+         * （零残留）+欢迎气泡+强制配对门。身份探测异步化后经 .then 接续，
+         * 探测失败=访客路径（绝不静默拉历史）。 */
+        ensureIdentityBeforeHistory().then(function (ok) {
+            if (!ok) {
+                var s0 = streamEl();
+                if (s0) { while (s0.firstChild) { s0.removeChild(s0.firstChild); } }
+                renderWelcomeIfEmpty();
+                console.info('[history] 访客身份——历史已隔离（仅造物主可见），强制配对门');
+                ensurePairGate(true);
+                return;
+            }
+            loadHistoryAfterIdentityCheck();
+        });
+    }
+
+    function loadHistoryAfterIdentityCheck() {
         if (historyLoaded || historyLoading) { return; }
         if (!BASE && inApk() && !RELAY.on) { return; }
         /* M2.10.7 队长令（晨间 key=no 白屏案）：等密钥≠错误——中继已连但
@@ -3685,7 +3759,9 @@
      * 明确标注「未校验」，离线绝不显示误导性的 LV4。只读、无权限标签。 */
     function appendIdentityStatus(card) {
         var line = el('div', 'panel-line', '当前身份：正在校验…');
-        var hint = el('div', 'panel-hint', '凭证：扫码配对 · 最近同步：—');
+        /* P0 文案治谎（2026-11-09）：默认写「未配对」——只有拿到服务端
+         * 「creator」实锤才许出现「扫码配对」字样；访客/未校验绝不撒谎。 */
+        var hint = el('div', 'panel-hint', '凭证：未配对 · 最近同步：—');
         card.appendChild(line);
         card.appendChild(hint);
         var stamp = function () {
@@ -3701,26 +3777,30 @@
             var creator = !!(id && id === CREATOR_ID_FALLBACK);
             /* 离线/未校验：绝不出现 LV4 字样，避免误导 */
             line.textContent = creator ? '当前身份：造物主设备（用户XUN，未校验）'
-                                       : '当前身份：访客设备（未校验）';
-            hint.textContent = '凭证：扫码配对（未校验） · 最近同步：未同步';
+                                       : '当前身份：访客设备（未配对/未校验）';
+            hint.textContent = creator ? '凭证：扫码配对（未校验） · 最近同步：未同步'
+                                       : '凭证：未配对 · 最近同步：未同步';
         };
         fetch(BASE + '/api/identity/status').then(function (r) { return r.json(); })
             .then(function (res) {
                 if (!res || res.code !== 200 || !res.data) { fallback(); return; }
                 var d = res.data;
-                line.textContent = (d.level === 'creator')
-                    ? '当前身份：LV4 造物主设备（' + (d.title || '用户XUN') + '）'
-                    : '当前身份：访客设备';
-                hint.textContent = '凭证：扫码配对 · 最近同步：' + stamp();
+                if (d.level === 'creator') {
+                    line.textContent = '当前身份：LV4 造物主设备（' + (d.title || '用户XUN') + '）';
+                    hint.textContent = '凭证：扫码配对（已校验） · 最近同步：' + stamp();
+                } else {
+                    /* 访客=如实说未配对——「扫码配对」四个字只属于造物主设备 */
+                    line.textContent = '当前身份：访客设备（未配对）';
+                    hint.textContent = '凭证：未配对（需扫码取得造物主凭证） · 最近同步：' + stamp();
+                }
             })
             .catch(fallback);
     }
 
     /* ---- 关于面板 ---- */
     /* M2.7 版本治理（AGENTS.md 立宪）：UI 只展示清晰大版本（Mobile vX.Y.Z），
-     * versionCode 机械递增与展示版本解耦——本常量与 build_apk.py
-     * --version-name 同批维护（v1.1.0=2026-11-01 M2.7 批）。 */
-    var APP_VERSION = 'Mobile v1.0.1';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走）；由 build_apk.py --version-name 在打包时改写并同步三源。1.0.1=一句话自动派发（批58） */
+     * versionCode 机械递增与展示版本解耦——常量已上移至文件头（安装域钥匙
+     * 同源，2026-11-09 P0 修复），此处直接引用。 */
     function renderAboutPanel(body) {
         body.textContent = '加载中…';
         fetch(BASE + '/api/status').then(function (r) { return r.json(); })

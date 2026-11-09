@@ -117,10 +117,14 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
 
     def test_guard_is_apk_only(self):
         """浏览器同源托管（/console/mobile.html）BASE='' 是合法形态——
-        守卫必须 inApk() 门控，不许把网页端也拉进配对门。"""
-        for stmt in ("function loadHistory() {\n        if (historyLoaded || historyLoading) { return; }",
-                     "if (!BASE && inApk() && !RELAY.on) { return; }"):
-            self.assertIn(stmt, self.js)
+        守卫必须 inApk() 门控，不许把网页端也拉进配对门。
+        2026-11-09 批62：守卫提前到 loadHistory 首行（身份探测之前）——
+        锚改为「loadHistory 函数体首句=空基址守卫」+ loadHistoryAfterIdentityCheck
+        存在（拆函数后结构），守卫语义不变，锚语句形态不锚注释。"""
+        body = _span(self.js, "function loadHistory() {", "ensureIdentityBeforeHistory()")
+        self.assertIn("if (!BASE && inApk() && !RELAY.on) { return; }", body,
+                      "loadHistory 函数体（身份探测前）必须先做空基址守卫")
+        self.assertIn("function loadHistoryAfterIdentityCheck() {", self.js)
         self.assertIn("function inApk() {", self.js)
         self.assertIn("window.Capacitor", _span(self.js, "function inApk() {", "\n    }"))
 

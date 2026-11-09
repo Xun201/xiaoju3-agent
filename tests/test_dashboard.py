@@ -334,6 +334,53 @@ class HistoryApiTests(HistoryApiTestsBase):
         resp = self.client.post("/api/history", json={"message": "x"})
         self.assertEqual(resp.status_code, 405)
 
+    # ---- P0 隐私红线（2026-11-09 老板令，访客历史泄露事故修复）----
+    def _relay_guest_headers(self):
+        """构造访客身份（秘书验收口径）：经中继、无任何身份凭证头。
+        铁律：test_client 默认 REMOTE_ADDR=127.0.0.1=回环造物主，
+        不带 X-XJ3-Via: relay 的话根本走不到访客路径（坑②）。"""
+        import xiaoju3_dashboard as _dash
+        return {_dash.RELAY_VIA_HEADER: "relay"}
+
+    def test_history_guest_via_relay_gets_empty(self):
+        """访客（中继来源，无身份头）拉历史必须空列表，绝不泄 50 条旧记录。"""
+        self._write_history([
+            {"role": "user", "content": "隐私问题甲"},
+            {"role": "assistant", "content": "隐私回答乙"},
+        ])
+        payload = self.client.get(
+            "/api/history", headers=self._relay_guest_headers()).get_json()
+        self.assertEqual(payload["code"], 200)   # 200+空列表=干净登录页，不 403
+        self.assertEqual(payload["data"]["messages"], [])
+
+    def test_history_guest_terminal_source_also_isolated(self):
+        """访客经 terminal 通道同样隔离（ secretary 探针实测的另一入口）。"""
+        payload = self.client.get(
+            "/api/history?source=terminal",
+            headers=self._relay_guest_headers()).get_json()
+        self.assertEqual(payload["code"], 200)
+        self.assertEqual(payload["data"]["messages"], [])
+
+    def test_history_loopback_creator_unaffected(self):
+        """对照：回环（本机控制台）=creator，历史照常返回——没焊死老板的门。"""
+        self._write_history([{"role": "user", "content": "本机可见"}])
+        payload = self.client.get("/api/history").get_json()
+        self.assertEqual(payload["code"], 200)
+        self.assertEqual(len(payload["data"]["messages"]), 1)
+
+    def test_history_delete_guest_forbidden_creator_ok(self):
+        """DELETE 同口径：访客（中继）403 拒清；回环 creator 正常清空。"""
+        self._write_history([{"role": "user", "content": "旧消息"}])
+        resp = self.client.delete("/api/history",
+                                  headers=self._relay_guest_headers())
+        self.assertEqual(resp.status_code, 403)
+        # 文件没被删（访客绝不能动数据）
+        self.assertEqual(len(_read_json_file(self.history_file)), 1)
+        # creator 正常清
+        payload = self.client.delete("/api/history").get_json()
+        self.assertEqual(payload["code"], 200)
+        self.assertEqual(_read_json_file(self.history_file), [])
+
 
 class TerminalHistoryApiTests(HistoryApiTestsBase):
     """GET /api/history?source=terminal（2026-10-01 跨组钉死契约，组 R3 依赖）：

@@ -290,10 +290,11 @@
             animation: xj3ModalFade 0.18s ease-out;
         }
         .xj3-modal-card {
-            background: #ffffff; border-radius: 16px;
+            background: #fffdf9; border-radius: 16px;
             width: min(420px, 100%);
             padding: 24px;
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+            box-shadow: 0 8px 24px rgba(17, 24, 39, 0.14),
+                        0 2px 6px rgba(17, 24, 39, 0.08);
             position: relative;
             animation: xj3ModalPop 0.2s cubic-bezier(0.4, 0, 0.2, 1);
         }
@@ -556,19 +557,17 @@
         }
         /* 悬浮大圆角输入器：无边框+多层柔影（豆包质感）；聚焦蓝色柔影 */
         .composer {
-            background: #ffffff;
+            background: var(--color-card, #fffdf9);
             border: none;
             border-radius: 24px;
-            box-shadow: 0 1px 2px rgba(31, 41, 55, 0.04),
-                        0 4px 12px rgba(31, 41, 55, 0.06),
-                        0 12px 32px rgba(31, 41, 55, 0.08);
+            box-shadow: 0 1px 2px rgba(31, 41, 55, 0.05),
+                        0 6px 16px rgba(31, 41, 55, 0.07);
             padding: 10px 12px 6px;
             position: relative;
         }
         .composer:focus-within {
             box-shadow: 0 1px 2px rgba(37, 99, 235, 0.08),
-                        0 4px 14px rgba(37, 99, 235, 0.12),
-                        0 12px 36px rgba(31, 41, 55, 0.10);
+                        0 6px 18px rgba(37, 99, 235, 0.12);
         }
         .composer-row { display: flex; align-items: center; gap: 12px; }
         /* 附件就绪标签（UI 三期：上传→附件直读上下文，2026-10-26） */
@@ -1075,7 +1074,7 @@
             height: 60px;
             border-radius: 50%;
             border: 3px solid #d96f2b;          /* 橘色 Q 版圆形边框（狐毛同源） */
-            box-shadow: 0 4px 14px rgba(217, 111, 43, 0.35);
+            box-shadow: 0 2px 8px rgba(217, 111, 43, 0.20);
             overflow: hidden;
             cursor: pointer;
             background: var(--color-card);
@@ -1347,8 +1346,8 @@
         .v0-disk-trigger:hover { color: var(--v0-n900); }
         .v0-disk-menu {
             position: absolute; top: calc(100% + 2px); left: -8px; z-index: 60;
-            background: #ffffff; border-radius: 10px;
-            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.10);
+            background: #fffdf9; border-radius: 10px;
+            box-shadow: 0 4px 14px rgba(17, 24, 39, 0.10);
             padding: 4px; min-width: 150px;
         }
         .v0-disk-menu[hidden] { display: none; }
@@ -1657,14 +1656,14 @@
             border: none; padding: 4px 32px 20px;
         }
         .composer {
-            background: #ffffff; border: 1px solid var(--v0-n200);
+            background: var(--v0-card, #fffdf9); border: 1px solid var(--v0-n200);
             border-radius: 24px; padding: 10px 12px 8px;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+            box-shadow: 0 2px 10px rgba(17, 24, 39, 0.06);
             max-width: 768px; margin: 0 auto; width: 100%;
         }
         .composer:focus-within {
             border-color: var(--v0-n300);
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.09);
+            box-shadow: 0 2px 12px rgba(37, 99, 235, 0.10);
         }
         .composer input {
             font-size: 14px; color: var(--v0-n900);
@@ -1741,8 +1740,8 @@
 
         /* ---- 附件/浮层 ---- */
         .input-dock-menu, .dock-popover {
-            background: #ffffff; border: 1px solid var(--v0-n200);
-            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.10);
+            background: #fffdf9; border: 1px solid var(--v0-n200);
+            box-shadow: 0 6px 20px rgba(17, 24, 39, 0.10);
         }
         .dock-menu-item:hover, .dock-popover .dp-row:hover { background: var(--v0-n50); }
 

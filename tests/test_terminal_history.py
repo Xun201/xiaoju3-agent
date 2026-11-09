@@ -14,6 +14,7 @@ roundtrip 与 REPL 每轮落盘集成。所有 mock 经上下文管理器自动�
 import contextlib
 import io
 import json
+import pytest
 import os
 import sys
 import tempfile
@@ -38,6 +39,7 @@ def _term_file_of(tmp):
 class TerminalHistoryPathContractTest(unittest.TestCase):
     """路径契约：文件必须是 agent_state/history_terminal.json（R1 读取端约定）。"""
 
+    @pytest.mark.no_history_isolation   # 只读路径契约锚：零写盘，看真实常量形态
     def test_memory_file_is_history_terminal_in_agent_state(self):
         self.assertEqual(
             os.path.normpath(xiaoju3.CLI_MEMORY_FILE),
@@ -134,7 +136,14 @@ class TerminalHistoryAtomicWriteTest(unittest.TestCase):
                 for round_no in range(3):   # 多轮写入后同样无残留
                     xiaoju3.save_memory([{"role": "user",
                                           "content": f"r{round_no}"}])
-                self.assertEqual(os.listdir(tmp), ["history_terminal.json"])
+                # [批63 锚演进] 覆写前备份链（history_backup.py）会在同目录
+                # 落合法 .snap-*.json 快照——本锚原意「零 .tmp 残留」收窄为：
+                # 除主文件与合法快照外无任何文件（.tmp 半成品仍然清零）。
+                residue = [n for n in os.listdir(tmp)
+                           if n != "history_terminal.json"
+                           and ".snap-" not in n]
+                self.assertEqual(residue, [])
+                self.assertTrue(os.listdir(tmp), "至少应存在主历史文件")
             with open(term_file, "r", encoding="utf-8") as f:
                 self.assertEqual(json.load(f)[-1]["content"], "r2")
 
