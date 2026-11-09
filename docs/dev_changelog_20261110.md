@@ -135,3 +135,27 @@
   真实文件 mtime 停在补清时刻——零再污染。
 - 边界如实声明：本批修复的是「测试不再污染生产」；生产侧真实对话在
   22:52 已丢失的部分与本次无关（批62 已定案不可找回）。
+
+
+## 八、批65：v2.5.3.12 生产发布（2026-11-10 05:4x-06:0x，老板三连拍板执行）
+
+- **老板令**：①打包 2.5.3.12 静默安装（授权重启生产）②手机包保留提醒真机装 ③专利筛查+commit+push。
+- **版本链**：xiaoju3.py 2.5.3.11→2.5.3.12（单一事实源）。
+- **打包**：build_exe.bat 全链 PASS——前置坑一次：make_build_assets.py print ✅ 在
+  GBK 管道下 UnicodeEncodeError 抓版本失败（.bat 无 PYTHONUTF8），set
+  PYTHONUTF8=1 重跑通过；此坑是打包链 P0（版本抓不到不出包），暂以 env
+  修复，根治挂账（.bat 内加 chcp/或 make_build_assets 输出 ASCII 化）。
+- **验包三层**：①bs4 PYZ 闸 PASS（6107 模块）；②PYZ 验尸（官方
+  CArchiveReader/ZlibArchiveReader）：history_backup 模块+清空留底文案+开关
+  常量全在包，brain/xiaoju3 co_names 含 history_backup 接线符号，版本常量
+  2.5.3.12 在包；③F5 前端特征 xj3_page_state_v1 在 dist console.js 且
+  SHA 同源 6292722b2095。探针留档 .scratch/pyz_probe_v3.py。
+- **安装序**（老板授权重启生产）：备份旧 exe（102B5F7B127B9EEF）→ 全停
+  （0 残留）→ /VERYSILENT /DIR=F:/XUNandxiaoju3 rc=0 → install_gate
+  [PASS] 全机唯一 → HKCU Run 唯一指向 → 重启 3 进程（5:54:22-29 父链）
+  → 5003 health ok → 门禁 PASS 复核。
+- **commit/push**：专利筛查通过（无方法/系统/流程级新点，记录
+  .scratch/patent_screening_20261110.md）→ 双 commit **745df4b**（24 文件
+  +1793/-86）+ **6bff215**（changelog 2 文件）→ push origin/main
+  b206309..6bff215 EXIT=0。
+- **待办移交**：手机 v1.0.1.5 真机装机归老板（vc74 及更早已废勿装）。
