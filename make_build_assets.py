@@ -123,13 +123,29 @@ def make_icon():
 
 
 def main():
+    # [批65 P0 根治 2026-11-10] 机器可读行（VERSION=）最先直写 stdout
+    # buffer——Emoji print 在 GBK 管道下 UnicodeEncodeError 会连坐整个
+    # 进程 rc=1，机器行必须抢在所有人类可读输出之前落管（05:49 实锤：
+    # ✅ print 排在前面导致 VERSION= 永远出不来）。human 行统一 try 包裹，
+    # 编码炸降级 ASCII 输出，绝不阻断 VERSION= 与 rc=0。
     version = grab_version()
     info_path = write_version_info(version)
-    print(f"✅ version_info.txt 已生成（版本 {version}）：{info_path}")
+    _machine_line = f"VERSION={version}"
+    try:
+        sys.stdout.buffer.write((_machine_line + "\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
+    except Exception:
+        print(_machine_line)   # buffer 不可用时的兜底（形态不变）
     icon_path = make_icon()
-    print(f"✅ assets/xiaoju3.ico 已生成：{icon_path}"
-          f"（{os.path.getsize(icon_path)} 字节）")
-    print(f"VERSION={version}")   # 机器可读行：build_exe.bat 捕获传 ISCC /DAppVersion
+    for human_line in (
+            f"✅ version_info.txt 已生成（版本 {version}）：{info_path}",
+            f"✅ assets/xiaoju3.ico 已生成：{icon_path}"
+            f"（{os.path.getsize(icon_path)} 字节）",
+            f"VERSION={version}"):
+        try:
+            print(human_line)
+        except UnicodeEncodeError:
+            print(human_line.encode("ascii", "replace").decode("ascii"))
 
 
 if __name__ == "__main__":

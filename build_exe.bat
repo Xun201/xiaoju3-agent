@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
@@ -31,6 +31,13 @@ if exist dist_phone_keep move /y dist_phone_keep dist\phone >nul 2>&1
 if exist version_info.txt del /q version_info.txt
 
 echo [2/5] 生成版本资源与图标（make_build_assets.py）...
+rem [批65 P0 根治 2026-11-10] make_build_assets.py 输出含 ✅ 等 Emoji，子进程
+rem 默认 GBK 管道下 UnicodeEncodeError → 版本抓不到 → 不出包（05:49 实锤，
+rem 当时靠 shell 层 PYTHONUTF8=1 临时绕过）。产品级根治：打包链全程强制
+rem UTF-8（Python I/O 编码 env，比 chcp 65001 更可靠——后者只管控制台
+rem 显示不管 stdio 编码）。
+set "PYTHONUTF8=1"
+set "PYTHONIO_ENCODING=utf-8"
 set "XJ3_VER="
 for /f "tokens=2 delims==" %%V in ('python make_build_assets.py ^| findstr /b "VERSION="') do set "XJ3_VER=%%V"
 if not defined XJ3_VER (
