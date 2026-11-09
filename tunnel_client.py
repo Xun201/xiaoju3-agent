@@ -40,12 +40,21 @@ SealedBox 封装会话密钥(key_delivery)后，把 op:http 请求加密穿隧�
   XIAOJU3_TUNNEL_ENABLED       =1 才启动（缺省关）
   XIAOJU3_TUNNEL_URL           缺省 wss://198.18.6.73:8443
   XIAOJU3_TUNNEL_SECRET        master_secret 文件路径（只读；与服务器同源，
-                               token=SHA256(secret+device_id)，_dev/relay/auth.py 口径）
+                               token=SHA256(secret+device_id)，_dev/relay/auth.py 口径。
+                               路径三级解析 resolve_master_secret_path：显式配置 >
+                               随包 xiaoju3_data/relay/secret.key > 开发仓库
+                               _dev/relay/secret.key；显式配置缺失=报错不启动，
+                               绝不静默换文件）
   XIAOJU3_TUNNEL_ACCOUNT       缺省 acc-001
   XIAOJU3_TUNNEL_DEVICE_ID     缺省 PC-S001
   XIAOJU3_TUNNEL_CAFILE        TLS 自签信任锚 PEM（wss+自签证书必须提供；
-                               check_hostname=False=IP 直连自签口径）
-  XIAOJU3_TUNNEL_IDENTITY      X25519 身份 JSON 路径（缺省 <ROOT>/agent_state/tunnel_identity.json）
+                               check_hostname=False=IP 直连自签口径。
+                               路径三级解析 resolve_cafile_path：显式配置 >
+                               随包 xiaoju3_data/relay/relay_cert.pem >
+                               开发仓库 _dev/relay/cloud/relay_cert.pem）
+  XIAOJU3_TUNNEL_IDENTITY      X25519 身份 JSON 路径（缺省 <ROOT>/agent_state/
+                               tunnel_identity.json，首启缺失自动生成——
+                               relay_crypto.load_or_create_identity）
   XIAOJU3_TUNNEL_LOCAL_BASE    缺省 http://127.0.0.1:5003
   XIAOJU3_TUNNEL_LOCAL_TIMEOUT 本地桥接超时秒数，缺省 8
 """
@@ -232,6 +241,64 @@ def _load_env(env=None):
     return merged
 
 
+# ==================== 三件套路径解析（机箱原则：随包 > 开发仓库） ====================
+
+# 随包分发目录（安装器把 relay_cert.pem 随包放这里；secret.key 渠道另定——
+# master_secret 绝不进公开安装包，见 /api/relay/pairing 的 503 人话提示）
+RELAY_BUNDLE_DIR = os.path.join("xiaoju3_data", "relay")
+# 开发仓库兜底（源码运行场景沿用既有布局；frozen 生产机器上该路径不存在）
+DEV_RELAY_SECRET = os.path.join("_dev", "relay", "secret.key")
+DEV_RELAY_CERT = os.path.join("_dev", "relay", "cloud", "relay_cert.pem")
+
+
+def resolve_master_secret_path(env=None, root=None):
+    """master_secret 文件路径三级解析：显式配置 > 随包 > 开发仓库。
+
+    语义（机箱原则 #373 + 不许瞎兜底铁律）：
+    - env 显式指定 = 唯一事实源：缺失/损坏由调用方按既有 ValueError 口径
+      报错，绝不静默换文件；
+    - env 缺省时才兜底：先随包 <root>/xiaoju3_data/relay/secret.key（安装器
+      渠道；当前不随包分发——master_secret 进公开安装包=泄露风险，明确停止），
+      再开发仓库 <root>/_dev/relay/secret.key（源码运行）；
+    - 全部不存在返回原样相对形态的最后一个候选（调用方读文件时自然报错）。
+    """
+    env = env or {}
+    explicit = str(env.get("XIAOJU3_TUNNEL_SECRET") or "").strip()
+    if explicit:
+        return explicit
+    base = root if root is not None else _ROOT
+    candidates = (
+        os.path.join(base, RELAY_BUNDLE_DIR, "secret.key"),
+        os.path.join(base, DEV_RELAY_SECRET),
+    )
+    for cand in candidates:
+        if os.path.exists(cand):
+            return cand
+    return candidates[-1]
+
+
+def resolve_cafile_path(env=None, root=None):
+    """TLS 信任锚 PEM 路径三级解析：显式配置 > 随包 > 开发仓库。
+
+    relay_cert.pem 是纯公钥证书（BEGIN CERTIFICATE），随包分发零泄露风险；
+    env 显式指定（含显式空串=用系统信任库）语义不变：显式非空缺失时由
+    调用方报错，绝不静默换文件。
+    """
+    env = env or {}
+    explicit = env.get("XIAOJU3_TUNNEL_CAFILE")
+    if explicit is not None and str(explicit).strip():
+        return str(explicit)
+    base = root if root is not None else _ROOT
+    candidates = (
+        os.path.join(base, RELAY_BUNDLE_DIR, "relay_cert.pem"),
+        os.path.join(base, DEV_RELAY_CERT),
+    )
+    for cand in candidates:
+        if os.path.exists(cand):
+            return cand
+    return ""   # 三级全缺：wss 走系统信任库（_build_config 既有人话口径）
+
+
 def read_master_secret_file(path):
     """只读 master_secret（hex 文本 64 位=32B）；缺失/损坏抛 ValueError——生成权在服务器。"""
     try:
@@ -283,7 +350,7 @@ def _build_config(env):
         local_timeout = DEFAULT_LOCAL_TIMEOUT
     identity_path = env.get("XIAOJU3_TUNNEL_IDENTITY") or DEFAULT_IDENTITY
 
-    secret_path = env.get("XIAOJU3_TUNNEL_SECRET") or ""
+    secret_path = resolve_master_secret_path(env)
     if not secret_path:
         _log("已启用但缺 XIAOJU3_TUNNEL_SECRET（master_secret 文件路径）——不启动")
         return None
@@ -296,7 +363,7 @@ def _build_config(env):
 
     ssl_ctx = None
     if url.lower().startswith("wss://"):
-        cafile = env.get("XIAOJU3_TUNNEL_CAFILE") or ""
+        cafile = resolve_cafile_path(env)
         if cafile:
             try:
                 ssl_ctx = ssl.create_default_context(cafile=cafile)

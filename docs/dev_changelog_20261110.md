@@ -206,3 +206,39 @@
   （install_sticker_pack.py）现成，素材来源待老板给包（素材过目铁律）。
 - **新开工**：tunnel-bundler 子智能体推 #373（隧道三件套随包分发，
   机箱铁律直系+#368 前置）。
+
+
+## 十一、批68：#373 隧道三件套随包分发——secret 停改 + 三级解析落地（2026-11-10 07:0x-07:4x，tunnel-bundler 子智能体）
+
+- **任务与背景**：待办 #373（机箱铁律审计六项之首，#368 云端一键部署前置）——
+  生产 .env 实锤硬编码开发仓库绝对路径（XIAOJU3_TUNNEL_SECRET/CAFILE/IDENTITY
+  全指向 F:/Orangepi_number3/_dev/relay/...），新机器装包后三件套必然失效=外接显卡。
+- **侦察事实**：①iss [Files] 只装三件（dist/.env.example/QUICKSTART），三件套零随包；
+  ②desktop_launcher.py 零 tunnel 引用（启动链=xiaoju3_dashboard.py:4420 延迟 import
+  tunnel_client.start_background）；③生产 F:/XUNandxiaoju3/xiaoju3_data/relay 目录
+  不存在——「打包时从生产复制」前提不成立；④relay_cert.pem=纯公钥证书（BEGIN
+  CERTIFICATE）随包无风险；identity 生成逻辑 relay_crypto.load_or_create_identity
+  已存在且幂等（tunnel_client.py 首启自动调用）。
+- **🔴 触发任务书⑥停止条件**：secret.key=云中继 master_secret（64hex，配对
+  token/身份签名根密钥），进安装包=进公开 GitHub Release=任何下载者可推导全部
+  设备 token 接管注册通道——按令立即停下，改走「cert 随包 + identity 首启自动
+  生成 + secret 专用安全渠道待老板拍板」。
+- **落地改动**：
+  1. xiaoju3.iss：[Files] 加 relay_cert.pem → {app}\\xiaoju3_data\\relay 随包行 +
+     头部铁律注释更新三件套去向（edit 工具剥 BOM 实锤后字节级补回，B3 锚防回归）；
+  2. tunnel_client.py：新增 resolve_master_secret_path / resolve_cafile_path
+     三级解析（显式配置=唯一事实源，缺失报错绝不静默换文件 > 随包 xiaoju3_data/
+     relay/ > 开发仓库 _dev/relay/），_build_config 两处接线，docstring 同步；
+  3. xiaoju3_dashboard.py：_m4_secret / api_relay_pairing / _push_pair_code_to_cloud
+     三处裸拼仓库路径改走解析函数。
+- **测试锚**：新建 tests/test_tunnel_bundling.py 19 锚（iss 随包段/secret 永禁随包
+  反向锚/BOM+CRLF/三级解析顺序/损坏不瞎兜底/显式缺失停机/随包 cert 真建 ssl_ctx/
+  身份首启生成幂等/dashboard 接线切片锚），19 全绿。
+- **回归**：定向 test_tunnel_client+test_relay_pairing+test_m4_identity_bridge+
+  test_installer_script+test_contract_anchor 68+1skip 绿；相邻面 test_env_isolation+
+  test_wal_guard+test_s11_ttl_auth+test_m27_security 33 绿；py_compile 三文件过。
+- **备份**：tunnel_client.py / xiaoju3_dashboard.py / xiaoju3.iss 三件
+  .bak-20261110-373。
+- **待拍板**：master_secret 安全分发渠道（方案：a.安装器向导粘贴 secret+本地生成
+  secret.key；b.首启引导用户经仪表盘扫码配对签发设备 token 免 master_secret；
+  c.加密附件定向分发不入公开 Release——已列战报呈队长）。

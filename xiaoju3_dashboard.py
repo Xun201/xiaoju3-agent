@@ -163,8 +163,9 @@ def _m4_secret():
     try:
         import tunnel_client
         env = tunnel_client._load_env()
-        path = env.get("XIAOJU3_TUNNEL_SECRET") or os.path.join(
-            tunnel_client._ROOT, "_dev", "relay", "secret.key")
+        # #373 机箱原则：路径三级解析（显式配置 > 随包 > 开发仓库），不再裸拼
+        # 仓库绝对路径——frozen 新机器装包后也能落随包/合法渠道
+        path = tunnel_client.resolve_master_secret_path(env)
         _M4_SECRET_CACHE["secret"] = tunnel_client.read_master_secret_file(path)
     except Exception:
         _M4_SECRET_CACHE["secret"] = None
@@ -687,8 +688,8 @@ def _push_pair_code_to_cloud(env, ws_url, secret, payload):
 
     流程：生成 6 位码 → 管理令牌=SHA256(secret||PAIR-ADMIN)（云侧 server.py
     token_matches 同口径）→ wss://→https:// 拼 POST 地址 → CA=XIAOJU3_TUNNEL_
-    CAFILE（缺省 <根>/_dev/relay/cloud/relay_cert.pem，tunnel_client cafile
-    同款信任锚）→ POST。任何失败抛异常由调用方降级（pair_code=None 不阻塞）。
+    CAFILE（resolve_cafile_path 三级解析，tunnel_client cafile 同款信任锚）
+    → POST。任何失败抛异常由调用方降级（pair_code=None 不阻塞）。
     """
     import ssl as _ssl
     import tunnel_client   # 与 /api/relay/pairing 主流程同一条延迟导入链
@@ -699,10 +700,11 @@ def _push_pair_code_to_cloud(env, ws_url, secret, payload):
     headers = {"Content-Type": "application/json", "X-Relay-Token": admin_token}
     ssl_ctx = None
     if https_url.startswith("https://"):
-        cafile = env.get("XIAOJU3_TUNNEL_CAFILE") or os.path.join(
-            tunnel_client._ROOT, "_dev", "relay", "cloud", "relay_cert.pem")
-        ssl_ctx = _ssl.create_default_context(cafile=cafile)
-        ssl_ctx.check_hostname = False   # IP 直连自签：信任锚=cafile 文件本身
+        # #373 机箱原则：三级解析（显式 > 随包 > 开发仓库），不再裸拼仓库路径
+        cafile = tunnel_client.resolve_cafile_path(env)
+        if cafile:
+            ssl_ctx = _ssl.create_default_context(cafile=cafile)
+            ssl_ctx.check_hostname = False   # IP 直连自签：信任锚=cafile 文件本身
     status, resp = _pair_code_post_json(https_url, payload, headers, ssl_ctx,
                                         RELAY_PAIR_CODE_HTTP_TIMEOUT)
     if status != 200 or not (isinstance(resp, dict) and resp.get("ok")):
@@ -715,8 +717,9 @@ def _push_pair_code_to_cloud(env, ws_url, secret, payload):
 def api_relay_pairing():
     """中继配对二维码载荷 + 6 位配对码（M2.2 任务① + M2.4 任务①）。
 
-    签发流程：读 master_secret（XIAOJU3_TUNNEL_SECRET 指向的文件，缺省
-    <仓库根>/_dev/relay/secret.key——与云中继服务器同源）→ 签发
+    签发流程：读 master_secret（XIAOJU3_TUNNEL_SECRET 指向的文件，resolve_
+    master_secret_path 三级解析——显式配置 > 随包 > 开发仓库 _dev/relay/
+    secret.key，与云中继服务器同源）→ 签发
     device_id=PHONE-XXXX（4 hex 大写随机）→ token=SHA256(secret||device_id)
     （tunnel_client.derive_register_token，_dev/relay/auth.py 同口径）→
     组装载荷契约 v1 JSON。每次调用重新随机签发（旧 device_id/token 不失效：
@@ -739,8 +742,8 @@ def api_relay_pairing():
     try:
         import tunnel_client   # 延迟导入：隧道模块不进仪表盘启动 import 链
         env = tunnel_client._load_env()   # os.environ 优先 + 生产 .env 兜底（与隧道线程同一条 env 链——手机与 PC 必落同一 account 才能互相看见）
-        secret_path = env.get("XIAOJU3_TUNNEL_SECRET") or os.path.join(
-            tunnel_client._ROOT, "_dev", "relay", "secret.key")
+        # #373 机箱原则：三级解析（显式配置 > 随包 > 开发仓库），不再裸拼仓库绝对路径
+        secret_path = tunnel_client.resolve_master_secret_path(env)
         secret = tunnel_client.read_master_secret_file(secret_path)
         url = env.get("XIAOJU3_TUNNEL_URL") or tunnel_client.DEFAULT_URL
         # account 缺省 xiaoju：手机端缺省账户（mobile.html RELAY.accountId）

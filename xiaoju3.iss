@@ -1,7 +1,10 @@
 ﻿; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
 ; 铁律：
-;   程序自带文件只装三件（主程序、配置模板、快速上手）——绝不打包
-;   xiaoju3_data 与 agent_state 两个用户数据目录（由程序首启生成）；
+;   用户数据目录（xiaoju3_data / agent_state）由程序首启生成、绝不整体打包；
+;   唯一例外=#373 隧道三件套随包分发：中继信任锚 relay_cert.pem（纯公钥
+;   证书，零泄露）随包落 xiaoju3_data/relay/；identity 首启缺失自动生成
+;   （relay_crypto.load_or_create_identity）；master_secret 绝不随包
+;   （装进安装包=进公开 GitHub Release=master_secret 泄露，已明确停止）。
 ;   卸载删除清单段留空 = 卸载默认保留数据；
 ;   版本经 ISCC 斜杠-D AppVersion 传入（build_exe.bat 从 xiaoju3.py 抓取）。
 ; 自启键：HKCU Run / 值名 Xiaoju3——与 autostart.py 同键同名，卸载自动清。
@@ -34,6 +37,10 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Source: "dist\xiaoju3\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: ".env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "QUICKSTART.md"; DestDir: "{app}"; Flags: ignoreversion
+; #373 机箱原则：隧道三件套随包分发——信任锚公钥证书落 xiaoju3_data/relay/
+;   （tunnel_client.resolve_cafile_path 三级解析缺省命中）；secret 不随包、
+;   identity 首启自动生成（relay_crypto.load_or_create_identity）
+Source: "_dev\relay\cloud\relay_cert.pem"; DestDir: "{app}\xiaoju3_data\relay"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\小橘3号 · 控制台"; Filename: "{app}\xiaoju3.exe"
