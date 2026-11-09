@@ -67,7 +67,11 @@ SAMPLE_STATES = [
 
 
 class HomeToolsTestBase(unittest.TestCase):
-    """公共基座：注入测试用 HA_URL / HA_TOKEN，用后还原。"""
+    """公共基座：注入测试用 HA_URL / HA_TOKEN，用后还原。
+
+    [批66] _ha_base() 双通道故障切换后，测试还需固定探活行为——否则
+    requests.get 被 mock 时探活请求也命中 mock 返回 200 OK，或真探外网
+    抖动。统一 patch _probe_ha 直通 + 清健康缓存，用例只测业务逻辑。"""
 
     HA_URL = "http://ha.example:8123"
     HA_TOKEN = "test-ha-token"
@@ -75,12 +79,28 @@ class HomeToolsTestBase(unittest.TestCase):
     def setUp(self):
         self._old_url = home_tools.HA_URL
         self._old_token = home_tools.HA_TOKEN
+        self._old_lan = home_tools._HA_LAN_URL
+        self._old_healthy = home_tools._HA_HEALTHY_URL
         home_tools.HA_URL = self.HA_URL
         home_tools.HA_TOKEN = self.HA_TOKEN
+        home_tools._HA_LAN_URL = ""
+        home_tools._HA_HEALTHY_URL = None
+        # 探活直通：业务用例只测过滤/头/兜底，不测通道选择（通道选择
+        # 语义在 HaFailoverTests 专项）
+        p = mock.patch.object(home_tools, "_probe_ha",
+                              side_effect=lambda base: bool(base))
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(self._restore)
 
-    def tearDown(self):
+    def _restore(self):
         home_tools.HA_URL = self._old_url
         home_tools.HA_TOKEN = self._old_token
+        home_tools._HA_LAN_URL = self._old_lan
+        home_tools._HA_HEALTHY_URL = self._old_healthy
+
+    def tearDown(self):
+        self._restore()
 
 
 class GetHaDevicesTests(HomeToolsTestBase):
@@ -417,3 +437,60 @@ class BinarySensorDomainTests(HomeToolsTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HaFailoverTests(unittest.TestCase):
+    """批66 HA 双通道故障切换：Tailscale 优先、LAN 兜底、健康缓存。"""
+
+    def setUp(self):
+        self._old = (home_tools.HA_URL, home_tools._HA_LAN_URL,
+                     home_tools._HA_HEALTHY_URL, home_tools.HA_TOKEN)
+        home_tools.HA_URL = "http://198.18.4.0:8123"
+        home_tools._HA_LAN_URL = "http://198.18.31.0:8123"
+        home_tools._HA_HEALTHY_URL = None
+        home_tools.HA_TOKEN = "tok"
+
+    def tearDown(self):
+        (home_tools.HA_URL, home_tools._HA_LAN_URL,
+         home_tools._HA_HEALTHY_URL, home_tools.HA_TOKEN) = self._old
+
+    def test_lan_fallback_when_ts_down(self):
+        """主候选（Tailscale）探活失败 → LAN 候选接管（06:1x 实锤场景）。"""
+        with mock.patch.object(home_tools, "_probe_ha") as mp, \
+                mock.patch.object(home_tools.requests, "get") as mget:
+            mp.side_effect = lambda base: base.endswith("31.98:8123")
+            mget.return_value.json.return_value = []
+            mget.return_value.raise_for_status = lambda: None
+            result = home_tools.get_ha_devices()
+        called_url = mget.call_args[0][0]
+        self.assertTrue(called_url.startswith("http://198.18.31.0:8123"),
+                        msg=called_url)
+        self.assertEqual(result, "当前没有发现可控设备。")
+
+    def test_healthy_cache_skips_probe_storm(self):
+        """健康缓存命中：不再逐候选探活（_probe_ha 每次业务调用恰一次）。"""
+        home_tools._HA_HEALTHY_URL = home_tools._HA_LAN_URL
+        with mock.patch.object(home_tools, "_probe_ha") as mp, \
+                mock.patch.object(home_tools.requests, "get") as mget:
+            mp.side_effect = lambda base: bool(base)
+            mget.return_value.json.return_value = []
+            mget.return_value.raise_for_status = lambda: None
+            home_tools.get_ha_devices()
+            home_tools.get_ha_devices()
+        self.assertEqual(mp.call_count, 2)
+
+    def test_both_down_honest_error(self):
+        """双通道全不通：诚实人话报错，绝不静默空串或假成功。"""
+        with mock.patch.object(home_tools, "_probe_ha", return_value=False):
+            result = home_tools.get_ha_devices()
+            self.assertIn("两条通道都不通", result)
+            ctrl = home_tools.control_ha_device("light.x", "turn_on")
+            self.assertIn("两条通道都不通", ctrl)
+
+    def test_unset_url_keeps_original_message(self):
+        """完全未配置 HA_URL：保留原未配置文案（探活直通形态）。"""
+        home_tools.HA_URL = ""
+        home_tools._HA_LAN_URL = ""
+        with mock.patch.object(home_tools, "_probe_ha", return_value=False):
+            result = home_tools.get_ha_devices()
+        self.assertTrue(result.startswith("\u274c 未配置 HA_URL"))
