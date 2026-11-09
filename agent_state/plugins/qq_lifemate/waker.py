@@ -778,6 +778,23 @@ def _wake_once_inner(now_dt):
                     print(f"🦊 [qq_lifemate] 表现力附加: {acts}")
             except Exception as e:
                 print(f"🦊 [qq_lifemate] 表现力编排异常（不影响文字）: {e}")
+        # [批66 #359 后半] 缺货补货（后台囤货，绝不发送打扰主人）：每次
+        # wake 周期至多补 1 张，qa 闸把关；节流=每日 3 张封顶（meta 计数）。
+        try:
+            import express as _ex
+            _done = int(meta_get(db, "replenish_date") or "")
+            _today = now_dt.strftime("%Y%m%d")
+            _count = int(meta_get(db, "replenish_count") or "0")
+            if _done == _today and _count >= 3:
+                pass   # 今日额度用完
+            else:
+                if _ex.replenish_thin_stock():
+                    if _done != _today:
+                        _count = 0
+                    meta_set(db, "replenish_date", _today)
+                    meta_set(db, "replenish_count", str(_count + 1))
+        except Exception as _rep_e:
+            print(f"🦊 [qq_lifemate] 补货编排异常（静默）: {_rep_e}")
         db.execute("INSERT INTO chat_log(role, content, ts, kind) "
                    "VALUES(?,?,?,?)",
                    ("assistant", text, now_str(), "proactive_wake"))

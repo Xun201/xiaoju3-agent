@@ -464,6 +464,35 @@ STICKER_MOOD = {
 }
 
 
+# [批66 #359 后半 2026-11-10] 缺货 mood 自动囤货种子词：图库某 mood 目录
+# 低于 THIN_STOCK 阈值时，send_api_sticker 用对应种子词主动搜图并沉淀到
+# cache/<mood>/（stash 链既有，URL md5 去重）——neutral 此前仅 1 张、miss
+# 7 张，同一情绪永远发同一张（裸露重复）。种子词=中性/想念向常用搜索词，
+# 搜图结果经 send_api_sticker 既有 qa 闸后才入池，无把握极性不映射的原则
+# 不变（这里只补"已有 mood 的库存深度"，不开新 mood 分类）。
+THIN_STOCK = 5
+MOOD_SEED_KEYWORDS = {
+    "neutral": ["无口", "面无表情", "淡定", "猫猫"],
+    "miss": ["想你", "贴贴", "抱抱", "蹭蹭"],
+    "sleepy": ["困了", "打瞌睡", "睡觉"],
+}
+
+
+def thin_stock_moods():
+    """返回库存低于阈值的 mood 列表（user+cache 两层合计计数）。"""
+    root = sticker_root()
+    out = []
+    for mood in MOOD_SEED_KEYWORDS:
+        n = 0
+        for tier in STICKER_TIERS:
+            d = os.path.join(root, tier, mood)
+            if os.path.isdir(d):
+                n += len(_list_images(d))
+        if n < THIN_STOCK:
+            out.append(mood)
+    return out
+
+
 def sticker_mood(keyword=None, text=None):
     """表情链唯一 mood 判定入口（2026-10-31）：模型标注词优先（明示
     情绪），标注词无映射再测正文情绪；均无=返回 None（调用方宁可不发）。
@@ -561,6 +590,36 @@ def _download_temp(url):
         return path
     except Exception:
         return None
+
+
+def replenish_thin_stock():
+    """[批66 #359 后半] 缺货 mood 自动囤货（每 wake 周期至多 1 张/次调用，
+    qa 闸把关）：随机挑一个缺货 mood → 种子词搜图 → 质检通过只沉淀不发送
+    （补库存是后台动作，绝不打扰主人对话）。返回补货 mood 或 None。"""
+    moods = thin_stock_moods()
+    if not moods:
+        return None
+    mood = random.choice(moods)
+    keyword = random.choice(MOOD_SEED_KEYWORDS[mood])
+    url = search_sticker(keyword)
+    if not url:
+        return None
+    tmp = _download_temp(url)
+    if tmp is None:
+        return None
+    try:
+        score, _reason = qa_score(tmp)
+        if score >= QA_THRESHOLD:
+            stash_sticker(url, mood, tier="cache")
+            print(f"🦊 [express] 缺货补货: {mood} ← 「{keyword}」"
+                  f"（质检 {score} 分）")
+            return mood
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return None
 
 
 def send_api_sticker(keyword, mood=None):
