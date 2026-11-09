@@ -183,3 +183,26 @@
   136209332B 归位交付中心，与首跑包同为 2.5.3.12 功能同源）——05:49
   事故场景不复现，根治闭合。此复跑包覆盖交付目录同名安装包（exe SHA
   随构建时间戳漂移属预期，版本/功能同源）。
+
+
+## 十、批67：子智能体编队首战 + #359 全案收口（2026-11-10 06:4x-07:1x）
+
+- **解锁实录（老板令「砸锁」）**：ds-bot/src/host/tools.js 双处补丁
+  （L25 掩蔽组移除 DELEGATION_TOOLS + L1039 guard 拒绝改放行），备份
+  tools.js.bak-20261110-0645，node --check 过，重启后 spawn_teammate
+  实测通——Team Lead 形态可按需分裂子智能体。官方 Agent Teams 包
+  （dsh-experimental-agent-team-profile 0.2.2-rc.1）先行安装就位。
+- **编队首战三线并行**：
+  - sticker-tester：#359 补货引擎 11 条锚全绿（47+142 只增不减），
+    mock 纪律+焚件路径覆盖到位；docstring 表述差异裁定=并入顺手件。
+  - todo-auditor：113 pending 分层战报（字节级快照+ro 模式零接触生产
+    库）；增值发现 effective_priority 全线失真 94/113、#299/#357 疑似
+    滞后结账、P5 #350 垃圾条目。
+  - ntfy-researcher：#370 方案草案（8 来源查证/latin-1 header 块实抓/
+    fire-and-forget 挂接点/约 1 工作日），探针 hard_delete 真删，
+    待三文档确认后动工。
+- **#359 全案收口**：后半=表情包缺货自动囤货引擎（THIN_STOCK=5+种子
+  词+qa 闸+waker 日限 3 张节流）commit **217594d** 已推。图库导入链
+  （install_sticker_pack.py）现成，素材来源待老板给包（素材过目铁律）。
+- **新开工**：tunnel-bundler 子智能体推 #373（隧道三件套随包分发，
+  机箱铁律直系+#368 前置）。

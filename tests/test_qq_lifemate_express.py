@@ -424,6 +424,180 @@ class MoodPolarityAlignmentTests(unittest.TestCase):
         self.assertEqual(express.clean_for_tts("小橘想你呀表情:忙"), "小橘想你呀")
 
 
+class ThinStockReplenishTests(unittest.TestCase):
+    """[批66 #359 后半] 缺货自动囤货引擎锚（THIN_STOCK=5 / user+cache 两层
+    合计 / qa 闸只囤不发）。网络链全 mock（search_sticker/_download_temp/
+    qa_score/stash_sticker 绝不真调 API/真下载）；图库用 tempfile 假
+    sticker_root，不触真实 stickers/ 数据。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="lm_thin_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _mk(self, tier, mood, n):
+        """造 n 张假图（1 字节 .png，在 _list_images 扩展名口径内）。"""
+        d = os.path.join(self.tmp, tier, mood)
+        os.makedirs(d, exist_ok=True)
+        for i in range(n):
+            with open(os.path.join(d, f"img{i}.png"), "wb") as f:
+                f.write(b"x")
+
+    def _fake_random(self):
+        """受控 random：choice 恒取序列首元素（补货 mood 与种子词均确定）。"""
+        import types
+        return types.SimpleNamespace(choice=lambda seq: seq[0])
+
+    # ---------- thin_stock_moods：阈值判定 ----------
+
+    def test_thin_stock_threshold_constant(self):
+        """拍板锚：THIN_STOCK=5；种子 mood 三类（neutral/miss/sleepy）。"""
+        self.assertEqual(express.THIN_STOCK, 5)
+        self.assertEqual(tuple(express.MOOD_SEED_KEYWORDS),
+                         ("neutral", "miss", "sleepy"))
+
+    def test_thin_stock_user_cache_merged(self):
+        """user+cache 两层合计：cache 1 张=缺；再补 user 1 张合计 2 仍缺。
+        顺序不在契约内（assertCountEqual 防脆断）。"""
+        self._mk("cache", "neutral", 1)
+        with patch.object(express, "sticker_root", return_value=self.tmp):
+            self.assertCountEqual(express.thin_stock_moods(),
+                                  ["neutral", "miss", "sleepy"])
+        self._mk("user", "neutral", 1)
+        with patch.object(express, "sticker_root", return_value=self.tmp):
+            self.assertIn("neutral", express.thin_stock_moods())
+
+    def test_thin_stock_at_threshold_not_thin(self):
+        """边界：两层合计恰=THIN_STOCK → 不缺货（n < 阈值才算缺）。"""
+        self._mk("user", "neutral", 4)
+        self._mk("cache", "neutral", 1)
+        with patch.object(express, "sticker_root", return_value=self.tmp):
+            self.assertNotIn("neutral", express.thin_stock_moods())
+
+    def test_thin_stock_base_tier_counts_into_pool(self):
+        """base 轨计入库存（锚实际行为：实现按 STICKER_TIERS 全三层合计，
+        与函数 docstring『user+cache 两层』表述不一致——已上报 lead 裁定；
+        实现与 pick_sticker 发送池同口径（全三层），功能自洽，且生产
+        stickers/ 只有 user/ 层，无实际影响）。base 9 张计入 → 9+1+1=11
+        ≥5 不缺货（若 base 不计则 2<5 应缺货）。"""
+        self._mk("base", "neutral", 9)
+        self._mk("user", "neutral", 1)
+        self._mk("cache", "neutral", 1)
+        with patch.object(express, "sticker_root", return_value=self.tmp):
+            self.assertNotIn("neutral", express.thin_stock_moods())
+
+    def test_thin_stock_counts_images_only(self):
+        """图库口径：非图片扩展不计库存（4 图+1 杂物=仍缺货）。"""
+        self._mk("cache", "neutral", 4)
+        with open(os.path.join(self.tmp, "cache", "neutral", "note.txt"),
+                  "wb") as f:
+            f.write(b"x")
+        with patch.object(express, "sticker_root", return_value=self.tmp):
+            self.assertIn("neutral", express.thin_stock_moods())
+
+    # ---------- replenish_thin_stock：全链 ----------
+
+    def test_replenish_qa_pass_stashes_right_mood(self):
+        """qa 过（≥7）：种子词搜图→stash 进 cache/<mood>（tier=cache），
+        返回补货 mood；只囤货绝不发送（send_cq 零触）。"""
+        self._mk("cache", "neutral", 1)
+        with patch.object(express, "sticker_root", return_value=self.tmp), \
+             patch.object(express, "random", self._fake_random()), \
+             patch.object(express, "search_sticker",
+                          return_value="https://gtimg.com/repl.jpg") as se, \
+             patch.object(express, "_download_temp", return_value="t.img"), \
+             patch.object(express, "qa_score", return_value=(8, "可爱清晰")), \
+             patch.object(express, "stash_sticker") as st, \
+             patch.object(express, "send_cq") as cq:
+            mood = express.replenish_thin_stock()
+        self.assertEqual(mood, "neutral")
+        self.assertIn(se.call_args[0][0],
+                      express.MOOD_SEED_KEYWORDS["neutral"])   # 种子词搜图
+        st.assert_called_once_with("https://gtimg.com/repl.jpg", "neutral",
+                                   tier="cache")
+        cq.assert_not_called()
+
+    def test_replenish_qa_fail_no_stash(self):
+        """qa 不过（<7）：不沉淀不发送，返回 None（宁缺毋滥）。"""
+        self._mk("cache", "miss", 4)
+        with patch.object(express, "sticker_root", return_value=self.tmp), \
+             patch.object(express, "random", self._fake_random()), \
+             patch.object(express, "search_sticker",
+                          return_value="https://gtimg.com/bad.jpg"), \
+             patch.object(express, "_download_temp", return_value="t.img"), \
+             patch.object(express, "qa_score", return_value=(3, "古早包浆")), \
+             patch.object(express, "stash_sticker") as st, \
+             patch.object(express, "send_cq") as cq:
+            self.assertIsNone(express.replenish_thin_stock())
+        st.assert_not_called()
+        cq.assert_not_called()
+
+    def test_replenish_search_down_returns_none(self):
+        """双源挂（search_sticker=None）：放弃返回 None，不下载不沉淀。"""
+        self._mk("cache", "neutral", 1)
+        with patch.object(express, "sticker_root", return_value=self.tmp), \
+             patch.object(express, "random", self._fake_random()), \
+             patch.object(express, "search_sticker", return_value=None), \
+             patch.object(express, "_download_temp") as dl, \
+             patch.object(express, "stash_sticker") as st:
+            self.assertIsNone(express.replenish_thin_stock())
+        dl.assert_not_called()
+        st.assert_not_called()
+
+    def test_replenish_download_fail_returns_none(self):
+        """临时件下载挂（None）：不打质检不沉淀，返回 None。"""
+        self._mk("cache", "neutral", 1)
+        with patch.object(express, "sticker_root", return_value=self.tmp), \
+             patch.object(express, "random", self._fake_random()), \
+             patch.object(express, "search_sticker",
+                          return_value="https://gtimg.com/x.jpg"), \
+             patch.object(express, "_download_temp", return_value=None), \
+             patch.object(express, "qa_score") as qa, \
+             patch.object(express, "stash_sticker") as st:
+            self.assertIsNone(express.replenish_thin_stock())
+        qa.assert_not_called()
+        st.assert_not_called()
+
+    def test_replenish_full_stock_no_action(self):
+        """三 mood 全满仓（各=THIN_STOCK）：零搜图零下载零沉淀，返回 None。"""
+        for m in express.MOOD_SEED_KEYWORDS:
+            self._mk("cache", m, express.THIN_STOCK)
+        with patch.object(express, "sticker_root", return_value=self.tmp), \
+             patch.object(express, "search_sticker") as se, \
+             patch.object(express, "_download_temp") as dl, \
+             patch.object(express, "stash_sticker") as st:
+            self.assertIsNone(express.replenish_thin_stock())
+        se.assert_not_called()
+        dl.assert_not_called()
+        st.assert_not_called()
+
+    def test_replenish_tmp_cleaned_up(self):
+        """质检临时件发完即焚：qa 过/不过两路 finally 均不残留。"""
+        self._mk("cache", "neutral", 1)
+        probe = os.path.join(self.tmp, "qa_probe.img")
+        with open(probe, "wb") as f:
+            f.write(b"x")
+        with patch.object(express, "sticker_root", return_value=self.tmp), \
+             patch.object(express, "random", self._fake_random()), \
+             patch.object(express, "search_sticker",
+                          return_value="https://gtimg.com/x.jpg"), \
+             patch.object(express, "_download_temp", return_value=probe), \
+             patch.object(express, "qa_score", return_value=(8, "ok")), \
+             patch.object(express, "stash_sticker"):
+            express.replenish_thin_stock()
+        self.assertFalse(os.path.exists(probe))          # 过检路焚件
+        with open(probe, "wb") as f:
+            f.write(b"x")
+        with patch.object(express, "sticker_root", return_value=self.tmp), \
+             patch.object(express, "random", self._fake_random()), \
+             patch.object(express, "search_sticker",
+                          return_value="https://gtimg.com/x.jpg"), \
+             patch.object(express, "_download_temp", return_value=probe), \
+             patch.object(express, "qa_score", return_value=(3, "bad")), \
+             patch.object(express, "stash_sticker"):
+            express.replenish_thin_stock()
+        self.assertFalse(os.path.exists(probe))          # 不过检路也焚件
+
+
 if __name__ == "__main__":
     unittest.main()
 
