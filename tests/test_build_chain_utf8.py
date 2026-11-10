@@ -48,14 +48,16 @@ class BuildChainUtf8Guard(unittest.TestCase):
         self.assertRegex(m.group(1), r"^\d+\.\d+\.\d+(?:\.\d+)?$")
         self.assertEqual(proc.returncode, 0)
 
-    def test_version_single_source_still_25312(self):
-        """版本单一事实源现值 2.5.3.12（本批发布值，防误回退）。"""
+    def test_version_single_source_format(self):
+        """版本单一事实源形态锚（2026-11-10 秘书审计：不再硬编码具体版本——
+        校验常量存在且符合四级语义化版本格式，动版本不再必红；防回退语义
+        由 install_gate --expect 与打包闸承担）。"""
         with open(os.path.join(PROJECT_ROOT, "xiaoju3.py"),
                   encoding="utf-8") as f:
             src = f.read()
         m = re.search(r'XIAOJU3_VERSION\s*=\s*"([^"]+)"', src)
-        self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), "2.5.3.12")
+        self.assertIsNotNone(m, "XIAOJU3_VERSION 常量缺失（版本单一事实源被破坏）")
+        self.assertRegex(m.group(1), r"^\d+\.\d+\.\d+(?:\.\d+)?$")
 
 
 if __name__ == "__main__":

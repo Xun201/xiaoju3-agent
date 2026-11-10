@@ -16,6 +16,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+def _bash_script_arg(bash: str, path: Path) -> str:
+    """2026-11-10 存量红根治（假红≠真语法错）：system32/bash.EXE 是 WSL
+    入口，Windows 路径 F:/... 对它是 Linux 路径必 127。WSL bash 用 wslpath
+    转换后传 Linux 路径；Git-bash 等原生 bash 直接用 Windows 路径。
+    （模块级：三类测试共用）"""
+    arg = str(path)
+    probe = subprocess.run([bash, "-c", "uname -r"], capture_output=True, text=True)
+    if "microsoft" in (probe.stdout or "").lower() or "WSL" in (probe.stdout or ""):
+        conv = subprocess.run(
+            [bash, "-c", f"wslpath -a {path.as_posix()}"],
+            capture_output=True, text=True,
+        )
+        if conv.returncode == 0 and conv.stdout.strip():
+            arg = conv.stdout.strip()
+    return arg
+
+
 SCRIPTS = [
     "start.sh",
     "secure_start.sh",
@@ -47,7 +64,7 @@ class TestScriptBasics(unittest.TestCase):
         for name in SCRIPTS:
             with self.subTest(script=name):
                 result = subprocess.run(
-                    [bash, "-n", (ROOT / name).as_posix()],
+                    [bash, "-n", _bash_script_arg(bash, ROOT / name)],
                     capture_output=True,
                 )
                 stderr = result.stderr.decode("utf-8", "replace")
@@ -286,7 +303,7 @@ class TestInstaller(unittest.TestCase):
         if not bash:
             self.skipTest("环境中没有 bash，跳过 bash -n 语法检查")
         result = subprocess.run(
-            [bash, "-n", (ROOT / "install.sh").as_posix()],
+            [bash, "-n", _bash_script_arg(bash, ROOT / "install.sh")],
             capture_output=True,
         )
         stderr = result.stderr.decode("utf-8", "replace")
@@ -436,18 +453,28 @@ def _build_fake_project(root):
 
 
 def _run_installer(root, stub_dir, *args):
-    """在假项目根运行 install.sh（PATH 前插 python3 桩，环境变量自动随子进程结束还原）。"""
+    """在假项目根运行 install.sh（python3 桩经 PATH 前插接管，全部离线）。
+
+    2026-11-10 存量红根治（三类假红同一根因）：system32/bash.EXE=WSL 入口
+    ——①Windows 路径直传必 127（wslpath 转 Linux）；②Windows env.PATH 传入
+    WSL 起手被重建，前插桩目录无效→真 python3+真 pip 撞 PyPI。终解=
+    bash -c 内联 export PATH 前缀 + 全 Linux 路径执行。"""
     bash = shutil.which("bash")
-    env = os.environ.copy()
-    env["PATH"] = str(stub_dir) + os.pathsep + env["PATH"]
-    env["FAKE_PY_LOG"] = str(root / "pystub.log")
+    stub_lin = _bash_script_arg(bash, stub_dir)
+    root_lin = _bash_script_arg(bash, root)
+    script_lin = _bash_script_arg(bash, root / "install.sh")
+    args_lin = " ".join(args)
+    inner = (
+        f'export PATH="{stub_lin}:$PATH"; '
+        f'export FAKE_PY_LOG="{root_lin}/pystub.log"; '
+        f'cd "{root_lin}" && bash "{script_lin}" {args_lin}'
+    )
     return subprocess.run(
-        [bash, (root / "install.sh").as_posix(), *args],
-        cwd=str(root),
-        env=env,
+        [bash, "-c", inner],
         capture_output=True,
         timeout=120,
     )
+
 
 
 class TestInstallerFunctional(unittest.TestCase):
