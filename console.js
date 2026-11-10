@@ -2605,6 +2605,19 @@ var qrcode = function() {
                         input = window.__XJ3_API_BASE + input;
                     }
                 } catch (e) { /* 前缀失败按原请求发出 */ }
+                // [R2-1 本机会话令牌] 服务端只在回环页面注入该常量；LAN 访客
+                // 页面没有它，也就带不出令牌。敏感端点（历史/拍板/派活/熔断）
+                // 缺令牌一律 403，挡住本机随手脚本与跨用户进程。
+                try {
+                    if (window.__XJ3_LOCAL_TOKEN) {
+                        init = init || {};
+                        var _h = new Headers(init.headers || {});
+                        if (!_h.has('X-XJ3-Local-Token')) {
+                            _h.set('X-XJ3-Local-Token', window.__XJ3_LOCAL_TOKEN);
+                        }
+                        init.headers = _h;
+                    }
+                } catch (e) { /* 令牌注入失败按原请求发出（服务端会 403） */ }
                 return origFetch(input, init);
             };
         }

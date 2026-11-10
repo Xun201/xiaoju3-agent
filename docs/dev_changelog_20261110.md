@@ -242,3 +242,80 @@
 - **待拍板**：master_secret 安全分发渠道（方案：a.安装器向导粘贴 secret+本地生成
   secret.key；b.首启引导用户经仪表盘扫码配对签发设备 token 免 master_secret；
   c.加密附件定向分发不入公开 Release——已列战报呈队长）。
+
+## 批：effective_priority 治理最小集（2026-11-10 08:00-08:20，todo-auditor 治理线）
+
+- **背景**：待办库战报红旗①→根因分析（106/113 pending eff 列污染：94+ 假升档 P0 死水区 + 直写脚本同档签名）→ 修复设计稿 8 条。老板拍板最小集：②修#274 + ①重置基线（热改授权）+ ⑤backlog 打 pin；③⑥暂缓、④⑦⑧不做。全权授权，热改不停车。
+- **改动**（commit 12a8269，3 文件 +101-5）：
+  1. plugins/todo_extractor.py：+AGING_BLOCK_HINT_RE 词表（24 词条单源：赛后/比赛后/远期/观望/backlog/挂账/等拍板/等到货/等窗口/三块完成等）；build_aging_prompt 加硬性规则5「外部阻塞/纯挂账不升档」；PRIORITY_CRITERIA 单源不动（提炼链零影响）。
+  2. plugins/todo_aging.py：+_blocked_by_hint 代码闸（content+note 前 400 字扫词表），位于 pin 豁免后、满 N 天前；docstring 同步。误伤方向=漏升（保持原档可手动改），安全侧设计。
+  3. tests/test_todo_aging.py：+3 锚（闸拒绝含 note 单独命中/「等待」负例不误伤/规则5+词表同源防漂移）。
+- **测试**：test_todo_aging 10/10 绿（7 旧+3 新）；定向回归 test_todo_aging+test_todo_extractor+test_todo_text+test_todos_db+test_todo_note 70 绿。
+- **数据层动作**（生产库，老板授权）：①热改重置——106 行污染 eff 先落 JSON 回滚锚（.scratch/eff_polluted_103_20261110.json）+ 整库热备份（todos.db.bak-20261110-effreset）→ UPDATE 113 行 pending eff=NULL → 清零验证（P0 桶 94→4 回归真实口径，done 行 17 条痕迹保留）；⑤41 条挂账条走 set_todo_pin 合法 API 打 pin（脚本进程内 env 显式指生产库，防 dev 分叉库误伤——设计稿⑦预警当场实锤一次：不设 env 时 state_manager 缺省落 long_term.db）。
+- **验证**：dry-run 三连——A 副本激进 mock（113 条全推 P0 最坏情况）闸零泄漏；B 副本重放重置+联合验证 pin/词表/递补全 0 泄漏；C 真实云端跑生产老化链（AI 新 prompt 下建议 25 条活跃条 P2→P1 全部合法过闸，P1 桶 9 条零推 P0，递补仅 1 组 P5→P4 真空档，闸违规 0）。终态：pending eff 非空 26（全部=C 轮真实老化痕迹）、P0 桶 4、aging_last_date 自然回归 2026-11-10。
+- **完结**：#274 走 complete_todo API 完结（done_at=2026-11-10）；事件日志 2 条（bug_fix started/success）落 agent_events.jsonl。
+- **备份/回滚**：代码 .bak-20261110-080312-eff274 ×3；数据 bak-20261110-effreset 整库 + 106 行 JSON 锚。
+- **没做**（拍板范围外）：③递补封顶 P2、⑥失效告警、④直写规范+硬闸、⑦dev 单库化（dry-run 中已实锤分叉风险，等后续批次）、⑧结账搭车件；#251/#266/#270/#299/#329/#330/#351 等 P2 活跃修复项未 pin（闸管即可，不钉死）。
+
+## 十二、批69：#373 secret 渠道拍板落地——Windows 凭据管理器存储通道（2026-11-10 07:5x-09:0x，secret-vault 团队成员）
+
+- **拍板**：老板定案 #373 secret 渠道=Windows Credential Manager（安全第一绝不明文存储）；机箱原则零新依赖（不引入 keyring）。指令经 lead 派发给团队成员 secret-vault 执行。
+- **侦察**（改前定形态）：tunnel-bundler 批68 落的三级解析 resolve_master_secret_path（commit 7b72d0b）返回**路径**；实际读取形态=read_master_secret_file(path)（64hex→bytes，ValueError 口径；任务书所写 _load_master_secret 并不存在）；3 调用点（隧道 _build_config/dashboard _m4_secret/api_relay_pairing）全是「resolve→read」两步 → 最小改动方案=vault 命中时 resolve 返回 vault:// 令牌、读取函数内分支，3 调用点零改动。
+- **改动**（6 文件，新增 3 + 修改 3）：
+  1. secret_vault.py（新）：ctypes 直调 advapi32 CredWriteW/CredReadW/CredDeleteW（WINFUNCTYPE 原型 + use_last_error），General 类型、凭据名 xiaoju3/relay/master_secret、Persist=LOCAL_MACHINE；secret 落 32B Blob（绝不进 UserName/Comment 文本字段）；VaultError⊂ValueError（调用方既有口径零改动）；读后 CredFree 必调；失败带 Win32 原码人话报错绝不瞎兜底；has_credential 探测函数绝不抛。
+  2. tunnel_client.py：解析链插凭据管理器级成四级（显式配置 > 凭据管理器 > 随包 > 开发仓库）——命中返回 vault:// 令牌；read_master_secret_file 加令牌分支（VaultError→ValueError 转译口径人话）；运行时开关 XIAOJU3_TUNNEL_SECRET_VAULT（缺省开，空串/"0"=关）；SECRET_VAULT_SCHEME 进 __all__；探测失败=该级未命中降文件链，绝不抛。
+  3. scripts/relay_secret_vault.py（新）：set/get/delete 三动作 CLI；set 走 getpass 隐读 stdin（secret 绝不进命令行历史）；get 只报在位+长度+SHA256 指纹前 16 位（secret 绝不回显不落文件）；delete 删不存在=VaultError 透传。
+  4. tests/test_secret_vault.py（新，30 锚）：W1-W3 写入参数/失败/校验、R1-R5 读取返回/1168 人话/错码/Blob 损坏/非 Windows、D1-D3 删除参数/漂移报错/探测、V1a-V1f 解析链四级插入点+开关+异常降级、V2-V4 读取接线/_build_config 全链集成/语句形态防回退、C1-C4 CLI 四动作、X1-X3 conftest 隔离层/spec 收录/环境态锚。
+  5. tests/conftest.py：+第 7 层 autouse 隔离层 _isolate_secret_vault（测试态全局硬置 XIAOJU3_TUNNEL_SECRET_VAULT=""——真机已灌真凭据也不许 hermetic 测试命中真库，append-only 合并纪律遵守）。
+  6. xiaoju3.spec：hiddenimports 显式列 secret_vault（tunnel_client 函数内延迟 import 对 PyInstaller 静态分析不可见，动态引用铁律同源）。
+- **mock 形态教训**：ctypes 函数指针的 byref 出参无法用 MagicMock 写回（首版 8 败同根）——改用 WINFUNCTYPE 真回调+FakeDLL 整体替换 _advapi32（真 marshalling、ppcred[0]=pointer(cred) 真指针写穿，探针预验证）；锚到的是真实调用参数与真实返回形态，杜绝假绿。
+- **测试真抓到 2 个实弹 bug（修真实逻辑非迁就测试）**：①write_secret 成功路径漏 return True（隐式 None）；②VaultError 首版继承 Exception 未兑现「⊂ValueError」承诺——均已修，30/30 绿。
+- **测试**：python -m pytest tests/test_secret_vault.py tests/test_tunnel_bundling.py tests/test_tunnel_client.py -q → **66 passed**（30 新+36 既有零破坏）；test_env_isolation 4 passed（conftest 波及面安全）；py_compile 五文件全过；CLI 无参冒烟 exit 2 打印用法。
+- **纪律**：改前备份 tunnel_client.py.bak-20261110-083449；测试全程 mock ctypes 层绝不真读写本机凭据管理器（FakeCredAPI 假 DLL）；secret 测试值=22*32 假 hex 非真钥；conftest 修改走读原文 append-only。
+- **没做**：①生产机真灌凭据+真机隧道联调（需管理员手工灌钥：python scripts/relay_secret_vault.py set——涉及真 secret，属人工物理动作）；②xiaoju3.iss 安装器无需改动（secret 渠道=凭据管理器后，随包文件链只是兜底，cert 随包段不受影响）；③git commit 未做（提交纪律：一次只推一件事，待 lead 汇总统一提交或单独指令）。
+- **备份/回滚**：tunnel_client.py.bak-20261110-083449（41435B）；其余改动文件均新增或本批自建，直接还原即回滚。
+
+
+## 十三、批70 / 批70续：全链路体检三线审计锚 + F1 中风险根治（2026-11-10 10:3x-11:5x，audit-auth 编队交付）
+
+【真实发生时间】以 git log 实抓为准：批70=`b639102` 2026-11-10 10:39，批70续=`bfafede` 2026-11-10 11:53（本段补写于 13:3x，doc-scribe 文档补齐批73，双时间戳合规）。
+
+- **批70（`b639102`）全链路体检三线审计锚入库**（audit 编队交付）：m27 补 8 锚（LAN 访客×四端点矩阵 5 + 伪造身份头攻击面 3，**F1 中风险 LAN 直连伪造默认 creator ID 越权实锤入档**）+ f5 补 5 条边缘锚（损坏JSON/读被拒/双挂载幂等/桥缺席/字段门控）；基线锚只增不减，合并终验 204 passed。
+- **批70续（`bfafede`）F1 中风险根治（老板拍板拔根）**：
+  - **根因**：`_lan_auth_guard` LAN 分支曾消费明文 `XIAOJU3_CREATOR_ID` Header 作为凭证 fallback——CREATOR_ID 默认值 ID-000001 静态可猜（.env.example 公开样例值），LAN 内任何人发同名头即越权 creator。
+  - **修法**：LAN 分支整体摘除明文凭证 fallback → `resolve_internal("")` 黑洞 fail-closed（xiaoju3_dashboard.py L310-319 修复注释在案）；查证全仓**零合法发送方**（console.js/mobile_app.js 零引用，l0_agent 只发 X-Auth，手机走四头 HMAC 通道，回环走 elif 恒 creator）——纯攻击面通道；合法 creator-over-LAN 仍走四头 HMAC 签名分支，零改动。
+  - **顺手修**：批69 NTFY 4 键漏同步 ENV_WRITE_ALLOWLIST 存量漂移（xiaoju3.py 白名单 + XIAOJU3_NTFY_ENABLED/BASE_URL/TOPIC/TOKEN 四键，与 test_allowlist_matches_env_example 防漂移锚对齐）。
+  - **验证**：审计探针实弹复验——LAN 码门内伪造 creator ID → guest（黑洞生效）；m27 新增 6 锚（默认值打不穿/读面不泄露/写面 403/四头对照未焊死/回环语义零变化/语句形态防回退）；身份/鉴权面 254 passed + 全仓 3863 passed（4 失败=已知环境假红）；audit-auth 编队交付、lead 实弹独立复验。
+
+
+## 十四、批71：v2.5.3.13 版本源递增上产（2026-11-10 13:01，`44e6863`）
+
+- **拍板**：老板批准上产——F1 根治+NTFY 键同步修复进生产包。
+- **版本链**：xiaoju3.py `XIAOJU3_VERSION` 2.5.3.12→**2.5.3.13**（单一事实源，L254 实抓）。
+- **安装归位**：交付中心\安装包\电脑\正式版\xiaoju3-2.5.3.13-setup.exe（136232548B，12:58:32 实抓）；install_gate PASS 全机唯一（提交信息口径）。
+- 命名纪律批72 随后覆盖版本展示面（见下），本批版本功能面不变。
+
+
+## 十五、批72：队长最终命名纪律落地（2026-11-10 13:29，`b628a31`）
+
+- **纪律内容**：版本展示统一「**小橘3号 v[版本]**」（PC）/「**小橘3号手机端 v[版本]**」（手机），**严禁拼接词后缀**。
+- **改动三处**：①console.js 关于卡版本行改写（L7604 `ver.textContent = verText ? ('小橘3号 v' + verText) : '小橘3号 v1.0.4'`，实抓）；②mobile_app.js APP_VERSION 常量+暗门匹配串改写（实抓 `var APP_VERSION = '小橘3号手机端 v1.0.1.5'`）+ build_apk.py `_sync_front_version` 改写规则同步；③三源（root/www/assets）同步 SHA 一致。
+- **锚随纪律演进**：三条版本锚随纪律演进（锚语义不变，字面量跟随）；版本面回归 114 passed + node --check PASS。
+- **文档补齐（本批73，doc-scribe 当值）**：共享记忆库第三节刷至 2.5.3.13 现状 + VERSIONS.md 头表/2.5.3.13 变更记录行补齐 + 本日志批70-72 三段补写。
+
+## 十六、批73：M5-1 退避白名单+三层预算+预砍降级（2026-11-10 16:2x-17:2x，audit-auth 编队交付 t8）
+
+【真实发生时间】2026-11-10 16:28-17:2x（随批次工作实时写入，无补写时滞）
+
+- **拍板**：三文档重制版 v1 获老板全票通过（代码停工解除），M5 第一刀=退避白名单+三层预算（架构 3.4a/3.6/8.2①），audit-auth 编队领 t8 施工。
+- **①事件分类表（架构 3.4a 实现约束落地）**：ntfy_push.py 新增 EVENT_CLASSES 四类映射——care（闲聊/关怀/重复确认，✅可退避）/reminder（轻提醒，✅）/alert（熔断/失败/安全告警，❌永不退避）/receipt（老板交办回执，❌必达）；判定只读 class 不读内容；未登记事件=care（防「全标高优」退化）；body 新增 class 字段随体下发。t9 已追加的 hitl_confirm/hitl_timeout 按 M5-2 口径归 alert（不占预算）。
+- **②响应率自适应退避（waker.py）**：esponse_rate()（近 5 次推送回应率，meta wake_resp_log 滚动窗落账，账本损坏 fail-open=1.0）+ daptive_backoff_hours()（<20% ×2、<50% ×1.5、≥50% ×1）；既有 1d→2d→4d 指数链保留作 96h 封顶；should_wake 新增 db 可选参数，db=None 时旧语义逐字节一致（既有锚零回退）。
+- **③学习静默窗（waker.py）**：learned_quiet_window()——todos.created_at 本地小时直方图找连续低活跃区间，活跃首末各外扩 2h；样本 <3 天/库损坏/全天活跃=回落固定 23-8（绝不瞎学）；in_learned_quiet_hour 消费学习窗。
+- **④专注期禁推（proactive.py）**：user_busy 占位升级真判定——控制台 history_console.json 近 FOCUS_WINDOW_MIN=15 分钟活跃=禁推；文件缺失 fail-open=False。
+- **⑤三层预算+人话回执（ntfy_push.py）**：日预算 240（<250 ntfy.sh 免费限额留 10 缓冲）+小时预算 30+队列 32；alert/receipt 不占预算（必达红线）；care/reminder 耗尽→审计 
+tfy_budget/exhausted 人话回执。
+- **⑥预砍功能降级（mobile_app.js）**：快捷指令面板撤「帮我选股」「掷骰子」chips（低频娱乐类撤一级入口），保留记个待办/系统自检两高频项；面板加语音可达人话提示（链路未删零功能损失）；sync_front_version 三源 SHA 对齐。
+- **锚**：新建 tests/test_m51_backoff_budget.py 23 锚（A 响应率 9+B 静默窗 5+C 专注窗 3+E 预砍 5+三源同步 1）；test_ntfy_push.py 只增不减 +12 锚（EVENT_CLASSES 表/未登记=care/class 随体/预算 5/WorkerTests body 契约随 class 字段演进）。
+- **验证**：后端受影响面 297 passed（m51+ntfy+lifemate 三文件+waker 三件+proactive+熔断+边界+复活前置）+ 移动/前端 267 passed 7 skipped + t9 hitl_token 21 passed + env/proactive/dashboard 238 passed = 全绿零回归。
+- **没做**：小时代码 phone 侧真机目检（纯源码锚已断言）；「重复确认」类事件当前总线无对应事件源（表已登记，事件源 Phase 2 接）；不 commit（提交纪律归 lead）。
+- **备份/回滚**：waker.py.bak-20261110-170303、proactive.py.bak-20261110-170303、ntfy_push.py.bak-20261110-170303、mobile_app.js.bak-20261110-170303（四件，还原即回滚）。

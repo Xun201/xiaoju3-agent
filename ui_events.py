@@ -42,8 +42,17 @@ def publish(event_type, **payload):
     """广播事件到全部订阅者（无订阅者=静默丢弃零成本）。
 
     payload 自动附 ts（服务端时间戳）。满队列丢该订阅者本条（慢消费者
-    不拖累广播线程——转写结果可经 status 兜底查回，丢推送不丢数据）。"""
+    不拖累广播线程——转写结果可经 status 兜底查回，丢推送不丢数据）。
+
+    [R1-5 SSE 隔离，M5.5-P0b] origin 标记（可选）：调用方传
+    _origin="ID-xxx" 时，payload 附 origin 字段——dashboard /api/events
+    据此实现访客「只收自发起事件」过滤（无 origin=creator 域广播，
+    访客不可见）。_origin 以下划线约定为内部参数，不进事件正文以外的
+    消费面（payload 内统一叫 origin）。"""
     payload = dict(payload or {})
+    origin = payload.pop("_origin", None)
+    if origin:
+        payload["origin"] = str(origin)
     payload["type"] = event_type
     payload["ts"] = time.time()
     with _SUBS_LOCK:

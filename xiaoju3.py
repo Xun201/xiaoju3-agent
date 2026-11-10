@@ -192,6 +192,15 @@ def _load_env_file(path=None):
 
 _load_env_file()
 
+# [M5.5 R2-2，2026-11-10 秘书红队] 敏感项从 Windows 凭据管理器补齐：
+# .env 里只留 `KEY=` 占位，真实值存凭据库；消费方仍读 os.environ，零改动。
+# 凭据库不可用/无对应项时返回 missing/disabled，行为与迁移前完全一致。
+try:
+    import secret_loader as _secret_loader
+    _secret_loader.load_into_env()
+except Exception:
+    pass
+
 # ---------------------------------------------------------------------------
 # 统一配置（全部可被环境变量覆盖；默认值为中立值，不指向任何内网地址）
 # ---------------------------------------------------------------------------

@@ -234,3 +234,25 @@ def _isolate_secret_vault():
         yield
     finally:
         patcher.stop()
+
+
+# ---------------------------------------------------------------------------
+# 7. R2-1 本机会话令牌门：测试态默认关闭（M5.5，2026-11-10 秘书红队修复批）
+#    令牌门只对「回环 + 敏感端点」生效；既有 200+ 历史用例都从回环直发请求、
+#    不带令牌，默认关闭避免把安全门测试化。专用锚在 tests/test_m55_security.py
+#    （用 token_mode fixture 显式启用后再断言 403/200 两态）。
+# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _disable_local_token_gate():
+    try:
+        import xiaoju3_dashboard as _dash
+    except Exception:
+        yield
+        return
+    old = dict(_dash._LOCAL_TOKEN_CACHE)
+    _dash._LOCAL_TOKEN_CACHE.update({"tried": True, "token": None})
+    try:
+        yield
+    finally:
+        _dash._LOCAL_TOKEN_CACHE.clear()
+        _dash._LOCAL_TOKEN_CACHE.update(old)

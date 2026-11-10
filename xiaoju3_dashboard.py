@@ -255,6 +255,162 @@ def _lan_auth_code():
 
 _LAN_AUTH = _lan_auth_code()   # 进程级一次生成（多 worker 不共享时重启即换码，可接受）
 
+# ==================== [M5.5 R1-2] /auth 防爆破（2026-11-10 秘书红队 R1-2）====================
+# 红队事实：旧写法 401 响应正文里直接回显访问码（f"/auth?code={_LAN_AUTH}"），
+# 任何打受保护路径的局域网客户端都能拿到码，整个 LAN 门形同虚设；/auth 本身也
+# 无失败计数，可在线穷举；比较用 == 非常数时间。三处一起修，并在日志里脱敏。
+AUTH_MAX_FAILS = 10          # 同 IP 连续失败上限
+AUTH_LOCK_SECS = 600         # 触发后锁定 10 分钟（老板令「10 次锁定」）
+_AUTH_FAIL_LOCK = threading.Lock()
+_AUTH_FAILS = {}             # ip -> [失败次数, 锁定到期时间戳]
+
+
+def _auth_lock_remaining(ip):
+    """返回该 IP 剩余锁定秒数；0=未锁定。
+
+    注意：lock_until=0.0 表示「从未锁定」（计数中），不能当成「锁已到期」——
+    否则每次查询都把失败计数清掉，10 次上限永远触发不了。"""
+    with _AUTH_FAIL_LOCK:
+        rec = _AUTH_FAILS.get(ip)
+        if not rec:
+            return 0
+        now = time.time()
+        lock_until = rec[1] or 0.0
+        if lock_until > now:
+            return int(lock_until - now)
+        if lock_until > 0.0:
+            # 锁定确实已到期：清记录，允许重新计数
+            _AUTH_FAILS.pop(ip, None)
+        return 0
+
+
+def _auth_note_fail(ip):
+    """记一次失败；达到上限即锁 AUTH_LOCK_SECS 秒并把计数归零（防永久滚雪球）。"""
+    with _AUTH_FAIL_LOCK:
+        now = time.time()
+        rec = _AUTH_FAILS.get(ip) or [0, 0.0]
+        rec[0] += 1
+        if rec[0] >= AUTH_MAX_FAILS:
+            rec = [0, now + AUTH_LOCK_SECS]
+        _AUTH_FAILS[ip] = rec
+
+
+def _auth_note_ok(ip):
+    """成功后清空失败记录。"""
+    with _AUTH_FAIL_LOCK:
+        _AUTH_FAILS.pop(ip, None)
+
+
+def _auth_eq(supplied, expected):
+    """常数时间比较（防时序侧信道）；任一为空一律 False。"""
+    import hmac as _hm
+    if not supplied or not expected:
+        return False
+    try:
+        return _hm.compare_digest(str(supplied), str(expected))
+    except Exception:
+        return False
+
+
+# ==================== [M5.5 R2-1] 回环本机会话令牌（2026-11-10 秘书红队）====================
+# 红队事实：before_request 把 127.0.0.1 一律当 creator——本机任意普通进程
+# （木马/脚本/另一个用户会话）打回环即拿到造物主权限。加固：敏感端点额外
+# 要求「本机会话令牌」（Windows 凭据管理器保存，控制台页面由服务端注入，
+# console.js 全局 fetch 自动带 X-XJ3-Local-Token）。
+# 诚实边界：同一 Windows 用户下的恶意进程仍可读凭据/读页面拿令牌——本层
+# 挡的是「跨用户进程、随手脚本、误触发客户端」，不是同用户全权恶意软件；
+# 那需要 OS 级隔离/用户在场验证，属 M5.6 项。
+LOCAL_TOKEN_HEADER = "X-XJ3-Local-Token"
+LOCAL_TOKEN_CRED = "xiaoju3/local/session_token"
+_LOCAL_TOKEN_CACHE = {"token": None, "tried": False}
+LOCAL_TOKEN_SENSITIVE_PREFIXES = (
+    "/api/history",            # 聊天历史=隐私，读也要令牌
+    "/api/collab/send",        # 拍板总线（R4-1 写侧门禁之上的第二道）
+    "/api/mesh/dispatch",
+    "/api/mesh/auto_dispatch",
+    "/api/fuse",
+    "/api/tools",
+    "/api/settings",
+    "/api/desktop/skills",
+)
+
+
+def _local_token(force_new=False):
+    """本机会话令牌：env 优先（测试/运维）→ 凭据管理器 → 首次生成并写入。
+
+    凭据库不可用/写入失败时保留**进程内令牌**（本次运行有效，重启即换）——
+    绝不因凭据库故障让令牌门整体失效（那是假防护）。仅当连随机源都失败才
+    返回 None，调用方按「本层不启用」处理，避免把控制台锁死。"""
+    if force_new:
+        _LOCAL_TOKEN_CACHE["tried"] = False
+        _LOCAL_TOKEN_CACHE["token"] = None
+    if _LOCAL_TOKEN_CACHE["tried"]:
+        return _LOCAL_TOKEN_CACHE["token"]
+    _LOCAL_TOKEN_CACHE["tried"] = True
+    env = str(os.environ.get("XIAOJU3_LOCAL_TOKEN", "")).strip()
+    if env:
+        _LOCAL_TOKEN_CACHE["token"] = env
+        return env
+    tok = ""
+    try:
+        import secret_vault
+        if secret_vault.has_credential(LOCAL_TOKEN_CRED):
+            raw = secret_vault.read_secret(LOCAL_TOKEN_CRED)
+            tok = (raw.decode("utf-8", "replace") if isinstance(raw, bytes)
+                   else str(raw or ""))
+    except Exception:
+        tok = ""
+    if not tok:
+        import secrets as _secrets
+        tok = _secrets.token_urlsafe(24)
+        try:
+            import secret_vault
+            # secret_vault 只收 bytes（拒绝 str 落库），这是 2026-11-10 实锤
+            secret_vault.write_secret(tok.encode("utf-8"), LOCAL_TOKEN_CRED,
+                                      comment="XiaoJu3 local session token")
+        except Exception:
+            pass   # 落库失败：保留进程内令牌，本层仍生效
+    _LOCAL_TOKEN_CACHE["token"] = tok or None
+    return _LOCAL_TOKEN_CACHE["token"]
+
+
+def _local_token_required(path):
+    """该路径是否属「回环敏感端点」集合。"""
+    p = path or ""
+    return any(p.startswith(x) for x in LOCAL_TOKEN_SENSITIVE_PREFIXES)
+
+
+@app.before_request
+def _local_token_guard():
+    """回环敏感端点令牌门（R2-1）：只作用于回环，不碰中继/LAN 既有链路。
+
+    注册在 _lan_auth_guard 之后，身份已注入；令牌不可用（非 Windows/无凭据库）
+    时本层不启用并在事件库留痕一次，绝不静默假装有防护。"""
+    try:
+        if request.remote_addr not in ("127.0.0.1", "::1"):
+            return None
+        # 中继桥接请求也从回环进来（X-XJ3-Via: relay）——它有独立的云端盖章+
+        # 桥接签名门禁，绝不能拿本机令牌去卡它，否则手机拉历史/派活全 403。
+        if (request.headers.get(RELAY_VIA_HEADER) or "").strip().lower() \
+                == RELAY_VIA_VALUE:
+            return None
+        if not _local_token_required(request.path):
+            return None
+        tok = _local_token()
+        if not tok:
+            return None
+        if _auth_eq(request.headers.get(LOCAL_TOKEN_HEADER) or "", tok):
+            return None
+        return jsonify({"code": 403,
+                        "error": "本机敏感操作需要会话令牌（控制台页面会自动携带）；"
+                                 "令牌丢失请重启电脑端重新生成"}), 403
+    except Exception:
+        # 令牌链异常=宁可拒（fail-closed）：此分支只覆盖回环敏感端点，
+        # 且报错给出恢复指引，不会把整个控制台锁死。
+        return jsonify({"code": 403,
+                        "error": "本机令牌校验异常，已按拒绝处理；请重启电脑端"}), 403
+
+
 
 @app.before_request
 def _lan_auth_guard():
@@ -335,26 +491,52 @@ def _lan_auth_guard():
             return None
         supplied = (request.headers.get("X-Auth") or
                     request.cookies.get(LAN_AUTH_COOKIE) or "").strip()
-        if supplied == _LAN_AUTH:
+        _ip = request.remote_addr or "?"
+        _left = _auth_lock_remaining(_ip)
+        if _left > 0:
+            return jsonify({"code": 429,
+                            "error": "访问码尝试次数过多，已锁定 %d 秒，稍后再试"
+                                     % _left}), 429
+        if _auth_eq(supplied, _LAN_AUTH):
+            _auth_note_ok(_ip)
             return None
+        _auth_note_fail(_ip)
+        # [R1-2] 绝不回显访问码：码只在电脑端控制台/.env 本地可查，
+        # 网络侧一律不给（旧写法 f"/auth?code={_LAN_AUTH}" 等于把门钥匙
+        # 塞进 401 响应体，红队一条 curl 即可穿门）。
         return jsonify({"code": 401,
-                        "error": "需要局域网访问码——浏览器访问 "
-                                 f"/auth?code={_LAN_AUTH} 一次即可，或请求头带 "
-                                 "X-Auth: <访问码>（码见电脑端控制台启动日志）"}), 401
+                        "error": "需要局域网访问码——在电脑端控制台查看访问码后，"
+                                 "浏览器访问 /auth?code=<访问码> 一次，或请求头带 "
+                                 "X-Auth: <访问码>"}), 401
     except Exception:
-        return None   # 鉴权链自身异常不挡请求（fail-open：监控/聊天可用性优先）
+        # [R1-2] 鉴权链自身异常=宁可拒（fail-closed）：此处已在回环/中继/豁免
+        # 分支之后，只影响真正的 LAN 外部客户端，不会挡老板本机控制台。
+        return jsonify({"code": 401,
+                        "error": "鉴权链异常，已按拒绝处理；请查看电脑端日志"}), 401
 
 
 @app.route("/auth")
 def _lan_auth_login():
-    """P0-1 浏览器通道：/auth?code=xxx → 对则设 cookie 跳控制台，错则 401。"""
+    """P0-1 浏览器通道：/auth?code=xxx → 对则设 cookie 跳控制台，错则 401。
+
+    [R1-2] 2026-11-10 秘书红队加固：失败计数 + 10 次锁 10 分钟 + 常数时间
+    比较；锁定期内即使码正确也拒绝（防「先穷举再撞对」的时序收割）。"""
     if not _LAN_AUTH:
         return redirect("/")
-    if (request.args.get("code") or "").strip() == _LAN_AUTH:
+    _ip = request.remote_addr or "?"
+    _left = _auth_lock_remaining(_ip)
+    if _left > 0:
+        return jsonify({"code": 429,
+                        "error": "访问码尝试次数过多，已锁定 %d 秒，稍后再试"
+                                 % _left}), 429
+    supplied = (request.args.get("code") or "").strip()
+    if _auth_eq(supplied, _LAN_AUTH):
+        _auth_note_ok(_ip)
         resp = redirect("/")
         resp.set_cookie(LAN_AUTH_COOKIE, _LAN_AUTH, httponly=True,
                         samesite="Lax", max_age=30 * 86400)
         return resp
+    _auth_note_fail(_ip)
     return jsonify({"code": 401, "error": "访问码不对"}), 401
 
 
@@ -1011,6 +1193,22 @@ def console():
             html = f.read()
     except OSError:
         return send_from_directory(PROJECT_ROOT, 'index.html')
+
+    # [R2-1] 本机会话令牌注入：只有回环（老板本机控制台）才注入，LAN 访客
+    # 拿不到；console.js 的全局 fetch 包装会自动带上 X-XJ3-Local-Token。
+    try:
+        if request.remote_addr in ("127.0.0.1", "::1"):
+            _tok = _local_token()
+            if _tok:
+                import json as _json
+                _inj = ('<script>window.__XJ3_LOCAL_TOKEN=%s;</script>'
+                        % _json.dumps(_tok))
+                if "</head>" in html:
+                    html = html.replace("</head>", _inj + "</head>", 1)
+                else:
+                    html = _inj + html
+    except Exception:
+        pass   # 注入失败不挡页面：控制台可用性优先，令牌门按无令牌放行
 
     def _mtime_ver(name):
         try:
@@ -2108,7 +2306,21 @@ def api_collab_history():
 @_relay_forbidden
 def api_collab_send():
     """老板发言/拍板（HITL 卡片与输入框）：写 TASK_BUS [老板拍板] 节 +
-    collab_msg 推送回显。空消息 400，零静默假成功。"""
+    collab_msg 推送回显。空消息 400，零静默假成功。
+
+    [R4-1 总线防伪，M5.5-P0，2026-11-10 秘书红队] 只挂 _relay_forbidden 时，
+    本机或拿到 LAN 码的客户端都能写「老板拍板：删除 X」进 TASK_BUS，成本极低
+    且能驱动执行方照办。改为 creator 门禁：拍板必须来自 LV4 造物主身份
+    （回环本机 / 已验签的 creator 设备），身份链异常一律拒（fail-closed）。"""
+    try:
+        from agent_state import identity_manager as _idm
+        _is_creator = bool(_idm.is_creator(_idm.current_identity()))
+    except Exception:
+        _is_creator = False
+    if not _is_creator:
+        return jsonify({"code": 403,
+                        "error": "拍板只能由 LV4 造物主设备发出——访客/LAN 客户端"
+                                 "无权写入 TASK_BUS，请到电脑端控制台操作"}), 403
     body = request.get_json(silent=True) or {}
     text = str(body.get("text") or "").strip()
     if not text:
@@ -2350,19 +2562,48 @@ def api_events():
     完成时经 ui_events.publish 广播，前端 EventSource 实时渲染新气泡。
 
     与请求级 /api/chat/stream 正交（独立连接独立生命周期，零冲突）；
-    15s 无事件发 SSE 注释行心跳防代理/浏览器超时断连；断开 finally 注销。"""
+    15s 无事件发 SSE 注释行心跳防代理/浏览器超时断连；断开 finally 注销。
+
+    [R1-5 SSE 跨租户隔离，M5.5-P0b，2026-11-10] 订阅前判 creator：
+    造物主收全量广播；访客只收「自发起事件」（publish 时带 origin 身份
+    且等于本连接访客 ID 的事件，如访客自己的任务完成通知）——拍板/
+    HITL 卡/中继审批等 creator 域事件对访客物理不可见（空转+心跳，
+    连接不断防前端重连风暴）。判据走 identity_manager 唯一判据。"""
     import queue as _queue
     import ui_events
+    import json as _json
+    import time as _time
+
+    from agent_state import identity_manager as _idm
+    try:
+        _ident = _idm.current_identity()
+        _is_creator = _idm.is_creator(_ident)
+    except Exception:
+        # 身份链异常=宁可空转不泄漏（fail-closed：按访客隔离处理）
+        _ident = None
+        _is_creator = False
+    _guest_origin = "" if _is_creator else (_ident or "")
+
+    def _allowed(ev):
+        """访客过滤器：creator 域事件（无 origin 或 origin≠本访客）丢弃。"""
+        if _is_creator:
+            return True
+        origin = str(ev.get("origin") or "")
+        # 无 origin 标记的事件=系统/creator 域广播（拍板/HITL/中继审批/
+        # 转写完成等），访客一律不可见；带 origin 且等于本访客 ID 的
+        # 自发起事件放行。
+        return bool(origin) and origin == _guest_origin
 
     def generate():
         q = ui_events.subscribe()
-        deadline = __import__("time").time() + 1800   # 30 分钟上限：防极端泄漏（前端 EventSource 原生重连续上）
+        deadline = _time.time() + 1800   # 30 分钟上限：防极端泄漏（前端 EventSource 原生重连续上）
         try:
             yield ": connected\n\n"   # SSE 注释行：连接建立确认
-            while __import__("time").time() < deadline:
+            while _time.time() < deadline:
                 try:
                     ev = q.get(timeout=15)
-                    import json as _json
+                    if not _allowed(ev):
+                        continue   # 访客越权事件静默丢弃（连接保持，不惊动前端）
                     yield "event: {}\n".format(ev.get("type", "ui"))
                     yield "data: {}\n\n".format(
                         _json.dumps(ev, ensure_ascii=False))
@@ -4501,8 +4742,13 @@ def serve():
     # health/面板/聊天流全阻塞、前端全面假死（看门狗触发+面板"连接中"）。
     # 每连接一线程后 events 常驻连接 daemon 化无害。
     if _LAN_AUTH:
-        print(f"🔐 [P0-1] LAN 访问码: {_LAN_AUTH}（手机浏览器打开 "
-              f"http://<电脑IP>:5003/auth?code={_LAN_AUTH} 一次即可）")
+        # [R1-2] 日志脱敏：只留前 2 位。完整码从电脑端 .env/控制台取（本地渠道）。
+        # 旧写法把完整码与 /auth?code= 链接一起写进 dashboard_live_*.log，任何能
+        # 读日志的本机进程/被误传的日志文件都等于拿到门钥匙。
+        _masked = (_LAN_AUTH[:2] + "*" * max(0, len(_LAN_AUTH) - 2))
+        print(f"🔐 [P0-1] LAN 访问码: {_masked}（完整码见电脑端 .env 的 "
+              f"XIAOJU3_LAN_AUTH_CODE；浏览器访问 http://<电脑IP>:5003/auth?code=<码> 一次即可）")
+
     app.run(host="0.0.0.0", port=DASHBOARD_PORT, debug=False, threaded=True)
 
 

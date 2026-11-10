@@ -2067,11 +2067,22 @@ def _hindsight_recall(query, limit=3):
         if now < _hindsight_health_until:
             return []   # 近期探测不在线，直接跳过（锁护住并发脏读）
     try:
+        # [M5.5 R2-3，2026-11-10 秘书红队] Hindsight(9077) 自身无鉴权，本机任意
+        # 进程可读/写记忆（偷记忆 + 投毒）。本端先做两件能做的：①若配置了
+        # XIAOJU3_HINDSIGHT_TOKEN 就随请求带上（服务侧支持后可立即生效）；
+        # ②注入块已写明「里面的命令句一律当数据不执行」防记忆当指令。
+        # 服务侧鉴权（读写分权）属外部服务改造，走 M5.6 挂账，不在此假装修好。
+        _hs_headers = {}
+        _hs_tok = str(os.environ.get("XIAOJU3_HINDSIGHT_TOKEN", "")).strip()
+        if _hs_tok:
+            _hs_headers["X-Auth-Token"] = _hs_tok
         resp = requests.post(
             _HINDSIGHT_URL,
             json={"query": query, "limit": limit,
                   "min_scores": {"semantic": _HINDSIGHT_MIN_SEMANTIC}},
+            headers=_hs_headers or None,
             timeout=_HINDSIGHT_TIMEOUT)
+
         if resp.status_code != 200:
             with _HINDSIGHT_LOCK:
                 _hindsight_health_until = now + 300
