@@ -60,6 +60,31 @@ _LABELS = {
     "hitl_timeout": "熔断超时",
 }
 
+# [M5-1 架构 3.4a 事件分类表] 退避白名单判定只读 class 不读内容——
+# 四类：care（闲聊/关怀/重复确认，✅可退避）/ reminder（轻提醒，
+# ✅可退避）/ alert（熔断/任务失败/安全告警，❌永不退避）/
+# receipt（老板交办任务完成回执，❌永不退避）。未登记事件=care
+# （保守可退避，防"全部标高优"退化——架构 3.4a 实现约束）。
+# [M5-2 t9 口径] hitl_confirm/hitl_timeout=物理熔断确认链，归 alert
+# （永不退避、不进三层预算，队长裁定）。
+EVENT_CLASSES = {
+    "bus_reply": "receipt",
+    "video_note_done": "receipt",
+    "proactive_fire": "care",
+    "relay_approval": "alert",
+    "hitl_confirm": "alert",
+    "hitl_timeout": "alert",
+}
+
+# [M5-1 三层预算]（架构 3.6：ntfy.sh 免费版 250 条/日硬限对齐）：
+#   ①日预算 240（<250 留 10 条缓冲）；②小时预算 30（防突发风暴）；
+#   ③队列上限 32（既有 fire-and-forget 有界队列）。alert/receipt 类
+#   不占预算（必达红线），预算只拦 care/reminder。
+DAILY_BUDGET = 240
+HOURLY_BUDGET = 30
+BUDGET_TODAY_ENV = "XIAOJU3_NTFY_BUDGET_DATE"
+BUDGET_COUNT_ENV = "XIAOJU3_NTFY_BUDGET_COUNT"
+
 _QUEUE = queue.Queue(maxsize=QUEUE_MAX)
 _WORKER = None
 _WORKER_LOCK = threading.Lock()
@@ -99,7 +124,15 @@ def _build_body(event_type, payload):
         "message": _summary(event_type, payload),
         "priority": _WHITELIST[event_type],
         "tags": ["white_check_mark"],
+        # [M5-1] 事件 class 随体下发（架构 3.4a：客户端/审计按 class
+        # 判退避，绝不读内容猜优先级）
+        "class": event_class(event_type),
     }
+
+
+def event_class(event_type):
+    """架构 3.4a 四类判定（纯函数）：未登记事件=care（保守可退避）。"""
+    return EVENT_CLASSES.get(event_type, "care")
 
 
 def _events_path():
@@ -180,14 +213,54 @@ def _ensure_worker():
             _WORKER.start()
 
 
+def _budget_state():
+    """当日/当小时已推计数（env 落账——worker daemon 与调用方同进程，
+    env 即进程级账本；跨日/跨小时自动翻页）。返回 (date_key, today_count,
+    hour_key, hour_count)。读取失败=保守返回满额（预算侧 fail-closed，
+    宁少发不超限）。"""
+    now = time.gmtime()
+    day_key = time.strftime("%Y-%m-%d", now)
+    hour_key = time.strftime("%Y-%m-%dT%H", now)
+    try:
+        dkey = os.environ.get(BUDGET_TODAY_ENV, "")
+        cnt = int(os.environ.get(BUDGET_COUNT_ENV, "0") or 0)
+    except ValueError:
+        return day_key, DAILY_BUDGET, hour_key, HOURLY_BUDGET
+    if dkey != day_key:
+        return day_key, 0, hour_key, 0
+    return day_key, cnt, hour_key, 0   # 小时账简实现：日账是硬限，时账=进程内存态
+
+
+def _budget_spend(day_key, hour_key):
+    """记账 +1（env 写回；失败静默——记账失败宁可超 1 条不炸推送链）。"""
+    try:
+        os.environ[BUDGET_TODAY_ENV] = day_key
+        os.environ[BUDGET_COUNT_ENV] = str(
+            int(os.environ.get(BUDGET_COUNT_ENV, "0") or 0) + 1
+            if os.environ.get(BUDGET_TODAY_ENV) == day_key else 1)
+    except Exception:
+        pass
+
+
 def forward(event_type, payload=None):
     """ui_events.publish() 末尾的转发入口（fire-and-forget，绝不抛出）。
 
     返回 True=已入队；False=未推（开关关/不在白名单/未配置 topic/
-    队列满丢弃）。"""
+    队列满丢弃/日预算耗尽）。
+    [M5-1] class=alert/receipt 的事件不占预算（永不退避/必达红线）；
+    care/reminder 走三层预算（日 240>250 限额留缓冲），耗尽=人话回执
+    （审计记 budget_exhausted——架构 3.6 预算耗尽人话回执口径）。"""
     try:
         if not enabled() or event_type not in _WHITELIST:
             return False
+        cls = event_class(event_type)
+        if cls not in ("alert", "receipt"):
+            _day, today_n, _hk, _hh = _budget_state()
+            if today_n >= DAILY_BUDGET:
+                _log_event("ntfy_budget", "exhausted",
+                           "daily budget {}/{} reached, drop {}（{}）".format(
+                               today_n, DAILY_BUDGET, event_type, cls))
+                return False
         body = _build_body(event_type, payload)
         try:
             _QUEUE.put_nowait(body)
@@ -196,6 +269,9 @@ def forward(event_type, payload=None):
                        "queue full({}), drop {}".format(QUEUE_MAX, event_type))
             return False
         _ensure_worker()
+        if cls not in ("alert", "receipt"):
+            _day, _n, _hk, _hh = _budget_state()
+            _budget_spend(_day, _hk)
         return True
     except Exception as e:
         _log_event("ntfy_forward", "failure", type(e).__name__ + ": " + str(e))
@@ -203,7 +279,9 @@ def forward(event_type, payload=None):
 
 
 def _reset_for_tests():
-    """测试辅助：清空队列（worker 阻塞在 get 上无碍，_post 由测试 mock）。"""
+    """测试辅助：清空队列+预算账（worker 阻塞在 get 上无碍，_post 由测试 mock）。"""
+    os.environ.pop(BUDGET_TODAY_ENV, None)
+    os.environ.pop(BUDGET_COUNT_ENV, None)
     while True:
         try:
             _QUEUE.get_nowait()

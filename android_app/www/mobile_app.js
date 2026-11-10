@@ -55,7 +55,7 @@
      * localStorage（新包首启）或与记录不符（覆盖安装/清数据）→ 清空全部
      * xj3_* 键，强制回到扫码配对。清空后立刻回写本构建号；同一构建重开
      * App 幂等不误清。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.1.5';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。安装域钥匙同源于本常量（2026-11-09 P0 修复） */
+    var APP_VERSION = '小橘3号手机端 v1.0.1.6';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。安装域钥匙同源于本常量（2026-11-09 P0 修复） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -3566,15 +3566,18 @@
             .catch(function () { body.textContent = '待办加载失败（网络异常）'; });
     }
 
-    /* ---- 快捷指令面板：chip 直发（对齐桌面 PLUGIN_QUICK_ACTIONS 可用子集） ---- */
+    /* ---- 快捷指令面板：chip 直发（对齐桌面 PLUGIN_QUICK_ACTIONS 可用子集）
+     * [M5-1 预砍降级]（架构 8.2 ①）：股票/骰子属低频娱乐类，撤一级入口
+     * 改语音可达（点麦克风说"帮我选股"/"掷骰子"即达，链路未删零功能损失）。
+     * 保留记个待办/系统自检两个高频实用项。 ---- */
     function renderQuickPanel(body) {
         body.appendChild(el('div', 'panel-hint', '点一下=直接对小橘说这句话：'));
+        body.appendChild(el('div', 'panel-hint',
+            '选股、掷骰子等娱乐指令请按麦克风语音说出（如"帮我选股"）。'));
         var grid = el('div', 'quick-grid');
         [
             { label: '记个待办', text: '帮我记个待办：' },
             { label: '系统自检', text: '系统自检' },
-            { label: '掷骰子', text: '掷骰子' },
-            { label: '帮我选股', text: '帮我选股' },
         ].forEach(function (q) {
             var chip = el('button', 'quick-chip', q.label);
             chip.type = 'button';

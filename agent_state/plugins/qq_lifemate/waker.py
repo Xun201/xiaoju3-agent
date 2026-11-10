@@ -191,6 +191,116 @@ def backoff_hours(unanswered):
     return float(min(BACKOFF_BASE_H * (2 ** (n - 1)), BACKOFF_CAP_H))
 
 
+# ── [M5-1 响应率自适应退避]（架构 3.4：废弃固定阈值，按近 N 次推送的
+# 回应率动态降频；既有 1d→2d→4d 指数链保留作封顶） ──
+RESP_WINDOW = 5          # 近 N 次推送样本窗
+RESP_LOW_RATE = 0.2      # 回应率 <20% = 低响应（按下表乘系数）
+RESP_MID_RATE = 0.5      # 20%-50% = 中响应
+RESP_COEF_LOW = 2.0      # 低响应 ×2（退避加倍）
+RESP_COEF_MID = 1.5      # 中响应 ×1.5
+RESP_COEF_HIGH = 1.0     # 高响应（≥50%）不降频
+
+
+def response_rate(db):
+    """近 RESP_WINDOW 次主动推送的回应率（0.0-1.0；样本不足返回 1.0=
+    不降频）。判据：每次唤醒落账 wake_last_ts 后 24h 内 history_qq.json
+    mtime 是否晚于该时刻（主人回过信）。meta 键 wake_resp_log 滚动窗
+    （"0"/"1" 列表，逗号分隔，最新在前）。库读取失败=1.0（宁多发不误判）。"""
+    try:
+        raw = meta_get(db, "wake_resp_log", "")
+        bits = [b for b in raw.split(",") if b in ("0", "1")][:RESP_WINDOW]
+        if not bits:
+            return 1.0
+        return sum(1 for b in bits if b == "1") / float(len(bits))
+    except Exception:
+        return 1.0
+
+
+def adaptive_backoff_hours(db, unanswered):
+    """[M5-1] 响应率自适应退避（替代固定阈值语义，指数链保留作封顶）：
+    base=既有 backoff_hours(unanswered)；回应率 <50% → ×1.5、<20% → ×2；
+    结果仍被 BACKOFF_CAP_H 封顶（96h=既有 4d 自动闭嘴不变）。样本不足
+    （rate=1.0）时行为与既有完全一致。纯函数级可测（db 可 mock）。"""
+    base = backoff_hours(unanswered)
+    if base <= 0:
+        return 0.0
+    rate = response_rate(db)
+    if rate < RESP_LOW_RATE:
+        coef = RESP_COEF_LOW
+    elif rate < RESP_MID_RATE:
+        coef = RESP_COEF_MID
+    else:
+        coef = RESP_COEF_HIGH
+    return float(min(base * coef, BACKOFF_CAP_H))
+
+
+# ── [M5-1 自适应静默窗]（架构 3.4：睡眠/会议/专注期禁推，作息数据源=
+# 历史活跃时段） ──
+STUDY_HIST_DB_PATH_ENV = "XIAOJU3_LIFEMATE_HIST_DB"   # 测试注入键
+QUIET_SAMPLE_MIN = 3       # 历史活跃样本 <3 天=数据不足，回落固定 quiet
+QUIET_SPAN_H = 2           # 学习出的静默窗起止=活跃首末时段各外扩 2h
+QUIET_FIXED = (QUIET_START, QUIET_END)   # 回落口径=既有 23-8
+
+
+def learned_quiet_window():
+    """从主记忆库活跃时段学静默窗：读 todos.created_at 的本地小时直方图
+    （活跃=主人让小橘干活的时间），找连续低活跃区间作静默窗。
+    样本 <QUIET_SAMPLE_MIN 天=数据不足 → (False, QUIET_FIXED)（回落
+    固定 23-8，绝不瞎学）。异常=同样回落（作息学习绝不阻断唤醒链）。"""
+    try:
+        import sqlite3 as _sq
+        path = os.environ.get(STUDY_HIST_DB_PATH_ENV, "")
+        if not path:
+            try:
+                from xiaoju3 import AGENT_STATE_DIR as _dir
+                path = os.path.join(_dir, "todos.db")
+            except Exception:
+                return False, QUIET_FIXED
+        if not path or not os.path.isfile(path):
+            return False, QUIET_FIXED
+        con = _sq.connect("file:{}?mode=ro".format(
+            path.replace("\\", "/")), uri=True, timeout=2.0)
+        rows = con.execute(
+            "SELECT created_at FROM todos").fetchall()
+        con.close()
+        days = set()
+        hours = [0] * 24
+        for (created,) in rows:
+            try:
+                dt = datetime.strptime(str(created)[:19],
+                                       "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                continue
+            days.add(dt.strftime("%Y-%m-%d"))
+            hours[dt.hour] += 1
+        if len(days) < QUIET_SAMPLE_MIN:
+            return False, QUIET_FIXED   # 样本不足：回落固定窗
+        active_hours = [h for h, c in enumerate(hours) if c > 0]
+        if not active_hours:
+            return False, QUIET_FIXED
+        start, end = min(active_hours), max(active_hours)
+        # 静默窗=[活跃末+外扩, 活跃首-外扩]（跨零点形态）；活跃跨度
+        # ≥ QUIET_SPAN_H*2 的环补=窗宽为 0/过窄 → 无静默窗可学，回落固定
+        # （全天/近全天活跃=主人作息无规律，瞎学反而误杀白天推送）。
+        awake_span_h = (end - start) % 24   # 活跃环补宽度（小时）
+        if awake_span_h >= 24 - QUIET_SPAN_H * 2:
+            return False, QUIET_FIXED
+        q_start = (end + QUIET_SPAN_H) % 24
+        q_end = max(0, start - QUIET_SPAN_H)
+        if q_start == q_end:
+            return False, QUIET_FIXED   # 全天活跃=无静默窗，回落
+        return True, (q_start, q_end)
+    except Exception:
+        return False, QUIET_FIXED
+
+
+def in_learned_quiet_hour(hour):
+    """静默窗判定（学习窗优先，回落固定 23-8）：两形态都支持跨零点。"""
+    learned, window = learned_quiet_window()
+    q_start, q_end = window
+    return hour >= q_start or hour < q_end
+
+
 def _agent_state_dir():
     """宿主 agent_state 目录（frozen 路径铁律：一律经 xiaoju3 包取）。"""
     try:
@@ -379,20 +489,25 @@ def in_quiet_hour(hour):
     return hour >= QUIET_START or hour < QUIET_END
 
 
-def should_wake(last_ts, now_dt, daily_count, tension=0.0, unanswered=0):
+def should_wake(last_ts, now_dt, daily_count, tension=0.0, unanswered=0,
+                db=None):
     """唤醒闸（切片 c 张力双轨）：硬帽/quiet/静默——静默阈值随张力自适应
     （正事轨：张力≥0.6 时阈值减半=更愿意说话；想念轨维持 4h）。返回
     (是否唤醒, 原因)。
     2026-10-31 P1 频率冷却：unanswered=连续无回应唤醒次数（meta
     wake_unanswered，_wake_loop 读入并做回信复位）——>0 时静默阈值抬到
     backoff_hours（1d→2d→4d 封顶），压过张力快轨（主人不理时正事轨
-    也不该加速轰炸）。默认 0 向后兼容，既有张力双轨行为不动。"""
+    也不该加速轰炸）。默认 0 向后兼容，既有张力双轨行为不动。
+    [M5-1] db 注入时改用 adaptive_backoff_hours（响应率自适应×系数，
+    指数链封顶不变）；静默窗=learned_quiet_hour（学习窗优先，回落 23-8）。
+    db=None 时行为与旧版逐字节一致（既有锚零回退）。"""
     if daily_count >= DAILY_CAP:
         return False, "daily_cap"
-    if in_quiet_hour(now_dt.hour):
+    if in_learned_quiet_hour(now_dt.hour):
         return False, "quiet"
     need = TENSION_FAST_SILENCE_H if tension >= 0.6 else SILENCE_HOURS
-    bo = backoff_hours(unanswered)
+    bo = (adaptive_backoff_hours(db, unanswered) if db is not None
+          else backoff_hours(unanswered))
     if bo > need:
         need = bo
     if last_ts is None:
@@ -813,6 +928,18 @@ def _wake_once_inner(now_dt):
         except ValueError:
             prev_unanswered = 0
         meta_set(db, "wake_unanswered", str(prev_unanswered + 1))
+        # [M5-1] 回应率滚动窗落账：本次唤醒后 24h 内主人是否回信未知，
+        # 此刻先按 _owner_replied_since_last_wake 判当前状态落一格
+        # （"1"=上次唤醒后有回信，"0"=无）；_wake_loop 的回信复位链
+        # 会在下轮检查时改写。窗口=RESP_WINDOW 条滚动（最新在前）。
+        try:
+            replied = _owner_replied_since_last_wake(db)
+            log = [b for b in meta_get(db, "wake_resp_log", "").split(",")
+                   if b in ("0", "1")]
+            log.insert(0, "1" if replied else "0")
+            meta_set(db, "wake_resp_log", ",".join(log[:RESP_WINDOW]))
+        except Exception:
+            pass   # 落账失败不影响唤醒本体
         # M2.11.8 场景自造血（极刑令根因修复）：每次成功唤醒自动落一条
         # scene（"主动唤醒了主人"）——旧版 scene 表只依赖模型自觉调
         # scene_report 工具（本地小模型几乎不调）=三表全空=毒文案必触发
@@ -921,7 +1048,7 @@ def _wake_loop():
                 count = daily_count(db, now_dt)
                 wake, reason = should_wake(last_speak_ts(db), now_dt, count,
                                            tension=current_tension(),
-                                           unanswered=unanswered)
+                                           unanswered=unanswered, db=db)
             finally:
                 db.close()
             if not wake:

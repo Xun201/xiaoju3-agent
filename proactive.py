@@ -33,6 +33,7 @@ FIRE_THRESHOLD = 0.6    # 出手阈值（自检看分布再调）
 COOLDOWN_SECONDS = 1800  # 刚找过冷却（design §五③ 默认 30 分钟）
 QUIET_HOURS = (23, 7)   # 深夜起止（23:00–7:00 跨零点；design §五①）
 LOG_KEEP = 2000         # 审计日志滚动保留（relationship_event_log 同款）
+FOCUS_WINDOW_MIN = 15   # [M5-1] 专注期窗：控制台近 15min 活跃=禁推
 
 # 张力事件源（Phase 0 最小集，delta 按 design §三语义定）
 EVENT_DELTAS = {
@@ -271,9 +272,21 @@ def in_cooldown(last_fire_at, now, seconds=COOLDOWN_SECONDS):
 
 
 def user_busy(now=None):
-    """抑制④：用户忙（Phase 0 最小实现=占位 False；大任务/全屏启发
-    Phase 1 接——先立骨架让抑制表完整，行为与未实现等价）。"""
-    return False
+    """抑制④：用户忙/专注期（[M5-1 架构 3.4 自适应静默窗]）：
+    控制台近 FOCUS_WINDOW_MIN 分钟内有活跃（history_console.json mtime
+    新鲜=正在跟小橘连续对话=专注期）→ True 禁推。文件缺失/读取失败=
+    False（静默窗学习绝不阻断主链——与 in_quiet_hours 同纪律）。
+    既有 Phase 0 占位语义升级：占位 False → 真判定（fail-open 方向不变）。"""
+    now = now or datetime.now()
+    try:
+        from paths import DATA_ROOT as _data_root
+        hist = os.path.join(_data_root, "xiaoju3_data", "history_console.json")
+        if not os.path.isfile(hist):
+            return False
+        age_min = (now.timestamp() - os.path.getmtime(hist)) / 60.0
+        return age_min <= FOCUS_WINDOW_MIN
+    except Exception:
+        return False
 
 
 def told_not_to_bother(now=None):

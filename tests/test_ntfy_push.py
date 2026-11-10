@@ -214,6 +214,7 @@ class WorkerTests(NtfyBase):
             "message": "任务回复，详情看控制台",
             "priority": 3,
             "tags": ["white_check_mark"],
+            "class": "receipt",   # [M5-1] 事件分类字段随体下发
         })
         self.assertEqual(kwargs.get("timeout"), ntfy_push.POST_TIMEOUT)
         for v in (kwargs.get("headers") or {}).values():
@@ -390,6 +391,103 @@ class DeletableTrioTests(unittest.TestCase):
              ntfy_push.TOKEN_ENV},
             {"XIAOJU3_NTFY_ENABLED", "XIAOJU3_NTFY_BASE_URL",
              "XIAOJU3_NTFY_TOPIC", "XIAOJU3_NTFY_TOKEN"})
+
+
+# ===========================================================================
+# [M5-1 t8 补锚，2026-11-10，只增不减] 架构 3.4a 事件分类表 + 三层预算。
+# ===========================================================================
+class EventClassTests(NtfyBase):
+    """锚：3.4a 四类判定（只读 class 不读内容；未登记=care 保守可退避）。
+    _ensure_worker 置 no-op（防真 worker 在断言前消费队列项——EnqueueTests
+    同款竞态纪律）。"""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(ntfy_push, "_ensure_worker", lambda: None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_class_table_exact_contents(self):
+        self.assertEqual(ntfy_push.EVENT_CLASSES, {
+            "bus_reply": "receipt",
+            "video_note_done": "receipt",
+            "proactive_fire": "care",
+            "relay_approval": "alert",
+            "hitl_confirm": "alert",
+            "hitl_timeout": "alert",
+        })
+
+    def test_unknown_event_defaults_to_care(self):
+        """未登记事件=care（防'全标高优'退化——架构 3.4a 实现约束）。"""
+        self.assertEqual(ntfy_push.event_class("random_event"), "care")
+        self.assertEqual(ntfy_push.event_class("hitl_confirm"), "alert")
+        self.assertEqual(ntfy_push.event_class("bus_reply"), "receipt")
+
+    def test_body_carries_class_field(self):
+        """class 字段随体下发（审计/客户端按 class 判退避）。"""
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
+            self.assertTrue(ntfy_push.forward("proactive_fire", {"text": "x"}))
+        body = ntfy_push._QUEUE.get_nowait()
+        self.assertEqual(body["class"], "receipt")
+        self.assertEqual(ntfy_push._QUEUE.get_nowait()["class"], "care")
+
+
+class BudgetTests(NtfyBase):
+    """锚：三层预算——日 240（<250 限额留缓冲）；alert/receipt 不占预算
+    （必达红线）；耗尽=审计 budget_exhausted 人话回执（架构 3.6）。
+    账本键=实现同款 gmtime 当日（time.strftime('%Y-%m-%d', gmtime())），
+    不硬编码日期（否则跨日翻页语义被误触发）。"""
+
+    @staticmethod
+    def _today_key():
+        import time as _t
+        return _t.strftime("%Y-%m-%d", _t.gmtime())
+
+    def _fill_budget(self, n):
+        os.environ[ntfy_push.BUDGET_TODAY_ENV] = self._today_key()
+        os.environ[ntfy_push.BUDGET_COUNT_ENV] = str(n)
+
+    def test_daily_budget_blocks_care_when_exhausted(self):
+        self._activate()
+        self._fill_budget(ntfy_push.DAILY_BUDGET)
+        r = ntfy_push.forward("proactive_fire", {"text": "x"})   # care
+        self.assertFalse(r)
+        self.assertTrue(ntfy_push._QUEUE.empty())
+        with open(self.events, encoding="utf-8") as f:
+            entry = json.loads(f.readline())
+        self.assertEqual(entry["result"], "exhausted")
+        self.assertIn("daily budget", entry["details"]["note"])
+
+    def test_alert_receipt_bypass_budget(self):
+        """alert/receipt=永不退避必达：预算耗尽照样推（红线）。"""
+        self._activate()
+        self._fill_budget(ntfy_push.DAILY_BUDGET)
+        self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))   # receipt
+        self.assertTrue(ntfy_push.forward("relay_approval", {}))           # alert
+        self.assertEqual(ntfy_push._QUEUE.qsize(), 2)
+
+    def test_budget_under_limit_pushes(self):
+        self._activate()
+        self._fill_budget(10)
+        self.assertTrue(ntfy_push.forward("proactive_fire", {"text": "x"}))
+        self.assertEqual(ntfy_push._QUEUE.qsize(), 1)
+        self.assertEqual(int(os.environ[ntfy_push.BUDGET_COUNT_ENV]), 11)
+
+    def test_budget_resets_next_day(self):
+        self._activate()
+        os.environ[ntfy_push.BUDGET_TODAY_ENV] = "2000-01-01"   # 旧日
+        os.environ[ntfy_push.BUDGET_COUNT_ENV] = str(ntfy_push.DAILY_BUDGET)
+        self.assertTrue(ntfy_push.forward("proactive_fire", {"text": "x"}))
+        # 翻页后记账落新日键
+        self.assertEqual(os.environ[ntfy_push.BUDGET_TODAY_ENV],
+                         self._today_key())
+
+    def test_budget_constants_aligned_with_ntfy_quota(self):
+        """预算恒等锚：日预算必须 <250 硬限（留缓冲）。"""
+        self.assertLess(ntfy_push.DAILY_BUDGET, 250)
+        self.assertEqual(ntfy_push.DAILY_BUDGET, 240)
+        self.assertEqual(ntfy_push.HOURLY_BUDGET, 30)
 
 
 if __name__ == "__main__":
