@@ -177,3 +177,89 @@ def test_repo_dependency_violations_clean_env():
     env = {"XIAOJU3_TUNNEL_SECRET": r"F:\XUNandxiaoju3\xiaoju3_data\relay\secret.key"}
     assert paths.repo_dependency_violations(env=env,
                                             data_root=r"F:\XUNandxiaoju3") == []
+
+
+# ---------------------------------------------------------------- WebDAV 内置客户端（M6）
+
+class _Resp:
+    def __init__(self, code, content=b""):
+        self.status_code = code
+        self.content = content
+
+
+class _FakeSession:
+    def __init__(self, put_code=201, move_code=201, get_code=200, head_code=200,
+                 body=b"pack"):
+        self.calls = []
+        self._codes = (put_code, move_code, get_code, head_code)
+        self._body = body
+
+    def put(self, url, data=None, auth=None, timeout=None):
+        self.calls.append(("PUT", url))
+        return _Resp(self._codes[0])
+
+    def request(self, method, url, auth=None, timeout=None, headers=None):
+        self.calls.append((method, url, (headers or {}).get("Destination")))
+        return _Resp(self._codes[1])
+
+    def get(self, url, auth=None, timeout=None):
+        self.calls.append(("GET", url))
+        return _Resp(self._codes[2], self._body)
+
+    def head(self, url, auth=None, timeout=None):
+        self.calls.append(("HEAD", url))
+        return _Resp(self._codes[3])
+
+
+def _dav_env(monkeypatch):
+    monkeypatch.setenv("XIAOJU3_WEBDAV_URL", "https://dav.example.com/soul/")
+    monkeypatch.setenv("XIAOJU3_WEBDAV_USER", "u")
+    monkeypatch.setenv("XIAOJU3_WEBDAV_PASS", "p")
+
+
+def test_webdav_disabled_without_config(monkeypatch):
+    import webdav_client
+    for k in ("XIAOJU3_WEBDAV_URL", "XIAOJU3_WEBDAV_USER", "XIAOJU3_WEBDAV_PASS"):
+        monkeypatch.delenv(k, raising=False)
+    assert webdav_client.enabled() is False
+    with pytest.raises(webdav_client.WebDAVError):
+        webdav_client.put_atomic("a.bin", b"x", session=_FakeSession())
+
+
+def test_webdav_put_atomic_uses_part_then_move(monkeypatch):
+    import webdav_client
+    _dav_env(monkeypatch)
+    s = _FakeSession()
+    assert webdav_client.put_atomic("soul.xj3soul", b"data", session=s) == "soul.xj3soul"
+    assert s.calls[0][0] == "PUT" and s.calls[0][1].endswith("soul.xj3soul.part")
+    assert s.calls[1][0] == "MOVE"
+    assert s.calls[1][2].endswith("soul.xj3soul"), "MOVE Destination 指向正式名"
+
+
+def test_webdav_move_failure_raises(monkeypatch):
+    """.part 传上去了但改名失败 → 必须抛（否则远端留半包当成功）。"""
+    import webdav_client
+    _dav_env(monkeypatch)
+    s = _FakeSession(move_code=409)
+    with pytest.raises(webdav_client.WebDAVError, match="MOVE"):
+        webdav_client.put_atomic("soul.xj3soul", b"data", session=s)
+
+
+def test_webdav_get_errors_raise(monkeypatch):
+    import webdav_client
+    _dav_env(monkeypatch)
+    with pytest.raises(webdav_client.WebDAVError):
+        webdav_client.get("soul.xj3soul", session=_FakeSession(get_code=404))
+
+
+def test_webdav_get_ok(monkeypatch):
+    import webdav_client
+    _dav_env(monkeypatch)
+    assert webdav_client.get("soul.xj3soul", session=_FakeSession()) == b"pack"
+
+
+def test_backup_soul_pack_missing_file(monkeypatch, tmp_path):
+    import webdav_client
+    _dav_env(monkeypatch)
+    with pytest.raises(webdav_client.WebDAVError, match="不存在"):
+        webdav_client.backup_soul_pack(str(tmp_path / "nope.pack"))

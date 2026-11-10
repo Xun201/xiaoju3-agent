@@ -42,12 +42,40 @@ if getattr(sys, "frozen", False):
     _ROOT = os.path.dirname(sys.executable)
 else:
     _ROOT = os.path.dirname(_HERE)
-_TASK_BUS = os.path.join(_ROOT, "_dev", "TASK_BUS.md")
-_SYNC = os.path.join(_ROOT, "_dev", "SYNC_DEEPSEEK.md")
-_PROD_ENV = r"F:\XUNandxiaoju3\xiaoju3_data\.env"
-_LOG = os.path.join(_ROOT, "_dev", "ai_consult_log.md")
+_COLLAB_DIR = os.path.join(_ROOT, "xiaoju3_data", "collab")
+_TASK_BUS = os.path.join(_COLLAB_DIR, "TASK_BUS.md")
+_SYNC = os.path.join(_COLLAB_DIR, "SYNC_DEEPSEEK.md")
+_PROD_ENV = os.path.join(_ROOT, "xiaoju3_data", ".env")
+_LOG = os.path.join(_COLLAB_DIR, "ai_consult_log.md")
+
+
+def _ensure_bus_file(path, header):
+    """协作总线文件缺失则落一份空模板（生产绝不回读开发仓库的 Markdown）。
+
+    [M6 机箱原则，2026-11-10 老板令] 旧口径把 TASK_BUS/SYNC 硬编码在 `_dev/`，
+    生产一移仓库协作线即空转。现在生产只读写安装目录自己的副本；开发仓库里的
+    同名文件由构建脚本在发版时同步（build_exe.bat 已挂），运行期零交叉。
+    """
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        if not os.path.isfile(path):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(header)
+    except OSError:
+        pass
+
+
+def _seed_bus_files():
+    _ensure_bus_file(_SYNC, "# 协作同步总线（生产副本）\n\n"
+                     "> 本文件由生产进程读写；开发仓库副本发版时由构建脚本同步。\n")
+    _ensure_bus_file(_TASK_BUS, "# 任务总线（生产副本）\n\n"
+                     "> 生产拍板/回复写在本文件；开发仓库副本发版时由构建脚本同步。\n")
+
+
+_seed_bus_files()
 
 POLL_SEC = 1.5
+
 MAX_PER_DAY = 15
 SYNC_TRUNC = 4000
 REPLY_MAX = 1500

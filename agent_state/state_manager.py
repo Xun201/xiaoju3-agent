@@ -352,6 +352,32 @@ class StateManager:
         conn.close()
         return results
 
+    def get_emotional_memories(self, days=7, min_impact=0.4, limit=3):
+        """情绪记忆召回（M6-② 情感记忆闭环，2026-11-10）。
+
+        近 N 天、|情绪冲击| 达阈值、非 neutral 的活跃记忆，按冲击强度与时间倒序。
+        只读；异常返回 []（记忆召回绝不阻断对话）。
+        """
+        rows = []
+        try:
+            conn = sqlite3.connect(self.memory_db)
+            try:
+                rows = conn.execute(
+                    "SELECT category, content, emotion_tag, emotional_impact, "
+                    "timestamp FROM memories "
+                    "WHERE COALESCE(sink_status,'active')='active' "
+                    "AND emotion_tag IS NOT NULL AND emotion_tag != 'neutral' "
+                    "AND ABS(emotional_impact) >= ? "
+                    "AND timestamp >= datetime('now', ?) "
+                    "ORDER BY ABS(emotional_impact) DESC, timestamp DESC LIMIT ?",
+                    (float(min_impact), '-%d days' % int(days), int(limit))
+                ).fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return []
+        return rows
+
     # ==================== 记忆 V2 三乘子召回（#297 批 1） ====================
 
     @staticmethod
