@@ -219,6 +219,12 @@ datas=[
         'mouseinfo',
         'pyrect',
         'pyperclip',
+        # [M6 2026-11-10] 灵魂包/云备份/总线同步模块：目前由 CLI/后续接线使用，
+        # 静态分析看不到 → 显式进包（AGENTS「动态引用必须补 hiddenimports」）。
+        'soul_pack',
+        'webdav_client',
+        'sync_collab_bus',
+        'secret_loader',
     ] + pw_hiddenimports + ytdlp_hiddenimports,
     hookspath=[],
     hooksconfig={},
