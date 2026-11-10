@@ -108,11 +108,13 @@ class WhitelistTests(NtfyBase):
         self.assertTrue(ntfy_push._QUEUE.empty())
 
     def test_whitelist_exact_contents(self):
-        # 设计稿 §5.3 白名单硬编码四件：prio 锚死
+        # 设计稿 §5.3 白名单硬编码：prio 锚死（M5-2 t9 追加 hitl 两件=六件，
+        # 队长裁定：HITL 确认/超时属 safety 档，永不退避不进三层预算）
         self.assertEqual(
             ntfy_push._WHITELIST,
             {"bus_reply": 3, "video_note_done": 3,
-             "proactive_fire": 4, "relay_approval": 4})
+             "proactive_fire": 4, "relay_approval": 4,
+             "hitl_confirm": 4, "hitl_timeout": 4})
 
 
 class EnqueueTests(NtfyBase):
@@ -169,6 +171,31 @@ class EnqueueTests(NtfyBase):
                 "proactive_fire", {"text": "长" * 500}))
         body = ntfy_push._QUEUE.get_nowait()
         self.assertLessEqual(len(body["message"]), ntfy_push.SUMMARY_MAX)
+
+    def test_hitl_confirm_summary_sanitized(self):
+        # [M5-2 t9] 熔断确认摘要脱敏：票据/nonce/参数原文绝不出网
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertTrue(ntfy_push.forward("hitl_confirm", {
+                "tool": "system_manage", "device": "phone-1",
+                "result": "confirmed",
+                "args_digest": "abc123", "note": "验签通过：票据生效"}))
+        body = ntfy_push._QUEUE.get_nowait()
+        self.assertEqual(body["priority"], 4)
+        self.assertIn("system_manage", body["message"])
+        self.assertNotIn("abc123", body["message"])   # 参数摘要不出网
+        self.assertNotIn("phone-1", body["message"])  # 设备标识不出网
+
+    def test_hitl_timeout_summary_sanitized(self):
+        # [M5-2 t9] 断连超时推送：只出工具名+取消档
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertTrue(ntfy_push.forward("hitl_timeout", {
+                "tool": "restart_service", "device": "phone-1",
+                "note": "超时自动取消", "secret_ticket": "TOP-SECRET-NONCE"}))
+        body = ntfy_push._QUEUE.get_nowait()
+        self.assertEqual(body["priority"], 4)
+        self.assertIn("restart_service", body["message"])
+        self.assertIn("超时", body["message"])
+        self.assertNotIn("TOP-SECRET-NONCE", body["message"])
 
 
 class WorkerTests(NtfyBase):

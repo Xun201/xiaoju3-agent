@@ -39,11 +39,15 @@ POST_TIMEOUT = 5   # 秒；公网单次请求上限
 SUMMARY_MAX = 120  # 脱敏摘要长度上限
 
 # 白名单硬编码（设计稿 §5.3）：value=ntfy priority（3=默认档 4=critical 档）
+# [M5-2 t9 追加] hitl_confirm/hitl_timeout=物理熔断确认链档位（class=safety，
+# 队长裁定：永不退避、不进 t8 三层预算）；触发前提=hitl_token 两阶段状态机。
 _WHITELIST = {
     "bus_reply": 3,
     "video_note_done": 3,
     "proactive_fire": 4,
     "relay_approval": 4,
+    "hitl_confirm": 4,
+    "hitl_timeout": 4,
 }
 
 # 事件→通知标签（title 用；事件名本身可出网，正文不出网）
@@ -52,6 +56,8 @@ _LABELS = {
     "video_note_done": "视频转写完成",
     "proactive_fire": "主动提醒",
     "relay_approval": "中继审批",
+    "hitl_confirm": "熔断确认",
+    "hitl_timeout": "熔断超时",
 }
 
 _QUEUE = queue.Queue(maxsize=QUEUE_MAX)
@@ -74,6 +80,12 @@ def _summary(event_type, payload):
         base = "《{}》转写完成".format(str(p.get("title") or "")[:60])
     elif event_type == "proactive_fire":
         base = str(p.get("text") or "有一条主动提醒")
+    elif event_type == "hitl_confirm":
+        # [M5-2 t9] 熔断确认摘要：只出「工具名+结果档」，票据/nonce/参数原文绝不出网
+        base = "高危操作 {}：{}".format(str(p.get("tool") or "?")[:40],
+                                       str(p.get("result") or "?")[:20])
+    elif event_type == "hitl_timeout":
+        base = "高危操作 {} 预留超时，已自动取消".format(str(p.get("tool") or "?")[:40])
     else:
         base = _LABELS.get(event_type, "事件通知")
     return "{}，详情看控制台".format(base)[:SUMMARY_MAX]
