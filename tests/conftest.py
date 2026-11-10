@@ -213,3 +213,24 @@ def pytest_configure(config):
     _os.makedirs(root, exist_ok=True)
     config.option.basetemp = _os.path.join(
         root, "%s-%d" % (_time.strftime("%Y%m%d-%H%M%S"), _os.getpid()))
+
+
+# ---------------------------------------------------------------------------
+# 7. 凭据管理器隔离层（#373 secret 渠道批，2026-11-10）：解析链凭据管理器级
+#    探测（tunnel_client.resolve_master_secret_path → secret_vault.has_credential
+#    → CredReadW）测试态必须零碰真实系统凭据库——真机若已灌入
+#    xiaoju3/relay/master_secret，hermetic 路径解析测试会被真凭据命中（违反
+#    「测试绝不真读写本机凭据管理器」铁律）。autouse 全局屏蔽：把运行时开关
+#    XIAOJU3_TUNNEL_SECRET_VAULT 硬置空串（生产环境无此键=探测照常，仅测试
+#    进程受影响）；vault 单测自管 monkeypatch.setenv("...","1") 自然分层覆盖
+#    （mock 优先级高于本层，同历史隔离层先例）。
+# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _isolate_secret_vault():
+    from unittest import mock as _mock
+    patcher = _mock.patch.dict(os.environ, {"XIAOJU3_TUNNEL_SECRET_VAULT": ""})
+    patcher.start()
+    try:
+        yield
+    finally:
+        patcher.stop()

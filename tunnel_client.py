@@ -39,12 +39,17 @@ SealedBox 封装会话密钥(key_delivery)后，把 op:http 请求加密穿隧�
 配置（env，os.environ 优先，.env 文件兜底——collab_hub _load_env 同款）:
   XIAOJU3_TUNNEL_ENABLED       =1 才启动（缺省关）
   XIAOJU3_TUNNEL_URL           缺省 wss://198.18.6.73:8443
-  XIAOJU3_TUNNEL_SECRET        master_secret 文件路径（只读；与服务器同源，
+  XIAOJU3_TUNNEL_SECRET       master_secret 文件路径（只读；与服务器同源，
                                token=SHA256(secret+device_id)，_dev/relay/auth.py 口径。
-                               路径三级解析 resolve_master_secret_path：显式配置 >
-                               随包 xiaoju3_data/relay/secret.key > 开发仓库
-                               _dev/relay/secret.key；显式配置缺失=报错不启动，
-                               绝不静默换文件）
+                               解析链 resolve_master_secret_path：显式配置 >
+                               凭据管理器（vault:// 令牌，Windows 凭据管理器
+                               渠道——2026-11-10 老板拍板，安全第一绝不明文
+                               存储；secret_vault.py 实现）> 随包 xiaoju3_data/
+                               relay/secret.key > 开发仓库 _dev/relay/secret.key；
+                               显式配置缺失=报错不启动，绝不静默换文件）
+  XIAOJU3_TUNNEL_SECRET_VAULT  凭据管理器级开关：缺省（键不存在）=开，
+                               显式 "1"=开，其他（""/"0"）=关（测试隔离层
+                               与特殊部署用；关后凭据管理器级整级跳过）
   XIAOJU3_TUNNEL_ACCOUNT       缺省 acc-001
   XIAOJU3_TUNNEL_DEVICE_ID     缺省 PC-S001
   XIAOJU3_TUNNEL_CAFILE        TLS 自签信任锚 PEM（wss+自签证书必须提供；
@@ -250,22 +255,45 @@ RELAY_BUNDLE_DIR = os.path.join("xiaoju3_data", "relay")
 DEV_RELAY_SECRET = os.path.join("_dev", "relay", "secret.key")
 DEV_RELAY_CERT = os.path.join("_dev", "relay", "cloud", "relay_cert.pem")
 
+# #373 secret 渠道（2026-11-10 老板拍板：Windows 凭据管理器，安全第一绝不明文）：
+# 凭据管理器命中时 resolve_master_secret_path 返回 vault:// 令牌（不是文件路径），
+# read_master_secret_file 识别令牌走 secret_vault 读取分支——解析函数保持「返回
+# 可读源定位符」语义，三个调用点（隧道 _build_config / dashboard _m4_secret /
+# pairing）零改动。
+SECRET_VAULT_SCHEME = "vault://"
+
 
 def resolve_master_secret_path(env=None, root=None):
-    """master_secret 文件路径三级解析：显式配置 > 随包 > 开发仓库。
+    """master_secret 读取源四级解析：显式配置 > 凭据管理器 > 随包 > 开发仓库。
 
     语义（机箱原则 #373 + 不许瞎兜底铁律）：
     - env 显式指定 = 唯一事实源：缺失/损坏由调用方按既有 ValueError 口径
       报错，绝不静默换文件；
-    - env 缺省时才兜底：先随包 <root>/xiaoju3_data/relay/secret.key（安装器
-      渠道；当前不随包分发——master_secret 进公开安装包=泄露风险，明确停止），
-      再开发仓库 <root>/_dev/relay/secret.key（源码运行）；
+    - env 缺省时才兜底：凭据管理器（Windows 凭据管理器渠道，2026-11-10
+      老板拍板；命中返回 vault:// 令牌，供 read_master_secret_file 读取；
+      平台不支持/读失败/凭据不存在=该级未命中，继续走文件链——错误细节由
+      read_master_secret_file 在命中令牌时如实抛出）> 随包
+      <root>/xiaoju3_data/relay/secret.key（安装器渠道）> 开发仓库
+      <root>/_dev/relay/secret.key（源码运行）；
     - 全部不存在返回原样相对形态的最后一个候选（调用方读文件时自然报错）。
     """
     env = env or {}
     explicit = str(env.get("XIAOJU3_TUNNEL_SECRET") or "").strip()
     if explicit:
         return explicit
+    # 凭据管理器级（#373）：运行时开关 XIAOJU3_TUNNEL_SECRET_VAULT——缺省开
+    # （老板拍板渠道），显式非 "1"（空串/"0"）=关（测试隔离层用；生产 .env
+    # 可显式关回文件链）。开关开且 Windows 且凭据在位 → 返回 vault:// 令牌。
+    gate = env.get("XIAOJU3_TUNNEL_SECRET_VAULT")
+    if gate is None:
+        gate = os.environ.get("XIAOJU3_TUNNEL_SECRET_VAULT")
+    if gate is None or str(gate).strip() == "1":
+        try:
+            import secret_vault
+            if secret_vault.is_windows() and secret_vault.has_credential():
+                return SECRET_VAULT_SCHEME + secret_vault.CRED_NAME
+        except Exception:
+            pass   # 该级未命中：非 Windows / advapi32 缺失 / 探测异常 → 走文件链
     base = root if root is not None else _ROOT
     candidates = (
         os.path.join(base, RELAY_BUNDLE_DIR, "secret.key"),
@@ -300,7 +328,19 @@ def resolve_cafile_path(env=None, root=None):
 
 
 def read_master_secret_file(path):
-    """只读 master_secret（hex 文本 64 位=32B）；缺失/损坏抛 ValueError——生成权在服务器。"""
+    """只读 master_secret（hex 文本 64 位=32B）；缺失/损坏抛 ValueError——生成权在服务器。
+
+    #373 凭据管理器渠道（2026-11-10 老板拍板）：path 为 vault:// 令牌时走
+    secret_vault 读取分支（凭据 Blob 存 32B 原始字节）；读取失败原样抛
+    VaultError（ValueError 子类，调用方既有 except ValueError 口径不变）。
+    """
+    if isinstance(path, str) and path.startswith(SECRET_VAULT_SCHEME):
+        import secret_vault
+        try:
+            return secret_vault.read_secret(
+                path[len(SECRET_VAULT_SCHEME):] or secret_vault.CRED_NAME)
+        except secret_vault.VaultError as e:
+            raise ValueError(f"secret 凭据管理器读取失败: {e}")
     try:
         with open(path, "r", encoding="ascii") as f:
             hexstr = f.read().strip()
@@ -813,4 +853,6 @@ __all__ = ["start_background", "stop_background", "is_running",
            "backoff_delay", "handle_http_op", "dispatch_plain_payload",
            "read_master_secret_file", "derive_register_token", "build_error_resp",
            "build_register_frame", "TunnelConfig", "FRAGMENT_PLAIN_LIMIT",
-           "PROTOCOL_VERSION", "RELAY_VIA_HEADER", "RELAY_VIA_VALUE"]
+           "PROTOCOL_VERSION", "RELAY_VIA_HEADER", "RELAY_VIA_VALUE",
+           "resolve_master_secret_path", "resolve_cafile_path",
+           "SECRET_VAULT_SCHEME"]
