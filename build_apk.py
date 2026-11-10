@@ -247,13 +247,14 @@ def _sync_front_version(version_name):
     """
     import re as _re
     tag = "v%s" % version_name.lstrip("vV")
+    display = "小橘3号手机端 %s" % tag   # 2026-11-10 队长最终命名纪律：严禁拼接词后缀
     js = os.path.join(ROOT, "mobile_app.js")
     src = open(js, encoding="utf-8").read()
     new = _re.sub(r"var APP_VERSION = '[^']*';",
-                  "var APP_VERSION = 'Mobile %s';" % tag, src, count=1)
+                  "var APP_VERSION = '%s';" % display, src, count=1)
     if new != src:
         open(js, "w", encoding="utf-8", newline="\n").write(new)
-        print("[build] 前端 APP_VERSION 已同步 → Mobile %s" % tag)
+        print("[build] 前端 APP_VERSION 已同步 → %s" % display)
     for copy_path in (
             os.path.join(ROOT, "android_app", "www", "mobile_app.js"),
             os.path.join(ROOT, "android_app", "android", "app", "src",

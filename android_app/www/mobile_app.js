@@ -55,7 +55,7 @@
      * localStorage（新包首启）或与记录不符（覆盖安装/清数据）→ 清空全部
      * xj3_* 键，强制回到扫码配对。清空后立刻回写本构建号；同一构建重开
      * App 幂等不误清。 */
-    var APP_VERSION = 'Mobile v1.0.1.5';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走）；由 build_apk.py --version-name 在打包时改写并同步三源。安装域钥匙同源于本常量（2026-11-09 P0 修复） */
+    var APP_VERSION = '小橘3号手机端 v1.0.1.5';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。安装域钥匙同源于本常量（2026-11-09 P0 修复） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -4110,11 +4110,11 @@
     /* DOM 就绪后绑定暗门。M2.10.9 修复：旧实现=一次性 MutationObserver 绑定
      * 首个 .panel-body 里碰巧存在的版本行——关于面板是点开才渲染的，首绑时
      * 版本行根本不在 DOM=暗门实际已死（真机实锤：连点版本行零反应）。
-     * 改事件委托：任何时刻渲染出的「Mobile v」行点击都走同一条计数逻辑。 */
+     * 改事件委托：任何时刻渲染出的「小橘3号手机端 v」行点击都走同一条计数逻辑（2026-11-10 命名纪律同步）。 */
     document.body.addEventListener('click', function (ev) {
         var t = ev.target;
         if (!t || t.children.length > 0 || !t.textContent
-            || t.textContent.indexOf('Mobile v') < 0) { return; }
+            || t.textContent.indexOf('小橘3号手机端 v') < 0) { return; }
         t.style.cursor = 'pointer';
         t.style.userSelect = 'none';
         clickCount += 1;

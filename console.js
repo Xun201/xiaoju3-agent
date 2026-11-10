@@ -7601,7 +7601,7 @@ var qrcode = function() {
         const verText = window.__xiaoju3Version || '';
         const ver = document.createElement('div');
         ver.className = 'about-version';   // 连点 7 次=开发者暗入口（B2c 收尾）
-        ver.textContent = verText ? ('v' + verText) : 'v1.0.4';
+        ver.textContent = verText ? ('小橘3号 v' + verText) : '小橘3号 v1.0.4';
         ver.title = '连点 7 次查看权限状态';
         ver.style.cssText = 'opacity:.75;margin-bottom:10px;cursor:default;user-select:none;';
         const desc = document.createElement('div');

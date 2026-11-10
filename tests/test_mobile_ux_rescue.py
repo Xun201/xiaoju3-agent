@@ -355,7 +355,7 @@ class BulletproofLayoutAnchors(unittest.TestCase):
         sync_front_version.py（仅复制不改值）+ 闸四保证。"""
         import re
         js = _read("mobile_app.js")
-        self.assertRegex(js, r"var APP_VERSION = 'Mobile v[\d.]+';")
+        self.assertRegex(js, r"var APP_VERSION = '小橘3号手机端 v[\d.]+';")
         self.assertIn("终端版本号互不相关", js)
 
 

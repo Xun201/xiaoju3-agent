@@ -308,7 +308,7 @@ class PairRowAndVersionAnchorTests(M27SourceBase):
         --version-name（打包时写入）。锚语义：常量存在 + 独立版本纪律
         注释 + 关于页在线/离线双路径都展示本地常量。"""
         import re
-        self.assertRegex(self.js, r"var APP_VERSION = 'Mobile v[\d.]+';")
+        self.assertRegex(self.js, r"var APP_VERSION = '小橘3号手机端 v[\d.]+';")
         self.assertIn("终端版本号互不相关", self.js)
         about = _span(self.js, "function renderAboutPanel(body) {", "/* ==================== 6.6")
         self.assertEqual(about.count("'App 版本：' + APP_VERSION"), 2)

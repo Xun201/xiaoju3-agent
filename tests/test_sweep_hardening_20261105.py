@@ -136,7 +136,7 @@ class TestFrontVersionSource(unittest.TestCase):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
                 src = f.read()
             self.assertIn("终端版本号互不相关", src, rel)
-            self.assertRegex(src, r"var APP_VERSION = 'Mobile v[\d.]+';")
+            self.assertRegex(src, r"var APP_VERSION = '小橘3号手机端 v[\d.]+';")
 
 
 class TestSnapshotHook(unittest.TestCase):
