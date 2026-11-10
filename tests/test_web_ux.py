@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """前端体验三件套单元测试（S4，全部离线；独立文件，不动 test_dashboard.py）。
 
 覆盖（并行组 S4 任务 5/6/7，只动 console.js 与 index.html）：

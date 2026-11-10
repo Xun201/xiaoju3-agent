@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """check_pyz_bs4.py —— 生产打包验包闸（2026-11-04 老板令）。
 
 验证 PyInstaller 产物内嵌 PYZ 归档含 bs4 模块全套。

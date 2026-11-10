@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """思维链真流式 C2 测试（2026-10-05，#244）：SSE 路由协议/事件顺序/
 与旧路同最终态/异常 error 事件/旧 /api/chat 回归 + 前端静态锚（流式
 分支/回退路径/渐进渲染/textContent 口径）。mock smart_ask_stream 全离线。"""

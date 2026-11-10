@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """trace.db CLI 摘要（#282 M1 消费端）：python trace_stats.py [天数]
 
 零依赖（标准库）；默认最近 1 天。只读打开。

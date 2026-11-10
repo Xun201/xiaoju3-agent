@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """RAG 兜底上车测试（2026-10-28）：compress_context 成功路径事实沉淀。
 
 零污染铁律：conftest 哨兵 XIAOJU3_SUMMARY_FACTS_ENABLED=0 缺省关闸；

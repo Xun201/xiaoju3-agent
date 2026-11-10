@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · ha 域工具包（get_ha_devices + control_ha_device）。
 
 插件乐高化 P1 批迁 get_ha_devices；P3 批（2026-11-05 老板令）迁

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """xiaoju3.iss [Code] 段静态锚（安装器步 B3 修复，docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md §6）。
 
 锁定时序重构不回退：裸 StrToInt64 禁令 / InitializeSetup 钩子体禁建页与

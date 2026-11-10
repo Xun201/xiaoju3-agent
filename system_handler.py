@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """系统领域 handler（#227 批 0：location/creator/child/help，2026-10-13）。
 
 v2 领域拆分版（design_227b_boundary_v2.md）。轻分派+本体聚合本文件；

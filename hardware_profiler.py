@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """硬件自适应探测：给出 DEVICE_TIER 的 high / medium / low 推荐值。
 
 探测维度（全部只读，不修改任何系统配置）：

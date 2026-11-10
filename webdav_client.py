@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """webdav_client · 内置 WebDAV 客户端（M6 灵魂包云端落点，2026-11-10）。
 
 老板定稿（机箱原则）：WebDAV 客户端必须内置，绝不许要求用户装 rclone/AList。

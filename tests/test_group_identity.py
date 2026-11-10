@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#BUG-1112 群聊身份混淆三刀修复（2026-11-05 真机复盘批）。
 
 现场（F:/XUNandxiaoju3 history_qq.json 实录）：

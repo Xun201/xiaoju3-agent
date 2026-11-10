@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """intent_router 单元测试：自然语言意图路由（规则层 + 模型层 + dispatch）。
 
 全部离线可跑：

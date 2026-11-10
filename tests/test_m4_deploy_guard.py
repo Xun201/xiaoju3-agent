@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """批48 / M4：云端一键部署脚本加固的可回归验证（零外网、零真实 SSH）。
 
 背景：_dev/relay/deploy_cloud.py 旧版只上传 server.py，且「重启失败 /

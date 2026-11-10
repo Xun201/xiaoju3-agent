@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """关系层（#271① M1+ C 方案）——每用户持久关系参数。
 
 设计稿：_dev/design_271_m1plus_extension.md（六拍板全按推荐：R1

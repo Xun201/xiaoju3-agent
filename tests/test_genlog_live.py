@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """gen_log 真实浏览器冒烟测试（默认跳过）。
 
 设置环境变量 XIAOJU3_LIVE_TEST=1 且本机已装 playwright + chromium 时才运行：

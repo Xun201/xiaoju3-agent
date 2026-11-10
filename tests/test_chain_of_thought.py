@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """chain_of_thought 模块锚（#326）——VARIANTS + normalize + strip_pollution。"""
 import unittest
 import chain_of_thought as cot

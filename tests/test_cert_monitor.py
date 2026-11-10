@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """P1 中继证书监控回归锚（2026-11-05 老板批复批）。
 
 链路：心跳 6h 节流探测 TLS notAfter → <14 天落 agent_state/cert_alert.json

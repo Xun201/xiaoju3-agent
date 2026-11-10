@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """待办查询意图处理器（intent_router「todo_query」→ 本模块 list_reply）。
 
 直查共享待办库返回格式化 pending 清单，零模型参与——本地小模型对

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Turn/Step 可观测性测试锚（#282 M1，+10 锚）。
 
 隔离：每例 monkeypatch XIAOJU3_TRACE_DB_PATH 到临时库；brain 侧挂钩

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """专属 AI 协作工作台（2026-10-30 队长拍板：停止折腾第三方，用自己的底层能力封装）。
 
 架构：pywebview 独立窗（ui/index.html 三区界面）+ js_api 桥 + CollabHub 内核复用

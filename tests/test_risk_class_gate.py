@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """风险分级拍板门（第一期 P1-2，2026-11-04 老板令）。
 
 契约：manifest risk_class 字段缺省 low 走旁路；显式 high 的工具在无

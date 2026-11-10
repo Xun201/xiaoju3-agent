@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · system 域工具包（system_manage + restart_service，最高危域）。
 
 插件乐高化 P4 批（2026-11-05 老板令：最高危域最后动，此时前四批已验证

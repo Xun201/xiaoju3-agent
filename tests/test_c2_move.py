@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """批 C.2 新锚：location 搬家薄化对账（语句形态规范首用）。"""
 import io
 import re

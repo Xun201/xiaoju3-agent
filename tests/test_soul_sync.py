@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#319 批 2 锚（design_319_batch2_impl.md §五）：outbox 退避曲线/原子写/
 积压生活化/soul.db 幂等建表/core-only 包。2-a 先落 6 锚，端点与闭环锚随
 2-b/2-c 续增（+9 总账）。"""

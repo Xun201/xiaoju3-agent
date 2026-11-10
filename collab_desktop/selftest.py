@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """collab_desktop 逻辑自测（bypass webview，零联网）"""
 import importlib.util, os, sys, tempfile, time
 import unittest

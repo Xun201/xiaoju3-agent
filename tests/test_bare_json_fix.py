@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """裸 JSON bug 修复锚（2026-10-14 冒烟实锤：QQ 收到裸
 {"ui_tap_element":{...}}）。修①=strip_pollution 补工具名键 JSON 剥除；
 修②=解析失败幻觉调用诚实兜底。

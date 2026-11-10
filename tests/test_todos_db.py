@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """待办独立拆库测试（2026-10-04）：XIAOJU3_TODOS_DB_PATH 指向共享
 todos.db——缺省向后兼容（todos_db == memory_db）；分离模式 todos 落
 分离库、memories 留原库；首访自动迁移（按列名保 id，幂等标记）；

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 开机自启注册表工具（安装器方案步 A4a，docs/INSTALLER_STEP_A4_DESIGN.md §三）。
 
 HKCU Run 键（零 UAC、任务管理器"启动"页原生可见可关）：

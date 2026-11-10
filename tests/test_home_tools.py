@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """home_tools 单元测试：全离线，requests 全部 mock。
 
 覆盖：六类实体过滤与非六类剔除、Bearer 认证头、四种 action（turn_on/

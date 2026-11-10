@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """记忆领域 handler（#227 批 B：remember/gen_log/clear，分步落地）。
 
 v2 领域拆分版（design_227b_boundary_v2.md §二 handler 2；批 B 方案

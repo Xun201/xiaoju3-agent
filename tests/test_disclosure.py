@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """disclosure 过滤层锚（disclosure.py，design_297_phase2_unified §二小批
 2.2，2026-10-15）。
 

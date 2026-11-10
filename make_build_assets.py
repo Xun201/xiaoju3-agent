@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """构建资产生成器（安装器方案步 B1）：版本资源 + exe 图标。
 
 build_exe.bat 调用；也可独立运行（python make_build_assets.py）。产物：

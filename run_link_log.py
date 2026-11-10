@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """run_link_log · /gen_log 编排：DeepSeek 分享链接 → 开发日志。
 
 处理流程（功能文档 §6）：校验链接（须为 chat.deepseek.com/share/ 分享页）

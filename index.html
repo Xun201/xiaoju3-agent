@@ -2001,6 +2001,13 @@
                 </div>
                 <button id="settings-save" class="header-btn toolbar-right" type="button" title="保存修改项">💾 保存</button>
             </div>
+            <!-- 灵魂包云备份（M6-② 批86 重放）：导出全部私有状态→WebDAV 原子上传。
+                 口令=恢复唯一钥匙（丢失即灵魂丢失），弹窗输入绝不落 .env。 -->
+            <div class="soul-backup-row" id="soul-backup-row" style="display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--color-border, #e5e7eb);">
+                <span style="font-size:13px; color:var(--color-text-secondary);">灵魂包云备份</span>
+                <button id="soul-backup-btn" class="header-btn" type="button" title="导出记忆/待办/关系等全部状态并上传 WebDAV（半包永不落盘）">☁️ 备份</button>
+                <span id="soul-backup-status" style="font-size:12px; color:var(--color-text-hint, #9aa4b2);"></span>
+            </div>
             <div class="settings-list" id="settings-list">
                 <!-- 人格卡（#271 批 4，2026-10-15）：GET /api/persona/state 渲染
                      相处状态（行为层描述，严禁心理标签）；写=Lv3 门（后端 403

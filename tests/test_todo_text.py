@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/todo_text 单元测试（#261 纯文字待办入口，2026-10-07 三拍板）。
 
 全部离线：云端 ask_cloud 注入；库走 StateManager(tmp base_dir)；后台线程

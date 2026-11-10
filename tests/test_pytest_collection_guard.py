@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#305 幽灵根因修复锚：pytest 收集守卫。
 
 根因（WMI 四次铁证 12:17/12:24/12:31/12:35）：`python -m pytest` rootdir

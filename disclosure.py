@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 情绪记忆披露域（disclosure.py，#297 二期/design_297_phase2_unified
 §二小批 2.2，2026-10-15）。
 

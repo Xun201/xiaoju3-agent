@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """game_mode.py · 智能算力调度（两档模式，2026-10-27 队长拍板）。
 
 日常模式：Ollama keep_alive=-1 常驻，本地 r1 可用。

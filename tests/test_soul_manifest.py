@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """soul_manifest 单元测试（#319 批 1）：三档分类 / is_soul_path 各档 /
 soul_targets 清单收集 / default deny / 单一事实源契约。全离线。"""
 import os

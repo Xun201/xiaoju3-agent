@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#264 settings API 测试锚（B1，9+2 条）。
 
 隔离：settings_tiers.json/.env/trace.db 全部指临时目录（XIAOJU3_

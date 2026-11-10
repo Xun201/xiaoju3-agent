@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """qq_lifemate · waker：唤醒线程+独立记忆库数据层（切片 a）。
 
 共享状态单一归属：插件目录内所有持久化（memory.db 四表+meta）与唤醒

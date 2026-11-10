@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """search_tools 引擎降级链单元测试（全离线：requests 一律 mock）。
 
 覆盖（2026-10-01 搜索源切换任务）：

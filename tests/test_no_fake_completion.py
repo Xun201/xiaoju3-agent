@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """修 B 锚：出口否定感知兜底（design_fix_no_fake_completion 方案 A+B）。
 
 冒烟 R2 实锤：模型把诚实拒绝写进思考卡、正文剥空 → brain 兜底注入

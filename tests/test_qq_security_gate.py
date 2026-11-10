@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """QQ 最高安全红线锚（2026-11-02 队长令：防毒/防骗/防越权）。
 
 三层防线：①Prompt 双红线（QQ_CLOUD_SYSTEM+SYSTEM_PROMPT）②onebot 硬闸

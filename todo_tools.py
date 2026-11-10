@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · todo 域工具包（extract_todos；待办提取后台受理）。
 
 插件乐高化 P1 批。dispatch="domain" 协议（同 file_tools 先例）。

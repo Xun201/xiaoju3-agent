@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """tools 单元测试：§7 权限新表门禁（write_file 免逐次动态密码——2026-09-30
 用户指令取消逐次 /sudo，Lv.3 等级门禁保留、control_ha_device 普通/危险动态
 分类、system_manage 三重门禁、read_file/list_files Lv.2 门槛、adb 维持 Lv.3、

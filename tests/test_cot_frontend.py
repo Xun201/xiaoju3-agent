@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 r"""console.js 前端体验优化（并行组 B）单元测试（全部离线，静态断言为主）。
 
 覆盖三块改动（只动 console.js，index.html 零改动）：

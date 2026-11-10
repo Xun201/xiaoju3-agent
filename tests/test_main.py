@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """QQ 接入层 main.py 离线单测（打 :5003 dashboard test client，大脑与 OneBot
 网络全 mock）。
 

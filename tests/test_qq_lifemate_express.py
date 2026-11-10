@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """qq_lifemate 表现力测试（切片 b/b+/三轨质检门）——概率契约/降级链/CQ 形态。
 
 全部 mock 网络与合成（真 Edge-TTS/SAPI/GLM-4V 不在测试里跑）；概率用注入

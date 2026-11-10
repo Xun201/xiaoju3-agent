@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 双根路径锚（exe 打包基建，方案见 docs/EXE_PACKAGING_PLAN.md §1）。
 
 两根语义：

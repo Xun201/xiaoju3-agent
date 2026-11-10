@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """agent_state/plugins/video_ingest · 信息摄取插件（#348，v0.2 转写闭环）。
 
 v0.1 元数据提取（yt-dlp，B 站真调 PASS）+ v0.2 转写闭环（2026-10-25）：

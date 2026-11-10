@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """tool_registry 统一工具登记表测试（2026-10-04 model_tool 合并钩子，
 docs/ARCHITECTURE_BOUNDARY.md §3.3）：声明唯一真相——tools/brain/prompts
 三处派生一致、旧集合快照不变、"新增工具只改登记表一处"锚、插件分派

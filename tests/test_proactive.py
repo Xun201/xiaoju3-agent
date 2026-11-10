@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """主动性引擎测试锚（#271③ Phase 0，plan_271c_phase0.md §6 +6 锚）。
 
 隔离：XIAOJU3_PROACTIVE_DB_PATH 全程指 tmp（mood 同款），绝不碰生产

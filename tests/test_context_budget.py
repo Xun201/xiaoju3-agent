@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """上下文预算门上车测试（2026-10-28）：brain._compress_history 与
 main._compress_and_save 的 Token 预算触发 + 影子审查接线行为。
 

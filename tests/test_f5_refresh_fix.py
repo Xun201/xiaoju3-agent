@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """F5/Ctrl+R 刷新修复测试（批63，2026-11-10 老板令）。
 
 根因（实锤）：pywebview 生产非 debug 态 AreBrowserAcceleratorKeysEnabled=False

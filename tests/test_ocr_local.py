@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """OCR 模块单元测试（标准 mock 写法：@mock.patch("urllib.request.urlopen")）。
 
 遵守队长指令：①不在测试里用 mock.patch.object(ocr_local.urllib.request,...)

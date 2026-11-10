@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/accounting 单元测试：记账本增删查汇总与原子落盘。
 
 全部离线可跑：账本路径经 env XIAOJU3_ACCOUNT_BOOK 注入 tmp 目录

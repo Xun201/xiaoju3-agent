@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """mood 状态机测试锚（#271① M1，+13 锚）。
 
 隔离纪律：每例 monkeypatch XIAOJU3_MOOD_DB_PATH 到临时库，零生产

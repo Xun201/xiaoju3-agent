@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """M3 能力分级锚（2026-11-02 计划书批 1：capabilities 端点+手机端消费）。
 
 - relay server GET /api/capabilities 返回 L2 层能力清单

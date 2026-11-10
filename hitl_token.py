@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """hitl_token · 非对称密钥 HITL 熔断跨端确认（M5-2 安全红线，2026-11-10）。
 
 【方案稿】.scratch/hitl_key_design_20261110.md（本文档头引用，含 Android

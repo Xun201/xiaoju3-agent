@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """link_logger / batch_logger / dev_logger / run_link_log 链路测试。
 
 抓取与总结全部 mock，绝不真联网；全部离线可跑（文件副作用用 tmp 目录）。

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """emoji_manager 离线单测：收藏 / 去重 / 容量截断 / 按标签与随机取用 /
 缺失标签时的下载兜底（架构 §10 #6 闭环）/ 下载规格（assets/emoji 目录、
 标签+URL 哈希文件名、Content-Type 扩展名推断、失败返回 None）。

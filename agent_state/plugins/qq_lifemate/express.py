@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """qq_lifemate · express：表现力编排（切片 b，2026-10-27 队长拍板 M1）。
 
 语音主链 Edge-TTS（音质好才拟人）/ SAPI(pyttsx3 Huihui) 离线兜底；

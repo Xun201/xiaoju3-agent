@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """M2.5 双特性回归锚（2026-11-01 队长令：思维链三态 + 待办三组抽屉）。
 
 锚定对象：mobile_app.js / mobile.css 源件 + mobile.html 内联段（三处同步纪律：

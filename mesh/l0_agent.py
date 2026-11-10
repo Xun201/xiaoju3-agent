@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """L0 agent（M1 脊柱期）——香橙派 3B 设备代理。
 
 部署到香橙派后常驻运行，完成三件事：

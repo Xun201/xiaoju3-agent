@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """关系层测试锚（#271① M1+ C 方案，+10 锚）。
 
 隔离：每例 monkeypatch XIAOJU3_RELATIONSHIP_DB_PATH 到临时库。

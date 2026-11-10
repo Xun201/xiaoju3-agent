@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · uiautomator 界面元素精准点击。
 
 按《架构设计文档》§5 安卓接管三件套之二：uiautomator dump 导出当前屏幕

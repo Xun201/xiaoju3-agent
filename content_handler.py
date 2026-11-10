@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """内容/比赛领域 handler（#227 批 0：待办族+send_image，2026-10-13）。
 
 v2 领域拆分版（design_227b_boundary_v2.md；v1 单 handler 思路已证伪

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """关系化人格演化批 1 测试锚（#271，design_271_personality_evolution_v2）。
 
 范围=存储层（rel_mode 表 + event_stats + 6 开关 tri-state）——判定算法

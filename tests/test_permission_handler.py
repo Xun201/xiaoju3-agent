@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """permission_handler 单元锚（#227 批 A）。
 
 黄金样本（38 条 tests/data）管端到端等价，本文件管分支组合与回调

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 本地 OCR 模块（Xiaomi-OCR-0 via Ollama）。
 
 设计：

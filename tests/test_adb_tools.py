@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """adb_tools / android_ui_tools / vision_tools 单元测试：全离线。
 
 subprocess 与网络全部 mock：ADB 三原语命令行组装、uiautomator XML 解析

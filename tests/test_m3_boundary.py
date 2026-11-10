@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """M3 边界防御测试（通宵狂欢令：边界死角拉满）。
 
 覆盖：capabilities 端点契约稳定性（字段值锁死——push/search 未来翻转时

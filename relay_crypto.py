@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """relay_crypto · PC 隧道守护客户端加密面（M2 任务①，2026-11-01）。
 
 自 _dev/relay/crypto.py（M1 KEM-DEM 模块，2026-10-31 RS2 里程碑 b 片）提炼的

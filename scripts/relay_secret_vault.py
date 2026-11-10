@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """#373 凭据管理器灌钥 CLI（管理员手动把 master_secret 灌入 Windows 凭据管理器）。
 
 动作三件：set（stdin 灌入）/ get（验在位+长度，不回显内容）/ delete（删除）。

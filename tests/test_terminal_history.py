@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """终端 CLI 聊天记录写入 agent_state/history_terminal.json 测试（全部离线）。
 
 跨组契约：终端 REPL 每轮对话（用户消息 + 助手回复）写入

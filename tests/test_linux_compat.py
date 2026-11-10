@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """T-03 Linux 适配层回归锚（Project: Everywhere 2026-11-04）。
 
 在 Windows 开发机上验证 Linux 兼容逻辑的静态面（动态面待 Ubuntu 真机）：

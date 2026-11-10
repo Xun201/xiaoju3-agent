@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """identity_manager 身份ID 体系（批45，2026-11-06 造物主架构令）。
 
 底层独立账号体系——身份ID (Identity ID) 是全系统唯一通行证：

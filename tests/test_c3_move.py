@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """批 C.3 新锚：todo 搬家薄化对账（语句形态规范，C.2 同款）。"""
 import io
 import re

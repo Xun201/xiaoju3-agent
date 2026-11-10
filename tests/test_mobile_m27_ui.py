@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """M2.7 移动批回归锚（Mobile v1.1.2，2026-11-01）：九特性语句形态锚 +
 内联段同步锚。锚定对象：mobile_app.js / mobile.css 源件 + mobile.html 内联段
 （三处同步纪律：APK 执行内联版，内联缺=修复没进包）。

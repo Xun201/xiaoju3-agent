@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """agent_state/plugins/stock_assistant · 炒股辅助插件（二期：全量流水线）。
 
 队长三层选股逻辑（纯代码硬算，LLM 只做政策面解读）：

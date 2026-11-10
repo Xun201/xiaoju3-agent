@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """ntfy_push 测试锚（#370，ntfy_design_20261110.md §6）。
 
 纪律：全 mock（绝不真发网络请求——requests.post 的 patch 用 addCleanup

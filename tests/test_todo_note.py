@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """待办说明折叠测试（2026-10-05 #239）：note 列迁移与缺省兼容 /
 set_todo_note 读写 / POST /api/todos/<id>/note 路由 / content→note
 拆分解析四形态 / #240 特殊切分 / 前端渲染锚（note 在→渲染、空→不渲染、

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """migration 单元测试：全离线。
 
 覆盖：

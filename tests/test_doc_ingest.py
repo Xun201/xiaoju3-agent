@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """doc_ingest 知识库插件异常用例测试（验收纪律 2：边界+异常覆盖）。
 
 隔离策略：真插件源码 copy 进 tmp 外部目录（external_dir patch）+装载，

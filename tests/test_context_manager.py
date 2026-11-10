@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/context_manager 单元测试：前情提要压缩逻辑。
 
 全部离线可跑：用替身 brain 模块（注入 sys.modules）mock 双脑

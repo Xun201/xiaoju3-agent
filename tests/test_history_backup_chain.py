@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """history_backup.py 备份链高强度单测（批63，2026-11-10）。
 
 背景：2026-11-09 22:52 生产 history_console.json 被覆写清空且零留底。

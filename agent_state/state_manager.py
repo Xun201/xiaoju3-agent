@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 状态外置层：SQLite 长期记忆 + 会话落盘。
 
 按《架构设计文档》§4：long_term.db 长期记忆（memories 表）与

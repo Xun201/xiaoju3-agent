@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """M3 capabilities 端点并发压测（模拟 100 手机同时请求）。
 
 直接跑 relay server 的 api_capabilities handler（绕网络层走 ASGI test

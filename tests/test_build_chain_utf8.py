@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """打包链 UTF-8 根治锚（批65，2026-11-10）。
 
 事故（05:49 实锤）：make_build_assets.py 的 ✅ Emoji 输出在 GBK 子进程

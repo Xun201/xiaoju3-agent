@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """#373 凭据管理器渠道（Windows Credential Manager）测试锚——全部 mock ctypes 层，
 绝不真读写本机凭据管理器（铁律）。
 

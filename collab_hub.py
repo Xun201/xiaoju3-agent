@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """collab_hub · AI 多方协作总线服务（2026-10-30 队长"Multi-Agent UI"核心）。
 
 职责（宿主 :5003 dashboard 进程，start_background_services 拉起 daemon 线程）：

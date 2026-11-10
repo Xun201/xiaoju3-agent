@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """批82 soul backup 端点测试（WebDAV 备份 UI 后端）。
 
 覆盖：缺口令 400 / 导出成功 200+uploaded=false(WebDAV 未配置 note) /

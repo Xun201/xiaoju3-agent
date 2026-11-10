@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """multi_brain.py · QQ 生命体全量多脑接管（design_multi_brain.md v2 MVP）。
 
 老板拍板：QQ 生命体收到的所有消息（非工具指令）统一走

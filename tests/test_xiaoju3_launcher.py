@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """统一启动器（xiaoju3_launcher）单元测试（全部离线）。
 
 铁律：不真实拉起 xiaoju3_dashboard.py / heartbeat——Popen、打印、sleep、

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Hindsight 工程记忆检索注入（阶段二方案 A，2026-11-05 老板拍板）。
 
 契约（设计稿 _dev/docs/Hindsight整合设计稿_20261105.md）：

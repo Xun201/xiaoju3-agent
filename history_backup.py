@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """history_backup.py — 会话历史覆写前自动备份链（2026-11-10 批63）。
 
 背景（2026-11-09 22:52 生产事故）：生产 history_console.json 16144B/50 条

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """ntfy_push · 手机推送转发通道（#370，官方免费公共通道 ntfy.sh）。
 
 设计稿：.scratch/ntfy_design_20261110.md（lead 审查通过；选型=ntfy.sh

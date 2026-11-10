@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """关系化人格演化（#271，design_271_personality_evolution v2）——关系模式层。
 
 一句话：底色天生（prompts.py 赤狐五特质，永不变），脾气是处的（本模块

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """移动端断连根治（netfix 2026-10-31 P0-2）回归锚。
 
 背景（三路审查实锤）：APK 内 BASE='' 时同源探活 fetch('/api/health') 被

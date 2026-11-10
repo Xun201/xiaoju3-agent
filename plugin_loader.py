@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugin_loader · 外部插件总线（#312 一期，2026-10-25 五点拍板落地）。
 
 设计正档 _dev/design_plugin_arch.md。核心哲学：不发明新机制，把既有三张

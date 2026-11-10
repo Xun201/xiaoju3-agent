@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/todo_extractor · DeepSeek 分享链接 → 待办事项提取。
 
 按 docs/TODO_EXTRACT_DESIGN.md §3：抓取复用 link_logger（零改造）、云端

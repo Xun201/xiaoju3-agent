@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 灵魂同步（#319 批 2：回写 outbox+自回写闭环）。
 
 设计稿 _dev/design_319_batch2_impl.md（D6-D9/D13/D14+S1-S5 已拍板）。

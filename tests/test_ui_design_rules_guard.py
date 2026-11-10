@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """UI 设计规则守卫（UI_Design_Rules.md 铁律自动化，批63）。
 
 2026-11-09 老板令：任何前端改动必须遵循 UI_Design_Rules.md，严禁廉价感。

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """选股强拦截·onebot_event 全链模拟测试（2026-10-28 真机惨败抢救）。
 
 走完整 main.onebot_event 入口（含拟人节奏防抖逻辑），覆盖：

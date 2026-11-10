@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """agent_state/state_manager 单元测试：建库 / 存取 / 截断 / 并发。
 
 全部离线可跑，数据库与会话文件均写入 tempfile 临时目录。

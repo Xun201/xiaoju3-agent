@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Turn/Step 可观测性（#282 M1）——三条链的行车记录仪。
 
 设计稿：_dev/design_282_turn_step_observability.md。

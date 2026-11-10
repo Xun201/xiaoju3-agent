@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 统一工具登记表（model_tool 合并钩子的唯一真相）。
 
 按 docs/ARCHITECTURE_BOUNDARY.md §3.3（2026-10-04 拍板①落地）：过去新增一个

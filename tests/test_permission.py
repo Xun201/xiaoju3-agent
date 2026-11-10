@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """permission 单元测试：Lv.1–Lv.4 权限新表（第二阶段 §7 用户指令）、继承语义、
 identity 读写 roundtrip（含 owner 标记）、Lv.2 密码注册、Lv.3 TOTP 激活+落盘、
 Lv.3 逐次动态密码/操作窗口、Lv.4 双因子与 grant/revoke、私有扩展挂载点回退。

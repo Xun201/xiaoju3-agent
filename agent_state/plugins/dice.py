@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """agent_state/plugins/dice · 插件总线一期验收样例（#312）。
 
 掷骰子：意图路由（"掷骰子"）+ 模型工具（ext_roll_dice）双通道演示。

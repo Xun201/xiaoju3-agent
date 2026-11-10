@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/todo_extractor 单元测试（2026-10-04 待办提取）。
 
 全部离线：抓取 fetch_deepseek_url 与云端 ask_cloud 均 mock；数据库经

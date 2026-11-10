@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """persona console 修复锚（冒烟实锤驱动：dashboard 两端点不传 user_id
 → mode_suffix uid 空串 → 控制台人格永不生效）。
 

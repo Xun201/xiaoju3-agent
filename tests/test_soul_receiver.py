@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#319 批 3-a 锚（design_319_batch3_impl.md §五）：Pi 接收器薄壳/双端闭环/
 部署物完整性。全 tmp 卷沙盒+子进程真 HTTP，零碰生产。"""
 import base64

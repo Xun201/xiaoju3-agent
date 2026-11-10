@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#264 配置面板 · settings API（B1 骨架）。
 
 设计稿：_dev/design_264_settings_panel.md v2 + 十三节 API 形态（B1 定稿）。

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """smart_ask_stream 流式决策入口测试（2026-10-05 C1，#244；纯后端不接线）：
 流式与同步同输出 / think→answer 事件顺序与拼接一致 / 工具环 tool 事件 /
 on_event=None 静默不崩 / 流中断向上抛 / 本地热切换云端。mock 模型全离线。"""

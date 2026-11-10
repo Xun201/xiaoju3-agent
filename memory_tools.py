@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · memory 域工具包（read_core_memory）。
 
 插件乐高化 P3 批（2026-11-05 老板令）：核心记忆库读取从 tools.py if/elif

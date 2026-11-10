@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Windows 子进程控制台窗口抑制（2026-10-04 尾巴 A）。
 
 现象：工具链子进程（adb / uiautomator / pip / playwright node driver）

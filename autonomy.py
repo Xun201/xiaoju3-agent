@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 演化放权统一件（autonomy.py，#297 二期/design_297_phase2_unified §一，2026-10-15）。
 
 三态放权阶梯的通用状态机：report（提之前先问）→ checkpoint（有把握

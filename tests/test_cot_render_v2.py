@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """任务 2 CoT DeepSeek 风格改版 + 任务 4 桌宠下线只留加速球（前端静态断言）。
 
 契据（2026-10-01 用户口径，独立于 tests/test_dashboard.py——该文件归主控）：

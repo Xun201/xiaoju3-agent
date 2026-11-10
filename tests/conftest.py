@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """pytest 全局夹具（三哨兵）。
 
 1. XIAOJU3_PLUGIN_AUTOLOAD=0（2026-10-25 #312 插件总线配套）：测试环境禁用

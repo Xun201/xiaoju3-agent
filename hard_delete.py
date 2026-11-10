@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """hard_delete.py — 项目级真删工具（2026-11-06 批34 老板红线令）
 
 背景：WorkBuddy 平台的 genie-safe-delete shim（sitecustomize.py）会拦截

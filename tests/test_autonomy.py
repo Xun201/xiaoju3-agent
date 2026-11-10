@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """演化放权统一件锚（autonomy.py，design_297_phase2_unified §一，2026-10-15）。
 
 状态机语义（拍板 E3）：promote N=5 连续未纠正升一档（累计 10 到

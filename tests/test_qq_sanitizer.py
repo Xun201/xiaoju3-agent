@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#322 QQ 出口/入口消毒锚（F1+F2，坑库 #20）。
 
 F1 = _strip_llm_pollution：<think> XML + 方括号 [think]/[plan] 变体 +

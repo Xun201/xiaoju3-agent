@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 桌面软件化主入口（pywebview 原生桌面窗口，desktop_launcher.py）。
 
 用户口径："像 exe 一样的本地独立桌面窗口"——双击/启动小橘3号.bat 拉起本模块：

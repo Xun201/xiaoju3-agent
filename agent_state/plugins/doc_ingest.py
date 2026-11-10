@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """agent_state/plugins/doc_ingest · 知识库摄取插件（#352，Book-to-Skill 一期）。
 
 队长 2026-10-25 视频灵感：扔一本 PDF/文档给小橘 → 切片入库 → 对话检索引用

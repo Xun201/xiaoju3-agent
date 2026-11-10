@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """build_apk.py —— APK 打包三道铁闸（2026-11-01 假打包事故根治，队长令）。
 
 事故：M2/M2.1 两批同步链漏重建真入口 assets/public/index.html，

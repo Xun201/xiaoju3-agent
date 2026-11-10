@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """摘要事实沉淀（RAG 兜底第三层，2026-10-28 上车）：compress_context 摘要
 **成功**后，从被压旧段提取关键事实（主人偏好/计划/约定，第三人称
 KEY=VALUE ≤5 条，双脑降级链），去重写入 long_term.db 的 summary_facts

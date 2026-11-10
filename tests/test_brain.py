@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """brain 双脑决策层单元测试（全部离线，requests 全 mock）。
 
 覆盖（任务口径）：

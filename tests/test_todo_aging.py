@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/todo_aging 单元测试（2026-10-07 时间老化+梯队递补四拍板）。
 
 全部离线：云端 ask_cloud 注入 MagicMock；库走 StateManager(tmp base_dir)。

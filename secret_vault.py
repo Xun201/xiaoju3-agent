@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """#373 云中继 master_secret 安全渠道：Windows 凭据管理器存储通道。
 
 2026-11-10 老板拍板：secret 渠道 = Windows Credential Manager（安全第一，

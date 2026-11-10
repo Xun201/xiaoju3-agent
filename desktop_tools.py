@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 桌面技能录制回放（DA1 · 阶段一：技能录制回放）。
 
 路线图：_dev/design_desktop_automation_roadmap.md（2026-10-31 队长拍板立项）。

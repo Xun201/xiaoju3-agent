@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Edge-TTS 语音合成接口（POST/GET /api/tts）单元测试（全部离线）。
 
 覆盖（任务 6 后端口径）：

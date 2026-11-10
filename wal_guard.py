@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """P0-4 SQLite WAL 模式（2026-11-05 老板批复，产品化防御加固批）。
 
 盲区报告实锤：5 个核心库（long_term/mood/proactive/relationship/trace）

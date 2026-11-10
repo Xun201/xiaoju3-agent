@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · 记账本插件（功能文档 §7："帮我记一下账"直达功能）。
 
 数据落盘 JSON（UTF-8）：默认 agent_state/account_book.json，

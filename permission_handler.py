@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """权限/身份领域 handler（#227 批 A：register/name/coder_auth/sudo/lv4 族/
 reset_fuse，2026-10-14）。
 

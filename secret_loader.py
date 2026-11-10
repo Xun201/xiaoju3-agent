@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """敏感环境变量 → Windows 凭据管理器（M5.5 R2-2，2026-11-10 秘书红队修复）。
 
 红队事实：生产 `xiaoju3_data/.env` 明文放着 13 个敏感项（DeepSeek/OneBot/

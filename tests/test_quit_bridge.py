@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#264 B2d④ 退出桥单测（desktop_launcher.QuitBridge / ui_pref / NapCat 全杀）。
 
 覆盖：

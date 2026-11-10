@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """devlog_export.py 离线单测（_dev 素材导出脚本，私有流水账管线）。
 
 全程临时库 + mock，绝不触碰真实 ~/.zcode 会话库；不读 message 正文。

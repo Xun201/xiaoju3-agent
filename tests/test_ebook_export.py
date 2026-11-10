@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/ebook_export 单元测试：EPUB 3 生成与会话转章节。
 
 全部离线可跑（纯 stdlib zipfile，无网络无浏览器）：用 zipfile 读回

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """小橘3号 · file 域工具包（list_files / read_file / write_file）。
 
 插件乐高化（统一 manifest v2）P0 试点批（2026-11-05 老板拍板：①试点域=

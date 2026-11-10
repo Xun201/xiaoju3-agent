@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/memory_sleep · #297 批 2 记忆睡眠批处理（exp04 sleep_cycle 主项目版）。
 
 心跳每天 1 次离线巩固（todo_aging 同款插件槽：静态 import + try/except

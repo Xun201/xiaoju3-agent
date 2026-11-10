@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """hardware_profiler 硬件探测单元测试（全部离线，psutil/subprocess 打桩）。
 
 覆盖（硬件自适应路由口径）：

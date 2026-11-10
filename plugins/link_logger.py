@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """plugins/link_logger · DeepSeek 分享页抓取（Playwright 无头浏览器真实渲染链路）。
 
 按《架构设计文档》§5 /《功能文档》§6：校验链接前缀须为

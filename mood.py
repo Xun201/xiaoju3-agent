@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """mood 状态机（#271① M1）——PAD 三维情绪参数，悄悄记账不改说话。
 
 设计稿：_dev/design_271_mood_statemachine.md（用户三拍板：基线

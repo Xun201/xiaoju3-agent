@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """#299 表情收藏三条件门测试锚（c+d 组合，11 条）。
 
 隔离：stickers 目录/meta 指临时目录；OneBot get_msg/下载 mock。

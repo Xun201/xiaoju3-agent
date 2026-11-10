@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """global_task_reviewer.py · 全局任务审查员骨架 v0（2026-10-28 午休施工）。
 
 **独立模块，主链路未接入**（设计稿：_dev/design_global_task_reviewer.md；
