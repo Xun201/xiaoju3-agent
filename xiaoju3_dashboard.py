@@ -1065,6 +1065,8 @@ NO_TEMP_TEXT = "暂无温度"
 # （最坏并发双 init，NVML 幂等无害），_NVML_FAILED 熔断 init 失败机器。
 _NVML_INITED = False
 _NVML_FAILED = False
+_NVML_FAILED_AT = None   # 批75：熔断时间戳（monotonic），TTL 300s 后自动重试
+_CPU_WARMED = False      # 批75：cpu_percent 非阻塞首调 0.0 兜底标记
 
 
 def _nvml_ready(mark_inited=False):
@@ -1087,10 +1089,20 @@ def _temp_from_nvml():
     改进程内 init 一次复用（_NVML_FAILED 熔断：init 失败机器本轮
     进程永不再试，保持"任何异常落回下一级链"口径，行为零变化）。
     锚：tests/test_system_temp.py（异常吞/复用不再重复 init/
-    失败熔断三态）+ tests/test_dashboard.py（mock 链不受影响）。"""
-    global _NVML_FAILED
+    失败熔断三态）+ tests/test_dashboard.py（mock 链不受影响）。
+
+    🔧 批75（秘书 P3 审计）：熔断加 300s TTL——进程级永久熔断会让
+    驱动短暂异常（如 NVIDIA 服务重启窗口）导致整场会话无 GPU 温度
+    且 UI 无提示；300s 后自动重试一次 init，重试开销可忽略（每 5 分钟
+    一次 vs 修复前每请求一次）。"""
+    global _NVML_FAILED, _NVML_FAILED_AT
     if _NVML_FAILED:
-        return None
+        now = time.monotonic()
+        if _NVML_FAILED_AT is None or (now - _NVML_FAILED_AT) < 300:
+            return None
+        # TTL 到期：解除熔断重试一次（重试再失败会重新盖上新时间戳）
+        _NVML_FAILED = False
+        _NVML_FAILED_AT = None
     try:
         import pynvml
         if not _nvml_ready():
@@ -1105,9 +1117,10 @@ def _temp_from_nvml():
         finally:
             pass   # 批73：会话级复用，不再每请求 nvmlShutdown
     except Exception:
-        # init/驱动异常：本轮进程熔断（init 失败大概率环境性，反复重试
-        # 只会每次白付一次异常开销；进程重启自然重试）
+        # init/驱动异常：熔断 300s（批75：TTL 化——短暂异常自愈，
+        # 持久异常（无 N 卡/未装驱动）每 300s 只白付一次重试开销）
         _NVML_FAILED = True
+        _NVML_FAILED_AT = time.monotonic()
     return None
 
 
@@ -1810,9 +1823,16 @@ def api_status():
     # cpu_percent(interval=None) 非阻塞读自上次调用以来的均值——本端点 2s
     # 轮询下两次采样间距 ≈ 轮询间隔，读数语义不变（首调返回 0.0 与旧口径
     # 全程阻塞 0.5s 的感知差异不可辨），单次延迟 0.5s → <1ms。
+    # 🔧 批75（秘书 P3 审计）：进程启动后首次读数 0.0——兜底：首调时先
+    # 发一次阻塞采样打底（仅一次 0.5s，此后永走非阻塞），UI 不再显示 0%。
     # 锚：tests/test_dashboard.py :: StatusApiTests 断言 interval=None。
+    global _CPU_WARMED
     try:
         cpu = float(psutil.cpu_percent(interval=None))
+        if cpu == 0.0 and not _CPU_WARMED:
+            psutil.cpu_percent(interval=0.5)   # 一次阻塞打底
+            cpu = float(psutil.cpu_percent(interval=None))
+            _CPU_WARMED = True
     except Exception:
         cpu = 0.0
     try:

@@ -70,7 +70,7 @@ class NvmlTempTests(unittest.TestCase):
         self.assertEqual(len(init_calls), 1)   # 复用：3 次调用 1 次 init
 
     def test_nvml_failure_fuse(self):
-        """批73 锚：init 失败 → 本轮进程熔断（_NVML_FAILED），后续调用
+        """批73 锚：init 失败 → 熔断（_NVML_FAILED），TTL 内后续调用
         直接 None 不再触 nvml（保持"落回下一级链"口径）。"""
         import types
         fake = types.ModuleType("pynvml")
@@ -83,8 +83,35 @@ class NvmlTempTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"pynvml": fake}):
             self.assertIsNone(dash._temp_from_nvml())
             self.assertIsNone(dash._temp_from_nvml())
-        self.assertEqual(len(init_calls), 1)   # 熔断：第 2 次不再试
+        self.assertEqual(len(init_calls), 1)   # 熔断：TTL 内第 2 次不再试
         self.assertTrue(dash._NVML_FAILED)
+        self.assertIsNotNone(dash._NVML_FAILED_AT)
+
+    def test_nvml_fuse_ttl_retry(self):
+        """批75 锚（秘书 P3 审计）：熔断 300s TTL 到期自动重试——
+        把失败时间戳回拨 301s 后，下一次调用应解除熔断重试 init；
+        重试再失败 → 重新熔断并盖上新时间戳。"""
+        import types
+        fake = types.ModuleType("pynvml")
+        init_calls = []
+
+        def _boom():
+            init_calls.append(1)
+            raise RuntimeError("no driver")
+        fake.nvmlInit = _boom
+        saved_failed = dash._NVML_FAILED
+        saved_at = dash._NVML_FAILED_AT
+        try:
+            with mock.patch.dict(sys.modules, {"pynvml": fake}):
+                dash._temp_from_nvml()             # 第一次失败 → 熔断
+                dash._NVML_FAILED_AT -= 301        # 时间戳回拨 = TTL 到期
+                self.assertIsNone(dash._temp_from_nvml())   # 重试再失败
+            self.assertEqual(len(init_calls), 2)   # TTL 解除后确实重试了
+            self.assertTrue(dash._NVML_FAILED)     # 重新熔断
+            self.assertIsNotNone(dash._NVML_FAILED_AT)
+        finally:
+            dash._NVML_FAILED = saved_failed
+            dash._NVML_FAILED_AT = saved_at
 
     def test_chain_prefers_nvml_when_available(self):
         """链首接线：nvml 有值时 get_cpu_temp 直接用它（WMI/sys 不再触达）。"""
