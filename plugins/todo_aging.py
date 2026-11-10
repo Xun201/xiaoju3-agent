@@ -6,6 +6,7 @@
 原 priority 列永不改动）。挂心跳每天 1 次（todos_meta.aging_last_date
 幂等闸，同天重入返回 None）；判级复用提炼链 PRIORITY_CRITERIA 同源防漂移，
 走云端同通道（本地小模型工具遵循不可靠）。AI 只建议、代码真升。
+#274 语义闸（2026-11-10 拍板②）：外部阻塞/纯挂账条目不升档（规则5+代码闸）。
 
 已知边界：HA 未配置（离线降级）时心跳循环不启动，老化随之停摆——
 正式版 HA 凭证常年在位（2026-10-06 补齐），可接受。
@@ -14,7 +15,11 @@ import datetime
 
 from agent_state.state_manager import state_manager
 from plugins.batch_logger import ask_cloud
-from plugins.todo_extractor import build_aging_prompt, parse_aging_json
+from plugins.todo_extractor import (
+    AGING_BLOCK_HINT_RE,
+    build_aging_prompt,
+    parse_aging_json,
+)
 from xiaoju3 import CLOUD_KEY, CLOUD_URL
 
 TIER_ORDER = ("P0", "P1", "P2", "P3", "P4", "P5")
@@ -38,14 +43,24 @@ def _age_in_days(created_at, today):
     return (today - d).days
 
 
+def _blocked_by_hint(t):
+    """#274 语义闸（2026-11-10 拍板②）：外部阻塞/纯挂账条目不参与升档。
+
+    content+note 合并前 400 字扫阻塞词表（AGING_BLOCK_HINT_RE 单源），
+    命中即跳过——误伤方向=漏升（保持原档可手动改），安全侧设计。"""
+    text = f"{t.get('content', '')} {t.get('note') or ''}"[:400]
+    return bool(AGING_BLOCK_HINT_RE.search(text))
+
+
 def run_daily_aging(sm=None, cloud_fn=None, api_key=None, cloud_url=None,
                     today=None, min_age_days=None):
     """每天一次的老化+递补编排（同天二次调用返回 None，心跳每 60s 重入安全）。
 
     流程：幂等闸 → 取 pending → 云端建议（build_aging_prompt/parse_aging_json）
-    → 代码兜底（满 N 天/只升不降/最多升一档/封顶 P0）写 effective_priority
-    → 梯队递补（run_backfill）。返回摘要 dict（promoted/backfilled）供日志与锚。
-    全程可注入（sm/cloud_fn/today/min_age_days），测试离线。
+    → 代码兜底（满 N 天/pin 豁免/#274 阻塞闸/只升不降/最多升一档/封顶 P0）
+    写 effective_priority → 梯队递补（run_backfill）。返回摘要 dict
+    （promoted/backfilled）供日志与锚。全程可注入（sm/cloud_fn/today/
+    min_age_days），测试离线。
     """
     sm = sm or state_manager
     cloud_fn = cloud_fn or ask_cloud
@@ -72,6 +87,8 @@ def run_daily_aging(sm=None, cloud_fn=None, api_key=None, cloud_url=None,
                 continue
             if t.get("pin"):
                 continue   # 固定优先级（2026-10-30 队长拍板）：pin 不老化
+            if _blocked_by_hint(t):
+                continue   # #274 语义闸（2026-11-10 拍板②）：外部阻塞/挂账不升
             cur_eff = t.get("effective_priority") or t.get("priority") or "P1"
             if _age_in_days(t.get("created_at"), today) < min_age_days:
                 continue   # 拍板①：创建满 N 天才真升

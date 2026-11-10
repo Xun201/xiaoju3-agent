@@ -94,6 +94,70 @@ class TodoAgingTests(unittest.TestCase):
         self.assertNotIn(fresh, promoted_ids)            # 不满 N 天不升
         self.assertNotIn(dem, promoted_ids)              # 降档建议忽略
 
+    def _fill_tiers(self):
+        """占住 P0/P1/P4/P5 四档（未被建议、不被闸拦的填充条），防递补级联
+        干扰断言——递补只填空档，六档全有货即不动作（级联语义见递补锚）。"""
+        for pri in ("P0", "P1", "P4", "P5"):
+            self._add(f"填充档位{pri}不参与建议", pri)
+
+    def test_block_hint_rejects_external_blocked(self):
+        """#274 语义闸（2026-11-10 拍板②）：AI 无视规则5 硬建议挂账条升档时，
+        代码兜底闸拒绝——content 或 note 命中阻塞词表即跳过，绝不落 eff。"""
+        self._fill_tiers()
+        blocked_content = self._add("赛后评估的远期功能项", "P3",
+                                    created="2026-09-01 08:00:00")
+        blocked_note = self._add("等队长拍板的条目", "P2",
+                                 created="2026-09-01 08:00:00")
+        healthy = self._add("无阻塞词的活跃条目", "P3",
+                            created="2026-09-01 08:00:00")
+        # AI 全部违规建议升档（含两条挂账条）——闸必须在兜底层拦住前两条
+        reply = (f'[{{"id": {blocked_content}, "suggest": "P1"}}, '
+                 f'{{"id": {blocked_note}, "suggest": "P0"}}, '
+                 f'{{"id": {healthy}, "suggest": "P2"}}]')
+        with mock.patch.object(todo_aging, "ask_cloud", return_value=reply):
+            summary = todo_aging.run_daily_aging(sm=self.sm, today=TODAY)
+        promoted_ids = [p["id"] for p in summary["promoted"]]
+        self.assertEqual(promoted_ids, [healthy])        # 只放行无阻塞词条
+        rows = {t["content"]: t for t in self.sm.get_todos(status="pending")}
+        # get_todos 返回 COALESCE( eff, 原档 )：未老化条显示原档（不升）
+        self.assertEqual(rows["赛后评估的远期功能项"]["effective_priority"], "P3")
+        self.assertEqual(rows["等队长拍板的条目"]["effective_priority"], "P2")
+        self.assertEqual(rows["无阻塞词的活跃条目"]["effective_priority"], "P2")
+
+    def test_block_hint_note_only_and_no_false_positive(self):
+        """#274 语义闸边界：note 单独命中也拦（content 干净不够）；
+        「等待」非阻塞语义不误伤（负例锚，防过闸全灭）。"""
+        self._fill_tiers()
+        note_hit = self._add("表面正常的条目", "P3",
+                             created="2026-09-01 08:00:00")
+        conn = sqlite3.connect(self.sm.todos_db)
+        conn.execute("UPDATE todos SET note = ? WHERE id = ?",
+                     ("[backlog] 等部署窗口，先挂账", note_hit))
+        conn.commit()
+        conn.close()
+        wait_ok = self._add("等待下一步指示", "P3",
+                            created="2026-09-01 08:00:00")   # 「等待」不在词表
+        reply = (f'[{{"id": {note_hit}, "suggest": "P1"}}, '
+                 f'{{"id": {wait_ok}, "suggest": "P1"}}]')
+        with mock.patch.object(todo_aging, "ask_cloud", return_value=reply):
+            summary = todo_aging.run_daily_aging(sm=self.sm, today=TODAY)
+        promoted_ids = [p["id"] for p in summary["promoted"]]
+        self.assertNotIn(note_hit, promoted_ids)          # note 命中=拦
+        self.assertIn(wait_ok, promoted_ids)              # 「等待」不误伤=放行
+        rows = {t["content"]: t for t in self.sm.get_todos(status="pending")}
+        self.assertEqual(rows["表面正常的条目"]["effective_priority"], "P3")
+
+    def test_prompt_rule5_and_wordlist_single_source(self):
+        """prompt 规则5 与代码闸同源锚：build_aging_prompt 硬性规则含
+        外部阻塞不升档条款；词表常量存在且被 todo_aging 引用（防漂移）。"""
+        prompt = todo_extractor.build_aging_prompt(
+            [{"id": 1, "priority": "P2", "content": "x",
+              "created_at": "2026-10-01"}])
+        self.assertIn("外部阻塞不升档", prompt)
+        self.assertIn("挂账", prompt)
+        self.assertIs(todo_aging.AGING_BLOCK_HINT_RE,
+                      todo_extractor.AGING_BLOCK_HINT_RE)
+
     def test_effective_only_increase_and_manual_clear(self):
         """只增不回退 + 拍板④手动清：降档/同档/非法档一律 False；升档写
         effective 且原列不动；clear 后显示回归原档。"""
