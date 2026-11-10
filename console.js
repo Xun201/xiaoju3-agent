@@ -6444,6 +6444,52 @@ var qrcode = function() {
     }
     const settingsSaveBtn = document.getElementById('settings-save');
     if (settingsSaveBtn) settingsSaveBtn.addEventListener('click', saveSettings);
+
+    // ==================== 灵魂包云备份（M6-② 批82） ====================
+    // 「☁️ 备份」= 两步确认：showConfirm 口令警告（丢失即灵魂丢失）→ 弹窗
+    // 输入口令 → POST /api/soul/backup {passphrase, upload:true}。口令只在
+    // 内存里走一次请求，绝不 localStorage、绝不明文日志。WebDAV 未配置时
+    // 后端返回 note（本地留底），如实展示不谎报云端成功。
+    const soulBackupBtn = document.getElementById('soul-backup-btn');
+    const soulBackupStatus = document.getElementById('soul-backup-status');
+    if (soulBackupBtn) {
+        soulBackupBtn.addEventListener('click', function () {
+            showConfirm('灵魂包云备份',
+                '将导出聊天历史、待办、关系、偏好等全部状态并上传到 WebDAV。\n\n'
+                + '口令是恢复的唯一钥匙——丢了即灵魂丢失，请牢记（不要截图、不要存备忘录）。',
+                function () {
+                    const pass = window.prompt('设置备份口令（≥8 位，牢记）:');
+                    if (!pass) return;
+                    if (String(pass).length < 8) {
+                        showToast('❌ 口令至少 8 位——弱口令等于裸奔');
+                        return;
+                    }
+                    soulBackupBtn.disabled = true;
+                    if (soulBackupStatus) soulBackupStatus.textContent = '正在导出并上传…';
+                    fetch('/api/soul/backup', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ passphrase: pass, upload: true })
+                    }).then(function (r) { return r.json(); }).then(function (res) {
+                        const d = res.data || {};
+                        if (res.code !== 200) {
+                            if (soulBackupStatus) soulBackupStatus.textContent = '';
+                            showToast('❌ ' + (res.error || '备份失败'));
+                            return;
+                        }
+                        const msg = d.uploaded
+                            ? ('✅ 已上传云端（' + d.files + ' 个文件，'
+                               + Math.round((d.pack_size || 0) / 1024) + ' KB）')
+                            : ('✅ 已导出本地（' + (d.note || 'WebDAV 未配置') + '）');
+                        if (soulBackupStatus) soulBackupStatus.textContent = msg;
+                        showToast(msg);
+                    }).catch(function (err) {
+                        if (soulBackupStatus) soulBackupStatus.textContent = '';
+                        showToast('❌ 备份请求失败: ' + err);
+                    }).finally(function () { soulBackupBtn.disabled = false; });
+                });
+        });
+    }
     const settingsRefreshBtn = document.getElementById('settings-refresh');
     if (settingsRefreshBtn) settingsRefreshBtn.addEventListener('click', loadSettings);
     // #264 B2d③ B 方案：设置页「← 返回」= 回对话窗口（tab 栏无设置按钮后的退出路径）
@@ -8382,6 +8428,56 @@ var qrcode = function() {
                     txt.style.cssText = 'flex:1;min-width:0;'
                         + 'overflow-wrap:anywhere;';
                     txt.textContent = m.content || '';
+                    // #363 一期收尾（批84）：点内容弹只读详情卡——底层字段
+                    // （时间/分类/权重/情绪/访问数）在详情里全量展示，列表行
+                    // 保持脱敏。详情=纯展示零编辑（二期做编辑/搜索/筛选）。
+                    txt.style.cursor = 'pointer';
+                    txt.title = '点击查看详情';
+                    txt.addEventListener('click', function () {
+                        const ov = document.createElement('div');
+                        ov.className = 'xj3-modal-overlay';
+                        ov.style.zIndex = '60000';
+                        const cardEl = document.createElement('div');
+                        cardEl.className = 'xj3-modal-card';
+                        const t = document.createElement('div');
+                        t.className = 'xj3-modal-title';
+                        t.textContent = '记忆详情';
+                        const c = document.createElement('div');
+                        c.style.cssText = 'font-size:13px;line-height:1.7;'
+                            + 'color:var(--color-text,#1f2937);'
+                            + 'overflow-wrap:anywhere;max-height:40vh;'
+                            + 'overflow-y:auto;';
+                        c.textContent = m.content || '';
+                        const meta = document.createElement('div');
+                        meta.style.cssText = 'font-size:12px;'
+                            + 'color:var(--color-text-hint,#6b7280);'
+                            + 'margin-top:10px;border-top:1px solid '
+                            + 'var(--color-border,#e5e7eb);padding-top:8px;';
+                        meta.textContent = [
+                            '时间: ' + (m.timestamp || '—'),
+                            '分类: ' + (m.category || '—'),
+                            '权重: ' + (m.weight != null ? m.weight : '—'),
+                            '情绪: ' + (m.emotion_tag || '—')
+                                + (m.emotional_impact
+                                    ? '（' + m.emotional_impact + '）' : ''),
+                            '访问: ' + (m.access_count != null
+                                ? m.access_count : '—'),
+                            '状态: ' + (m.sink_status || '—'),
+                        ].join('　·　');
+                        const closeB = document.createElement('button');
+                        closeB.className = 'xj3-modal-btn xj3-modal-btn-secondary';
+                        closeB.style.cssText += 'margin-top:12px;';
+                        closeB.textContent = '关闭';
+                        closeB.addEventListener('click', function () {
+                            ov.remove();
+                        });
+                        cardEl.appendChild(t);
+                        cardEl.appendChild(c);
+                        cardEl.appendChild(meta);
+                        cardEl.appendChild(closeB);
+                        ov.appendChild(cardEl);
+                        document.body.appendChild(ov);
+                    });
                     line.appendChild(txt);
                     // 特殊状态小标签（普通条目零技术字段上屏）
                     if (m.sink_status === 'pending_sink') {
