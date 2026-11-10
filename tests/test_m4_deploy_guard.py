@@ -45,6 +45,11 @@ class DeployGuardTests(unittest.TestCase):
                 return 0, "/usr/bin/python3 server.py --host"
             if "HEALTH_OK" in cmd:
                 return 0, "HEALTH_OK(第1次): {\"ok\": true}"
+            # [批87] #374 断言矩阵新闸：verify_matrix 的 L1 循环/L2 capabilities
+            if "/api/capabilities" in cmd:
+                return 0, '{"protocol_version": 1, "devices": []}'
+            if "for i in 1 2 3 4 5 6" in cmd:
+                return 0, '{"ok": true}'
             return 0, ""
 
         with mock.patch.object(self.dep, "run", fake_run), \
