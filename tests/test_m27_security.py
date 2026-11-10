@@ -335,5 +335,124 @@ class M27TodoLwwTests(unittest.TestCase):
         self.assertEqual(self.sm.get_todo_collapsed_groups(), ["done"])
 
 
+# ===========================================================================
+# [t2 鉴权矩阵探针补锚，2026-11-10，只增不减]
+# 矩阵空白格补齐：LAN 访客 × 四端点（既有锚只覆盖回环/中继两身份）；
+# 伪造身份头 HTTP 面攻击锚（test_identity.py 只测纯函数 resolve_internal）。
+# 全 Flask test_client + tmp 沙盒，零网络零生产数据触碰。
+# ===========================================================================
+class M27AuthMatrixLanTests(unittest.TestCase):
+    """LAN 访客（无凭证直连）× 四端点：与回环/中继同口径——不放宽。"""
+
+    LAN = {"REMOTE_ADDR": "198.18.1.0"}
+
+    def setUp(self):
+        self.client = dashboard.app.test_client()
+        tmp = tempfile.mkdtemp(prefix="xj3_m27_lan_")
+        self.hist_file = os.path.join(tmp, "history_console.json")
+        with open(self.hist_file, "w", encoding="utf-8") as f:
+            json.dump([{"role": "user", "content": "LAN隐私探针"}], f,
+                      ensure_ascii=False)
+        hist = mock.patch.object(dashboard, "HISTORY_FILE", self.hist_file)
+        hist.start()
+        self.addCleanup(hist.stop)
+
+    def _assert_guest_level(self, r):
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["data"]["level"], "guest")
+
+    def test_lan_guest_history_get_empty(self):
+        """LAN 访客拉历史必须空列表（与中继访客同隐私口径）。"""
+        r = self.client.get("/api/history", environ_base=dict(self.LAN))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["data"]["messages"], [])
+
+    def test_lan_guest_history_delete_403(self):
+        """LAN 访客 DELETE 历史=403 LV4 口径，绝不静默清空。"""
+        r = self.client.delete("/api/history", environ_base=dict(self.LAN))
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("LV4", r.get_json()["error"])
+        # 数据没被动：文件仍 1 条
+        with open(self.hist_file, encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)), 1)
+
+    def test_lan_guest_mesh_dispatch_403(self):
+        """LAN 访客派发任务=403 LV4 口径。"""
+        r = self.client.post("/api/mesh/dispatch", json={
+            "cap": "sensor.poll", "payload": {},
+            "idempotency_key": "m27-lan-probe"},
+            environ_base=dict(self.LAN))
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("LV4", r.get_json()["error"])
+
+    def test_lan_guest_identity_status_guest(self):
+        """LAN 访客身份视图=guest（无凭证不提权）。"""
+        r = self.client.get("/api/identity/status",
+                            environ_base=dict(self.LAN))
+        self._assert_guest_level(r)
+
+    def test_lan_guest_creator_credential_header_creates_separate_guest(self):
+        """LAN 访客伪造凭证头（错值）→ 仍访客（_guest_id 黑洞，不匹配即拒）。"""
+        r = self.client.get("/api/identity/status",
+                            environ_base=dict(self.LAN),
+                            headers={"XIAOJU3_CREATOR_ID": "ID-999999"})
+        self._assert_guest_level(r)
+
+
+class M27ForgeHeaderTests(unittest.TestCase):
+    """伪造身份头攻击面（HTTP 面）：无签名/错签/跨路径重放一律访客。"""
+
+    def setUp(self):
+        self.client = dashboard.app.test_client()
+        self.via = {dashboard.RELAY_VIA_HEADER: dashboard.RELAY_VIA_VALUE}
+
+    def test_relay_forged_identity_without_sig_is_guest(self):
+        """中继伪造身份头但不带签名 → 访客（fail-closed）。"""
+        from agent_state import identity_manager as _idm
+        r = self.client.get("/api/identity/status", headers={
+            **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID})
+        self.assertEqual(r.get_json()["data"]["level"], "guest")
+
+    def test_relay_forged_identity_bad_sig_is_guest(self):
+        """中继伪造身份头+错签 → 访客。"""
+        from agent_state import identity_manager as _idm
+        r = self.client.get("/api/identity/status", headers={
+            **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID,
+            "X-XJ3-Relay-Identity-Sig": "0" * 64})
+        self.assertEqual(r.get_json()["data"]["level"], "guest")
+
+    def test_relay_bridge_sig_path_binding_blocks_replay(self):
+        """桥签绑路径：A 端点正签重放到 B 端点 → 访客（防重放）。"""
+        from agent_state import identity_manager as _idm
+        secret = b"M" * 32
+        sig_a = dashboard.m4_derive_bridge_sig(
+            secret, _idm.CREATOR_ID, "/api/identity/status")
+        old = dict(dashboard._M4_SECRET_CACHE)
+        dashboard._M4_SECRET_CACHE["secret"] = secret
+        dashboard._M4_SECRET_CACHE["tried"] = True
+        try:
+            r = self.client.get("/api/identity/status", headers={
+                **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID,
+                "X-XJ3-Relay-Identity-Sig": sig_a})
+            self.assertEqual(r.get_json()["data"]["level"], "creator")
+            # 同签名打到另一路径（/api/history）→ 降级访客：私有历史不泄露
+            tmp = tempfile.mkdtemp(prefix="xj3_m27_replay_")
+            replay_hist = mock.patch.object(
+                dashboard, "HISTORY_FILE",
+                os.path.join(tmp, "history_console.json"))
+            replay_hist.start()
+            self.addCleanup(replay_hist.stop)
+            with open(dashboard.HISTORY_FILE, "w", encoding="utf-8") as f:
+                json.dump([{"role": "user", "content": "重放探针私有内容"}],
+                          f, ensure_ascii=False)
+            r2 = self.client.get("/api/history", headers={
+                **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID,
+                "X-XJ3-Relay-Identity-Sig": sig_a})
+            self.assertEqual(r2.get_json()["data"]["messages"], [])
+        finally:
+            dashboard._M4_SECRET_CACHE.clear()
+            dashboard._M4_SECRET_CACHE.update(old)
+
+
 if __name__ == "__main__":
     unittest.main()

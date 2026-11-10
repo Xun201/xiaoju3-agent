@@ -317,5 +317,137 @@ setTimeout(() => { console.log('__RESULT__' + JSON.stringify(results) + '__END__
         self.assertEqual(r.get("switched"), "", msg="陈旧标签页不应恢复")
 
 
+class F5EdgeAnchors(unittest.TestCase):
+    """边缘场景补锚（t3 前端审计，2026-11-10，只增不减）。
+
+    覆盖 11 条基线锚之外的五类边界：
+    ①快照 JSON 损坏（旧版本写入/被污染）→ 恢复静默跳过不抛错；
+    ②localStorage.getItem 抛异常（配额/隐私模式拒绝读）→ 恢复静默跳过；
+    ③双挂载重复触发（DOMContentLoaded+load 都到）→ 只恢复一次；
+    ④桥缺席（__xiaoju3Console 未就绪）→ 恢复不崩且草稿仍回归；
+    ⑤快照字段门控（空草稿/零滚动不写入快照，防恢复脏数据）。
+    """
+
+    def _node_edge(self, body_src, wait_ms=900):
+        return _run_node(r'''
+const fs = require('fs');
+const path = require('path');
+const root = %s;
+const src = fs.readFileSync(path.join(root, 'console.js'), 'utf-8');
+const results = { fatal: '' };
+try {
+  const makeEl = () => ({ value: '', scrollTop: 0, scrollHeight: 0,
+    clientHeight: 0, classList: { add(){}, remove(){}, contains(){ return false; } },
+    appendChild(){}, addEventListener(){}, style: {} });
+  const els = { 'chat-input': makeEl(), 'chat-history': makeEl() };
+  const store = {};
+  let getItemThrows = false;
+  let chatHistoryAbsent = false;
+  global.localStorage = {
+    setItem(k, v) { store[k] = v; },
+    getItem(k) {
+      if (getItemThrows) throw new Error('SecurityError: storage denied');
+      return store[k] === undefined ? null : store[k];
+    },
+  };
+  const handlers = {};
+  global.document = {
+    getElementById(id) {
+      if (chatHistoryAbsent && id === 'chat-history') return null;
+      return els[id] || null;
+    },
+    addEventListener(type, fn, cap) {
+      handlers[type + ':' + (cap ? 'cap' : 'bub')] = fn;
+    },
+    createElement: makeEl, documentElement: makeEl(), body: makeEl(),
+    querySelector() { return makeEl(); }, querySelectorAll() { return []; },
+  };
+  global.window = {
+    addEventListener(type, fn) { handlers['win:' + type] = fn; },
+    location: { href: '', reload() {} },
+    __xiaoju3Console: { switchTab(t) {
+      results.switchCalls = (results.switchCalls || 0) + 1;
+      results.switched = t; } },
+  };
+  global.navigator = { language: 'zh-CN' };
+  const segStart = src.indexOf("(function () {\n    'use strict';\n    var STATE_KEY");
+  if (segStart < 0) throw new Error('F5 module segment not found');
+  const segEnd = src.indexOf('})();', segStart) + 5;
+  eval(src.slice(segStart, segEnd));
+  %s
+} catch (e) { results.fatal = String(e && e.stack || e); }
+setTimeout(() => { console.log('__RESULT__' + JSON.stringify(results) + '__END__'); }, %d);
+''' % (json.dumps(PROJECT_ROOT), body_src, wait_ms))
+
+    def test_corrupt_snapshot_json_no_crash(self):
+        """①快照 JSON 损坏：JSON.parse 抛错被吞，页面正常（零恢复、零异常）。"""
+        r = self._node_edge(r'''
+  store.xj3_page_state_v1 = '{corrupted!! not json';
+  (handlers['DOMContentLoaded:bub'] || handlers['win:load'])();
+  results.draft = els['chat-input'].value;
+''')
+        self.assertEqual(r.get("fatal", ""), "",
+                         msg="损坏快照不得抛异常: %s" % r.get("fatal"))
+        self.assertEqual(r.get("draft"), "", msg="损坏快照不得回填草稿")
+
+    def test_snapshot_read_denied_no_crash(self):
+        """②localStorage 读取被拒（隐私模式/配额锁定）：恢复静默跳过，不崩。"""
+        r = self._node_edge(r'''
+  getItemThrows = true;
+  (handlers['DOMContentLoaded:bub'] || handlers['win:load'])();
+  results.draft = els['chat-input'].value;
+''')
+        self.assertEqual(r.get("fatal", ""), "",
+                         msg="读取被拒不得抛异常: %s" % r.get("fatal"))
+        self.assertEqual(r.get("draft"), "")
+
+    def test_restore_idempotent_double_mount(self):
+        """③双挂载重复触发：DOMContentLoaded 与 load 都到，switchTab 只调一次。"""
+        r = self._node_edge(r'''
+  store.xj3_page_state_v1 = JSON.stringify({ ts: Date.now() - 500,
+    tab: 'terminal', draft: '幂等草稿', scrollTop: 100 });
+  els['chat-history'].scrollHeight = 900; els['chat-history'].clientHeight = 600;
+  const dom = handlers['DOMContentLoaded:bub']; const load = handlers['win:load'];
+  if (!dom || !load) throw new Error('dual mount hooks missing');
+  dom(); load();
+  results.draft = els['chat-input'].value;
+''')
+        self.assertEqual(r.get("fatal", ""), "", msg=str(r.get("fatal")))
+        self.assertEqual(r.get("draft"), "幂等草稿", msg="草稿必须恢复")
+        self.assertEqual(r.get("switchCalls"), 1,
+                         msg="双挂载重复触发不得二次 switchTab")
+
+    def test_bridge_absent_restore_still_safe(self):
+        """④桥缺席（__xiaoju3Console 未就绪）：switchTab 跳过，草稿仍回归。"""
+        r = self._node_edge(r'''
+  store.xj3_page_state_v1 = JSON.stringify({ ts: Date.now() - 500,
+    tab: 'terminal', draft: '无桥草稿' });
+  delete global.window.__xiaoju3Console;   // 桥缺席
+  (handlers['DOMContentLoaded:bub'] || handlers['win:load'])();
+  results.draft = els['chat-input'].value;
+''')
+        self.assertEqual(r.get("fatal", ""), "",
+                         msg="桥缺席不得抛异常: %s" % r.get("fatal"))
+        self.assertEqual(r.get("draft"), "无桥草稿",
+                         msg="桥缺席只丢标签页维度，草稿必须恢复")
+        self.assertFalse(r.get("switched"), msg="桥缺席不得触发 switchTab")
+
+    def test_snapshot_field_gating(self):
+        """⑤快照字段门控：空草稿与零滚动位不写入（防恢复脏数据覆盖现场）。"""
+        r = self._node_edge(r'''
+  els['chat-input'].value = '';        // 空草稿
+  els['chat-history'].scrollTop = 0;   // 零滚动
+  const key = handlers['keydown:cap'];
+  if (!key) throw new Error('capture keydown handler missing');
+  key({ key: 'F5', keyCode: 116, ctrlKey: false, metaKey: false,
+        preventDefault() {} });
+  const snap = JSON.parse(store['xj3_page_state_v1'] || 'null');
+  results.snapKeys = snap ? Object.keys(snap).sort() : [];
+''')
+        self.assertEqual(r.get("fatal", ""), "", msg=str(r.get("fatal")))
+        self.assertEqual(r.get("snapKeys"), ["ts"],
+                         msg="空草稿/零滚动不得进快照: %s" % r.get("snapKeys"))
+
+
 if __name__ == "__main__":
     unittest.main()
