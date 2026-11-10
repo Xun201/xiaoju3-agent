@@ -114,7 +114,7 @@ class BootAndDoorAnchors(unittest.TestCase):
         js = _read("mobile_app.js")
         self.assertIn("__xj3Toast", js, "跨 IIFE toast 桥缺失（旧暗门 toast 哑根）")
         self.assertIn("还需点击 ' + remain", js, "每击剩余次数提示缺失")
-        self.assertIn("连点上方「App 版本」行 7 次", js, "关于页暗门可见提示缺失")
+        self.assertIn("连点上方版本行 7 次", js, "关于页暗门可见提示缺失（2026-11-10 命名纪律：展示行=APP_VERSION 全名，提示语不再硬编码「App 版本」）")
 
     def test_visibility_resume_reconnect(self):
         """锚⑧：回前台即探活+重连（安卓后台休眠恢复加速）。"""

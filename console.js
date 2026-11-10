@@ -3297,7 +3297,7 @@ var qrcode = function() {
                         // 暗入口第二触发点）
                         const fv = document.getElementById('footer-version');
                         if (fv) fv.textContent =
-                            'V' + String(d.version);
+                            '小橘3号 v' + String(d.version);
                     }
                     const cpuText = document.getElementById('cpu-text');
                     const cpuBar = document.getElementById('cpu-bar');

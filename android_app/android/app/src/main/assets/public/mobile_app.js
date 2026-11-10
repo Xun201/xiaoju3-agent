@@ -3810,9 +3810,9 @@
                 var card = el('div', 'panel-card');
                 appendIdentityStatus(card);
                 card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
-                card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
-                card.appendChild(el('div', 'panel-hint', '连点上方「App 版本」行 7 次可开启诊断模式（vConsole）'));
-                card.appendChild(el('div', 'panel-line', '服务版本：v' + v));
+                card.appendChild(el('div', 'panel-line', APP_VERSION));   /* 2026-11-10 命名纪律：常量即全名「小橘3号手机端 v[版本]」，禁止重复前缀 */
+                card.appendChild(el('div', 'panel-hint', '连点上方版本行 7 次可开启诊断模式（vConsole）'));
+                card.appendChild(el('div', 'panel-line', '小橘3号 v' + v));
                 card.appendChild(el('div', 'panel-line', '定位：本地个人辅助 AI 管家'));
                 body.appendChild(card);
                 body.appendChild(el('div', 'panel-hint',
@@ -3823,8 +3823,8 @@
                 var card = el('div', 'panel-card');   /* 离线也亮 App 版本（本地常量） */
                 appendIdentityStatus(card);
                 card.appendChild(el('div', 'panel-line', '小橘3号 移动端'));
-                card.appendChild(el('div', 'panel-line', 'App 版本：' + APP_VERSION));
-                card.appendChild(el('div', 'panel-hint', '连点上方「App 版本」行 7 次可开启诊断模式（vConsole）'));
+                card.appendChild(el('div', 'panel-line', APP_VERSION));
+                card.appendChild(el('div', 'panel-hint', '连点上方版本行 7 次可开启诊断模式（vConsole）'));
                 body.appendChild(card);
                 body.appendChild(el('div', 'panel-hint', '版本信息获取失败（离线？）'));
             });
