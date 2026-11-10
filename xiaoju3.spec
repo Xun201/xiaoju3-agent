@@ -225,6 +225,11 @@ datas=[
         'webdav_client',
         'sync_collab_bus',
         'secret_loader',
+        # [批82 2026-11-10] Argon2id 入包（老板拍板）：soul_pack 主 KDF 依赖，
+        # argon2.low_level 是 C 扩展（_argon2_cffi_bindings），必须显式收
+        'argon2',
+        'argon2.low_level',
+        '_argon2_cffi_bindings',
     ] + pw_hiddenimports + ytdlp_hiddenimports,
     hookspath=[],
     hooksconfig={},

@@ -1943,6 +1943,67 @@ def soul_writeback():
         return jsonify({"ack": False, "reason": f"内部异常: {e}"}), 500
     return jsonify({"ack": True, "protocol_version": 1, **result}), 202
 
+
+# ==================== 灵魂包云备份（M6-② WebDAV 接线，批82） ====================
+# 导出灵魂包 → 原子上传 WebDAV（put_atomic 半包永不落正式名）。口令由请求体
+# 提供（前端弹窗输入，绝不像 .env 落盘）；WebDAV 未配置=503 人话（不是 500）。
+# 令牌门："/api/soul/backup" 加入 LOCAL_TOKEN_SENSITIVE_PREFIXES（备份含全部
+# 私有状态=最高敏）。
+SOUL_BACKUP_DIR_NAME = "soul_backups"
+
+
+@app.route("/api/soul/backup", methods=["POST"])
+def soul_backup():
+    """灵魂包导出+WebDAV 云备份：{passphrase, upload:true} → {code, data}。
+
+    - passphrase 必填（空=400；口令是恢复的唯一钥匙，服务端不留存）；
+    - 导出走 soul_pack.export_pack（原子落盘 xiaoju3_data/soul_backups/）；
+    - upload=true 且 WebDAV 已配置 → backup_soul_pack 原子上传；未配置时
+      仅本地导出并如实返回 uploaded=false（不瞎报成功）；
+    - 任何 SoulPackError/WebDAVError → 400/503 人话，绝不静默半成功。"""
+    body = request.get_json(silent=True) or {}
+    passphrase = str(body.get("passphrase") or "")
+    want_upload = bool(body.get("upload", True))
+    if not passphrase:
+        return jsonify({"code": 400,
+                        "error": "缺少 passphrase——口令是恢复的唯一钥匙，"
+                                 "丢了即灵魂丢失"}), 400
+    import soul_pack as _sp
+    import webdav_client as _wd
+    out_dir = os.path.join(paths.DATA_ROOT, SOUL_BACKUP_DIR_NAME)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")   # 顶层 from datetime import datetime
+    pack_path = os.path.join(out_dir, "soul-%s.pack" % stamp)
+    try:
+        manifest = _sp.export_pack(pack_path, paths.DATA_ROOT, passphrase)
+    except _sp.SoulPackError as e:
+        return jsonify({"code": 400, "error": "灵魂包导出失败: %s" % e}), 400
+    result = {"code": 200, "data": {"pack": os.path.basename(pack_path),
+                                    "pack_sha256": manifest.get("pack_sha256"),
+                                    "pack_size": manifest.get("pack_size"),
+                                    "files": len(manifest.get("files", [])),
+                                    "absent": manifest.get("absent", []),
+                                    "uploaded": False}}
+    if not want_upload:
+        return jsonify(result)
+    if not _wd.enabled():
+        result["data"]["note"] = ("WebDAV 未配置（XIAOJU3_WEBDAV_URL/USER/"
+                                  "PASS），包已留本地 " + SOUL_BACKUP_DIR_NAME)
+        return jsonify(result)
+    try:
+        remote = _wd.backup_soul_pack(pack_path)
+        result["data"]["uploaded"] = True
+        result["data"]["remote"] = remote
+    except _wd.WebDAVError as e:
+        # 上传失败但本地包完好：200+uploaded=false（诚实，不谎报云端成功）
+        result["data"]["note"] = "WebDAV 上传失败（本地包已留底）: %s" % e
+    return jsonify(result)
+
+
+# "/api/soul/backup" 加入敏感端点集合（含全部私有状态=最高敏）
+LOCAL_TOKEN_SENSITIVE_PREFIXES = LOCAL_TOKEN_SENSITIVE_PREFIXES + (
+    "/api/soul/backup",)
+
+
 @app.route("/api/history", methods=["GET"])
 def api_history():
     """聊天历史 API：{code, data:{messages:[...]}}（按时间正序）。

@@ -112,10 +112,19 @@ for %%I in (dist\xiaoju3-*-setup.exe) do (
     echo 瀹夎鍖呭ぇ灏? %%~zI 瀛楄妭
 )
 
-rem [2026-11-05] 浜х墿鑷姩褰掍綅浜や粯涓績锛堣€佹澘浠わ細鐩綍瑙勮寖锛?
-if not exist "浜や粯涓績\瀹夎鍖匼鐢佃剳\姝ｅ紡鐗? mkdir "浜や粯涓績\瀹夎鍖匼鐢佃剳\姝ｅ紡鐗?
-copy /y dist\xiaoju3-%XJ3_VER%-setup.exe "浜や粯涓績\瀹夎鍖匼鐢佃剳\姝ｅ紡鐗圽" >nul
-if errorlevel 1 (echo [WARN] 浜や粯涓績褰掍綅澶辫触锛堜笉闃诲锛?) else (echo [OK] 宸插綊浣? 浜や粯涓績\瀹夎鍖匼鐢佃剳\姝ｅ紡鐗圽xiaoju3-%XJ3_VER%-setup.exe)
+rem [2026-11-05] auto-deliver setup.exe to jiaofu center (boss order).
+rem [batch82 2026-11-10] copy errorlevel is NOT reliable (silent fail on
+rem CJK paths). Verify by if-not-exist after copy; missing = fail build.
+if not exist "交付中心\安装包\电脑\正式版" mkdir "交付中心\安装包\电脑\正式版"
+copy /y dist\xiaoju3-%XJ3_VER%-setup.exe "交付中心\安装包\电脑\正式版\" >nul
+if not exist "交付中心\安装包\电脑\正式版\xiaoju3-%XJ3_VER%-setup.exe" goto DELIVER_FAIL
+python -X utf8 -c "print('[OK] delivered and verified: jiaofu/电脑/正式版/xiaoju3-%XJ3_VER%-setup.exe')"
+goto DELIVER_DONE
+:DELIVER_FAIL
+python -X utf8 -c "print('[FAIL] deliver verify failed - build aborted')"
+endlocal
+exit /b 1
+:DELIVER_DONE
 
 echo [OK] build done (exe + setup, or exe only if Inno absent).
 rem [M6 2026-11-10] 协作总线单向同步：仓库 _dev -> 安装目录 xiaoju3_data\collab（生产不读仓库 Markdown）

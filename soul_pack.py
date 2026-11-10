@@ -28,10 +28,17 @@ import struct
 
 MAGIC = b"XJ3SOUL1"
 PACK_VERSION = 1
-KDF_NAME = "scrypt"
+# [批82 2026-11-10] KDF 切换 Argon2id（架构 6.8 定稿）：依赖 argon2-cffi
+# 入包后为主 KDF；scrypt 保留为环境缺席时的兜底（header.kdf.name 如实记录，
+# 恢复侧按 name 分派，新旧包都能解）。参数：Argon2id t=2/m=64MiB/p=2。
+KDF_NAME = "argon2id"
+KDF_SCRYPT_NAME = "scrypt"
 KDF_N = 1 << 14
 KDF_R = 8
 KDF_P = 1
+ARGON2_TIME_COST = 2
+ARGON2_MEMORY_COST = 65536   # KiB = 64 MiB
+ARGON2_PARALLELISM = 2
 SALT_LEN = 16
 NONCE_LEN = 12
 
@@ -51,11 +58,33 @@ class SoulPackError(Exception):
     """灵魂包任何失败都显式抛（绝不静默半恢复）。"""
 
 
-def _derive_key(passphrase, salt, n=KDF_N, r=KDF_R, p=KDF_P):
+def _argon2_available():
+    try:
+        import argon2.low_level  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _derive_key(passphrase, salt, n=KDF_N, r=KDF_R, p=KDF_P,
+                kdf=KDF_NAME):
+    """按 kdf 名派生 32B 密钥：argon2id（主）scrypt（兜底）。
+    恢复侧按 header.kdf.name 回传本函数，新旧包通吃。"""
     if not passphrase:
         raise SoulPackError("口令不能为空——口令丢失即灵魂丢失")
-    return hashlib.scrypt(str(passphrase).encode("utf-8"), salt=salt,
-                          n=n, r=r, p=p, dklen=32)
+    pw = str(passphrase).encode("utf-8")
+    if kdf == KDF_NAME and _argon2_available():
+        from argon2.low_level import Type, hash_secret_raw
+        return hash_secret_raw(pw, salt=salt, time_cost=ARGON2_TIME_COST,
+                               memory_cost=ARGON2_MEMORY_COST,
+                               parallelism=ARGON2_PARALLELISM,
+                               hash_len=32, type=Type.ID)
+    if kdf == KDF_NAME:
+        # 依赖缺席：显式走 scrypt 兜底（header 记 scrypt，不假装修好）
+        return hashlib.scrypt(pw, salt=salt, n=n, r=r, p=p, dklen=32)
+    if kdf == KDF_SCRYPT_NAME:
+        return hashlib.scrypt(pw, salt=salt, n=n, r=r, p=p, dklen=32)
+    raise SoulPackError("未知 KDF: %s" % kdf)
 
 
 def _aesgcm(key):
@@ -87,7 +116,7 @@ def build_manifest(picked, absent=(), created=None):
         "version": PACK_VERSION,
         "created": created,
         "kdf": {"name": KDF_NAME, "n": KDF_N, "r": KDF_R, "p": KDF_P,
-                "note": "argon2id 待依赖入包后切换（架构 6.8 定稿）"},
+                "note": "argon2id 主 KDF（架构 6.8 定稿）；scrypt=依赖缺席兜底"},
         "files": [{"path": p, "size": len(b), "sha256": _sha256(b)}
                   for p, b in sorted(picked.items())],
         "absent": list(absent),
