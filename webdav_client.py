@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import os
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, unquote
 
 import requests
 
@@ -46,11 +46,29 @@ def _base(url):
 
 
 def _url_for(remote_path):
+    """远端路径 → 完整 URL。安全：拒绝穿越（批93 秘书红队 P2）。
+
+    ①绝对路径（盘符/根斜杠/反斜杠）直接拒；②'.'/'..' 段拒；③拼出的
+    URL 必须仍以配置 base 为前缀（双保险——quote 后的 %2E%2E 也拦）。"""
     url, _u, _p = _cfg()
     if not url:
         raise WebDAVError("未配置 %s" % URL_ENV)
-    rel = "/".join(quote(seg) for seg in remote_path.strip("/").split("/") if seg)
-    return urljoin(_base(url), rel)
+    rp = str(remote_path or "")
+    if rp.startswith("/") or rp.startswith("\\") or (
+            len(rp) >= 2 and rp[1] == ":"):
+        raise WebDAVError("远端路径不允许绝对路径: %r" % rp[:60])
+    segs = [seg for seg in rp.split("/") if seg]
+    for seg in segs:
+        unq = unquote(seg)
+        if unq in (".", "..") or "\\" in unq or (len(unq) >= 2
+                                                   and unq[1] == ":"):
+            raise WebDAVError("远端路径不允许穿越段: %r" % seg[:60])
+    base = _base(url)
+    rel = "/".join(quote(seg) for seg in segs)
+    full = urljoin(base, rel)
+    if not full.startswith(base):
+        raise WebDAVError("远端路径逃逸出配置根: %r" % rp[:60])
+    return full
 
 
 def _auth():

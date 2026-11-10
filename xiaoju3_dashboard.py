@@ -351,27 +351,42 @@ def _local_token(force_new=False):
     if env:
         _LOCAL_TOKEN_CACHE["token"] = env
         return env
-    tok = ""
+    # [批93 秘书 P1 修复] 确定性派生：token = HMAC-SHA256(master_secret,
+    # "xiaoju3/local/session-token-v1")——三进程/重启后算出同值（凭据库
+    # 写竞态根治），master_secret 在凭据库不可猜 → 派生值不可猜（域分隔
+    # 防跨用途重放）。派生失败回退进程内随机（本层仍生效）并写事件库
+    # （不再 except 静默——失败必须留痕，秘书口径）。
     try:
-        import secret_vault
-        if secret_vault.has_credential(LOCAL_TOKEN_CRED):
-            raw = secret_vault.read_secret(LOCAL_TOKEN_CRED)
-            tok = (raw.decode("utf-8", "replace") if isinstance(raw, bytes)
-                   else str(raw or ""))
-    except Exception:
-        tok = ""
-    if not tok:
+        import hmac as _hmac
+        import hashlib as _hashlib
+        from tunnel_client import (read_master_secret_file,
+                                   resolve_master_secret_path)
+        secret = read_master_secret_file(resolve_master_secret_path())
+        if secret:
+            tok = _hmac.new(secret, b"xiaoju3/local/session-token-v1",
+                            _hashlib.sha256).hexdigest()[:32]
+            _LOCAL_TOKEN_CACHE["token"] = tok
+            return tok
+        raise RuntimeError("master_secret 缺失——无法派生本机令牌")
+    except Exception as e:
         import secrets as _secrets
         tok = _secrets.token_urlsafe(24)
+        _LOCAL_TOKEN_CACHE["token"] = tok
         try:
-            import secret_vault
-            # secret_vault 只收 bytes（拒绝 str 落库），这是 2026-11-10 实锤
-            secret_vault.write_secret(tok.encode("utf-8"), LOCAL_TOKEN_CRED,
-                                      comment="XiaoJu3 local session token")
+            with open(os.path.join(paths.DATA_ROOT, "agent_events_fallback.jsonl"),
+                      "a", encoding="utf-8") as _f:
+                import json as _json
+                _f.write(_json.dumps({
+                    "timestamp": __import__("datetime").datetime.now(
+                    ).isoformat(timespec="seconds"),
+                    "level": "WARN", "category": "system",
+                    "action": "local_token_derive_fallback",
+                    "target": "session_token", "result": "in_process_only",
+                    "details": {"cause": str(e)[:120]}},
+                    ensure_ascii=False) + chr(10))
         except Exception:
-            pass   # 落库失败：保留进程内令牌，本层仍生效
-    _LOCAL_TOKEN_CACHE["token"] = tok or None
-    return _LOCAL_TOKEN_CACHE["token"]
+            pass
+        return tok
 
 
 def _local_token_required(path):

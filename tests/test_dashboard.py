@@ -3486,3 +3486,34 @@ class PairingInfoApiTests(unittest.TestCase):
             self.assertNotIn(":", ip)   # 纯 IPv4（无端口混入）
 
 
+
+
+class LocalTokenDerivationTests(unittest.TestCase):
+    """批93 秘书 P1：本机令牌=HMAC(master_secret) 确定性派生。"""
+
+    def test_deterministic_same_secret_same_token(self):
+        import importlib
+        dash = importlib.import_module("xiaoju3_dashboard")
+        secret = b"unit-test-secret"
+        with mock.patch("tunnel_client.resolve_master_secret_path",
+                        return_value="fake"), \
+                mock.patch("tunnel_client.read_master_secret_file",
+                           return_value=secret), \
+                mock.patch.dict(os.environ,
+                                {"XIAOJU3_LOCAL_TOKEN": ""}):
+            dash._LOCAL_TOKEN_CACHE.update({"token": None, "tried": False})
+            t1 = dash._local_token()
+            dash._LOCAL_TOKEN_CACHE.update({"token": None, "tried": False})
+            t2 = dash._local_token()
+        self.assertEqual(t1, t2)
+        self.assertEqual(len(t1), 32)
+        dash._LOCAL_TOKEN_CACHE.update({"token": None, "tried": False})
+
+    def test_env_token_still_wins(self):
+        import importlib
+        dash = importlib.import_module("xiaoju3_dashboard")
+        with mock.patch.dict(os.environ,
+                             {"XIAOJU3_LOCAL_TOKEN": "env-token-xyz"}):
+            dash._LOCAL_TOKEN_CACHE.update({"token": None, "tried": False})
+            self.assertEqual(dash._local_token(), "env-token-xyz")
+        dash._LOCAL_TOKEN_CACHE.update({"token": None, "tried": False})

@@ -372,3 +372,27 @@ class WebdavMkcolSelfHealTests(unittest.TestCase):
                 mock.patch.object(wd.requests, "request") as mr:
             wd._ensure_parent_dir("file.pack")
         mr.assert_not_called()
+
+
+class WebdavTraversalGuardTests(unittest.TestCase):
+    """批93 秘书 P2：_url_for 路径穿越禁入（绝对路径/../.. 编码段）。"""
+
+    def setUp(self):
+        import webdav_client as wd
+        self.wd = wd
+        p = mock.patch.object(wd, "_cfg", return_value=(
+            "https://dav.example.com/soul/", "u", "p"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_traversal_segments_blocked(self):
+        for bad in ("../../etc/x", "../x", "/abs/path", "C:/Windows/x",
+                    "a/../../b", "seg/%2e%2e/x"):
+            with self.assertRaises(self.wd.WebDAVError, msg=bad):
+                self.wd._url_for(bad)
+
+    def test_normal_paths_pass(self):
+        self.assertEqual(self.wd._url_for("soul-test.pack"),
+                         "https://dav.example.com/soul/soul-test.pack")
+        self.assertEqual(self.wd._url_for("a/b/c.pack"),
+                         "https://dav.example.com/soul/a/b/c.pack")
