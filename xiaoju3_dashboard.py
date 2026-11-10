@@ -2624,6 +2624,62 @@ def api_memory_delete():
     return jsonify({"code": 200, "data": {"deleted_id": mid, "left": left}})
 
 
+# ==================== 多端状态漫游（#371，M4 冻结=只读形态） ====================
+# 瘦客户端（手机/平板）经 API 读取主机侧「状态快照」：近期历史摘要+界面偏好+
+# 记忆统计。creator 门禁（漫游数据=私有状态聚合）。M4 双端互写仍冻结，
+# 本端点只读、零写路径。
+
+@app.route("/api/roaming/state", methods=["GET"])
+def api_roaming_state():
+    """瘦端状态漫游聚合（#371 一期）：{history_summary, ui_pref, memory_stats}。
+
+    - history_summary：最近 5 条历史预览（content 截 60 字）——全文走
+      /api/history 既有端点；
+    - ui_pref：界面偏好只读透出（设备偏好语义跟设备走，瘦端自行决定采纳）；
+    - memory_stats：长期记忆条数+分类分布（隐私内容不出，只出统计）。"""
+    try:
+        from agent_state import identity_manager as _idm
+        _ident = _idm.current_identity()
+        _is_creator = _idm.is_creator(_ident)
+    except Exception:
+        _is_creator = False
+    if not _is_creator:
+        return jsonify({"code": 403,
+                        "error": "状态漫游需要 LV4 造物主设备——"
+                                 "请在电脑端控制台操作"}), 403
+    out = {"history_summary": [], "ui_pref": {}, "memory_stats": {}}
+    try:
+        hist = _read_console_history()
+        out["history_summary"] = [
+            {"role": m.get("role"), "ts": m.get("ts"),
+             "preview": str(m.get("content", ""))[:60]}
+            for m in hist[-5:]]
+    except Exception:
+        pass
+    try:
+        import json as _json
+        pref_path = os.path.join(AGENT_STATE_DIR, "ui_pref.json")
+        if os.path.isfile(pref_path):
+            with open(pref_path, "r", encoding="utf-8") as f:
+                out["ui_pref"] = _json.load(f)
+    except Exception:
+        pass
+    try:
+        from agent_state.state_manager import state_manager
+        import sqlite3 as _sq
+        conn = _sq.connect(state_manager.memory_db, timeout=3.0)
+        total = conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
+        by_cat = conn.execute(
+            "SELECT category, COUNT(*) FROM memories"
+            " GROUP BY category ORDER BY COUNT(*) DESC LIMIT 5").fetchall()
+        conn.close()
+        out["memory_stats"] = {"total": total,
+                               "by_category": {k: v for k, v in by_cat}}
+    except Exception:
+        pass
+    return jsonify({"code": 200, "data": out})
+
+
 @app.route("/api/events")
 def api_events():
     """页面级 UI 事件 SSE 长连接（#348 三期推模式）：后台任务（插件转写等）
