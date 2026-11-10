@@ -170,3 +170,50 @@ class IntentAndContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DualSourceFallbackTests(unittest.TestCase):
+    """#361 二源降级（批82）：主源炸→东财接管，双炸显式报错。"""
+
+    def test_primary_fail_falls_back_to_em(self):
+        """主源 top_industries 炸 → _scan_em_pipeline 接管（note 带二源标记）。"""
+        with mock.patch.object(sa, "top_industries",
+                               side_effect=RuntimeError("巨潮限流")), \
+                mock.patch.object(sa, "_em_industries",
+                                  return_value=[("BK0475", "银行", 1.0)]), \
+                mock.patch.object(sa, "_em_constituents", return_value=[
+                    {"code": "601077", "name": "渝农商行",
+                     "price": 7.3, "mktcap": 1.0}]), \
+                mock.patch.object(sa, "_cached",
+                                  side_effect=lambda k, fn, ttl=None: fn()), \
+                mock.patch.object(sa, "controller_latest",
+                                  return_value={"601077": "重庆国资委"}):
+            results = sa.scan_pipeline(log=lambda m: None)
+        self.assertEqual(len(results), 1)
+        self.assertIn("二源降级", results[0]["note"])
+        self.assertEqual(results[0]["rows"][0]["公司"], "渝农商行")
+
+    def test_both_sources_fail_raises(self):
+        """双源全炸：显式异常，绝不静默空表。"""
+        with mock.patch.object(sa, "top_industries",
+                               side_effect=RuntimeError("cninfo down")), \
+                mock.patch.object(sa, "_em_industries",
+                                  side_effect=RuntimeError("eastmoney down")), \
+                mock.patch.object(sa, "_cached",
+                                  side_effect=lambda k, fn, ttl=None: fn()):
+            with self.assertRaises(Exception):
+                sa.scan_pipeline(log=lambda m: None)
+
+    def test_primary_ok_no_fallback(self):
+        """主源健康：零降级（results 不带二源标记）。"""
+        with mock.patch.object(sa, "top_industries",
+                               return_value=[("C01", "银行业", 100.0)]), \
+                mock.patch.object(sa, "sina_sector_map",
+                                  return_value={"0360": "银行"}), \
+                mock.patch.object(sa, "controller_latest", return_value={}), \
+                mock.patch.object(sa, "_cached",
+                                  side_effect=lambda k, fn, ttl=None: fn()), \
+                mock.patch.object(sa, "sector_constituents", return_value=[]), \
+                mock.patch.object(sa, "match_sector", return_value="0360"):
+            results = sa.scan_pipeline(log=lambda m: None)
+        self.assertNotIn("二源", str(results[0].get("note", "")))

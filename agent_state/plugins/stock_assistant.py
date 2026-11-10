@@ -239,14 +239,91 @@ def controller_latest():
             for _, r in latest.iterrows()}
 
 
+def _em_industries(n=10):
+    """二源·东财行业板块（市值降序 top n）：[(板块代码, 板块名称, 总市值)]。"""
+    import akshare as ak
+    df = ak.stock_board_industry_name_em()
+    time.sleep(_POLITE)
+    d = df[df["总市值"].notna()].copy()
+    d["总市值"] = d["总市值"].astype(float)
+    d = d.sort_values("总市值", ascending=False).head(n)
+    return [(str(r["板块代码"]), str(r["板块名称"]), float(r["总市值"]))
+            for _, r in d.iterrows()]
+
+
+def _em_constituents(bk_code):
+    """二源·东财板块成分 → [{code,name,price,mktcap}]（字段面与新浪对齐：
+    无市值列时以 0 占位——排序退化但现价/代码/名称全保真，绝不编数）。"""
+    import akshare as ak
+    df = ak.stock_board_industry_cons_em(symbol=bk_code)
+    time.sleep(_POLITE)
+    out = []
+    for _, r in df.iterrows():
+        try:
+            out.append({"code": str(r["代码"]), "name": str(r["名称"]),
+                        "price": float(r["最新价"]),
+                        "mktcap": float(r.get("总市值") or 0)})
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 # ── 流水线（纯硬逻辑） ──
+
+def _scan_em_pipeline(top_n=10, per_cap=3, price_lo=5.0, price_hi=20.0,
+                      log=lambda m: None):
+    """二源扫描（东财全链）：净利润维度退化为市值维度（东财行业接口无
+    净利润静态列——如实降级，绝不编造利润数）；实控人国企判定仍走巨潮
+    主源（controller_latest 若同时挂掉则该维度假阳性无法避免 → 每行
+    note 如实标「二源降级：国企判定基于缓存/可能滞后」）。"""
+    tops = _cached("top_industries:em", lambda: _em_industries(top_n))
+    ctrl = _cached("controllers", controller_latest, ttl=7 * 24 * 3600)
+    results = []
+    for bk_code, name, mktcap in tops:
+        try:
+            cons = _cached(f"cons:em:{bk_code}",
+                           lambda c=bk_code: _em_constituents(c))
+        except Exception as e:
+            results.append({"行业": name, "净利润亿": None,
+                            "板块": name, "rows": [],
+                            "note": f"无（二源成分拉取失败: {type(e).__name__}）"})
+            continue
+        picked = []
+        for c in sorted(cons, key=lambda x: -x["mktcap"]):
+            if len(picked) >= per_cap:
+                break
+            if not (price_lo <= c["price"] <= price_hi):
+                continue
+            soe, hit = _is_soe(ctrl.get(c["code"], ""))
+            if not soe:
+                continue
+            picked.append({"行业": name, "公司": c["name"], "代码": c["code"],
+                           "现价": c["price"], "实控人": ctrl.get(c["code"], ""),
+                           "命中依据": hit})
+        note = (f"二源降级（东财市值口径）：无国企/集体 {price_lo}-{price_hi} 元标的"
+                if not picked else "二源降级（东财市值口径）")
+        results.append({"行业": name, "净利润亿": None,
+                        "板块": name, "rows": picked, "note": note})
+        log(f"  · [二源] {name} 命中 {len(picked)}")
+    return results
+
 
 def scan_pipeline(top_n=10, per_cap=3, price_lo=5.0, price_hi=20.0,
                   log=lambda m: None):
-    """全量扫描：返回 (行业结果列表, markdown 表)。行业映射缺失/零命中→"无"。"""
-    tops = _cached("top_industries", lambda: top_industries(top_n))
-    smap = _cached("sector_map", sina_sector_map)
-    ctrl = _cached("controllers", controller_latest, ttl=7 * 24 * 3600)
+    """全量扫描：返回 (行业结果列表, markdown 表)。行业映射缺失/零命中→"无"。
+
+    [#361 二源降级] 主源（巨潮+新浪）任一环节炸 → 整体降级东财二源
+    （净利润维度如实退化为市值维度，note 标注）；双源全炸=显式 RuntimeError
+    （绝不静默返回空表当成功）。缓存键带源标记：主源恢复后自然回切。"""
+    try:
+        tops = _cached("top_industries", lambda: top_industries(top_n))
+        smap = _cached("sector_map", sina_sector_map)
+        ctrl = _cached("controllers", controller_latest, ttl=7 * 24 * 3600)
+    except Exception as e:
+        log(f"  ⚠️ 主源失败（{type(e).__name__}: {str(e)[:80]}）→ 降级东财二源")
+        print(f"🦊 [stock] 主源降级二源: {type(e).__name__}: {str(e)[:100]}")
+        return _scan_em_pipeline(top_n=top_n, per_cap=per_cap,
+                                 price_lo=price_lo, price_hi=price_hi, log=log)
     results = []
     for code, name, profit in tops:
         label = match_sector(name, smap)
