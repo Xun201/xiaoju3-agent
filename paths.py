@@ -95,3 +95,44 @@ def apply_test_build():
 
 
 apply_test_build()   # import 副作用：读到 TEST_BUILD 即生效
+
+
+# ---------------------------------------------------------------------------
+# 8. 机箱原则守卫（M6，2026-11-10）：生产不得依赖开发仓库路径
+#    事故来源：生产 .env 的 TUNNEL_SECRET/IDENTITY/CAFILE 全指向
+#    F:\Orangepi_number3\...，仓库一移/一删生产隧道即死（真实实锤）。
+#    本函数只做**只读检测**，返回仍指向开发仓库的配置键名；启动时打警告，
+#    不改配置、不阻断启动（误报不能把生产搞挂）。
+# ---------------------------------------------------------------------------
+REPO_DEP_KEYS = (
+    "XIAOJU3_TUNNEL_SECRET",
+    "XIAOJU3_TUNNEL_IDENTITY",
+    "XIAOJU3_TUNNEL_CAFILE",
+    "XIAOJU3_COLLAB_SYNC",
+    "XIAOJU3_COLLAB_TASK",
+)
+
+
+def repo_dependency_violations(env=None, data_root=None):
+    """返回仍指向开发仓库（目录名含 Orangepi_number3）的配置键列表。
+
+    纯函数：env/data_root 可注入，离线可测。判据=值像绝对路径且包含
+    `Orangepi_number3`；已在 DATA_ROOT 之下的不报（那才是安装目录自己）。
+    """
+    env = os.environ if env is None else env
+    root = os.path.abspath(data_root or DATA_ROOT)
+    out = []
+    for key in REPO_DEP_KEYS:
+        val = str(env.get(key) or "").strip()
+        if not val:
+            continue
+        if "Orangepi_number3" not in val:
+            continue
+        try:
+            under_install = os.path.commonpath(
+                [os.path.abspath(val if not val.lower().endswith((".md", ".json", ".pem", ".key")) else os.path.dirname(val)), root]) == root
+        except (ValueError, OSError):
+            under_install = False
+        if not under_install:
+            out.append(key)
+    return out

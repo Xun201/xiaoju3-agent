@@ -201,6 +201,19 @@ try:
 except Exception:
     pass
 
+# [M6 机箱守卫，2026-11-10] 生产不得依赖开发仓库路径：只警告不阻断。
+# 事故来源：生产 .env 的 TUNNEL_SECRET/IDENTITY/CAFILE 曾全指向
+# F:\Orangepi_number3\...，仓库一移生产隧道即死（已迁安装目录）。
+try:
+    import paths as _paths_guard
+    if getattr(_paths_guard, "FROZEN", False):
+        _viol = _paths_guard.repo_dependency_violations()
+        if _viol:
+            print("⚠️ [机箱守卫] 以下配置仍指向开发仓库路径，生产可移植性有风险："
+                  + ", ".join(_viol))
+except Exception:
+    pass
+
 # ---------------------------------------------------------------------------
 # 统一配置（全部可被环境变量覆盖；默认值为中立值，不指向任何内网地址）
 # ---------------------------------------------------------------------------

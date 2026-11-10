@@ -1,0 +1,216 @@
+# -*- coding: utf-8 -*-
+"""soul_pack · 灵魂包导出与恢复（M6，2026-11-10 秘书攻坚批）。
+
+护城河二落地：记忆与物理硬件彻底解绑。本模块把「灵魂」（对话历史、待办库、
+关系库、偏好、身份/状态快照）打成单文件加密包；新设备用同一口令恢复即可接管。
+
+格式（v1）：
+    MAGIC(8) | ver(1) | salt(16) | nonce(12) | ct_len(4, big) | ciphertext
+    ciphertext = AES-GCM(key=scrypt(passphrase, salt), plaintext)
+    plaintext  = JSON {version, created, files: [{path, size, sha256, b64}], manifest}
+
+安全要点（对应老板三方案定稿与架构 6.8）：
+- 口令派生密钥：scrypt(N=2^14, r=8, p=1)。**Argon2id 待依赖入包后切换**
+  （当前环境 argon2 未安装，不假装修好；KDF 参数写进 header 供未来升级识别）。
+- AEAD 认证：AES-GCM 自带完整性；半包/截断/篡改一律解密失败，绝不静默半恢复。
+- 原子落盘：先写 .part 再 os.replace，中断不留半截包。
+- 恢复=按快照时间合并：本地文件比包内快照更新 → 保留本地并如实报告，不覆盖。
+"""
+from __future__ import annotations
+
+import base64
+import datetime
+import hashlib
+import hmac
+import json
+import os
+import struct
+
+MAGIC = b"XJ3SOUL1"
+PACK_VERSION = 1
+KDF_NAME = "scrypt"
+KDF_N = 1 << 14
+KDF_R = 8
+KDF_P = 1
+SALT_LEN = 16
+NONCE_LEN = 12
+
+# 灵魂白名单：只收「接管必需」的持久状态，绝不整目录打包（防隐私与体积失控）
+SOUL_FILES = (
+    "agent_state/history_console.json",
+    "agent_state/history_qq.json",
+    "agent_state/todos.db",
+    "agent_state/relationship.db",
+    "agent_state/preference.json",
+    "agent_state/tunnel_identity.json",
+    "agent_state/emergency_fuse.json",
+)
+
+
+class SoulPackError(Exception):
+    """灵魂包任何失败都显式抛（绝不静默半恢复）。"""
+
+
+def _derive_key(passphrase, salt, n=KDF_N, r=KDF_R, p=KDF_P):
+    if not passphrase:
+        raise SoulPackError("口令不能为空——口令丢失即灵魂丢失")
+    return hashlib.scrypt(str(passphrase).encode("utf-8"), salt=salt,
+                          n=n, r=r, p=p, dklen=32)
+
+
+def _aesgcm(key):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    return AESGCM(key)
+
+
+def _sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def collect_files(base_dir, files=None):
+    """按白名单收集（相对路径, bytes）；缺失文件跳过（如实报告在 manifest.absent）。"""
+    base = os.path.abspath(base_dir)
+    picked, absent = {}, []
+    for rel in (files or SOUL_FILES):
+        path = os.path.join(base, rel.replace("/", os.sep))
+        if not os.path.isfile(path):
+            absent.append(rel)
+            continue
+        with open(path, "rb") as f:
+            picked[rel.replace(os.sep, "/")] = f.read()
+    return picked, absent
+
+
+def build_manifest(picked, absent=(), created=None):
+    created = created or datetime.datetime.now().isoformat(timespec="seconds")
+    return {
+        "version": PACK_VERSION,
+        "created": created,
+        "kdf": {"name": KDF_NAME, "n": KDF_N, "r": KDF_R, "p": KDF_P,
+                "note": "argon2id 待依赖入包后切换（架构 6.8 定稿）"},
+        "files": [{"path": p, "size": len(b), "sha256": _sha256(b)}
+                  for p, b in sorted(picked.items())],
+        "absent": list(absent),
+    }
+
+
+def pack_bytes(picked, manifest, passphrase):
+    """内存态打包（纯函数，便于单测）。"""
+    plaintext = json.dumps({
+        "manifest": manifest,
+        "files": {p: base64.b64encode(b).decode("ascii")
+                  for p, b in picked.items()},
+    }, ensure_ascii=False).encode("utf-8")
+    salt = os.urandom(SALT_LEN)
+    nonce = os.urandom(NONCE_LEN)
+    key = _derive_key(passphrase, salt)
+    ct = _aesgcm(key).encrypt(nonce, plaintext, MAGIC + bytes([PACK_VERSION]))
+    return (MAGIC + bytes([PACK_VERSION]) + salt + nonce
+            + struct.pack(">I", len(ct)) + ct)
+
+
+def export_pack(pack_path, base_dir, passphrase, files=None):
+    """导出灵魂包（原子写：.part → rename）。返回 manifest。"""
+    picked, absent = collect_files(base_dir, files)
+    if not picked:
+        raise SoulPackError("没有可导出的灵魂数据（base_dir=%s）" % base_dir)
+    manifest = build_manifest(picked, absent)
+    blob = pack_bytes(picked, manifest, passphrase)
+    tmp = pack_path + ".part"
+    os.makedirs(os.path.dirname(os.path.abspath(pack_path)) or ".", exist_ok=True)
+    with open(tmp, "wb") as f:
+        f.write(blob)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, pack_path)
+    manifest["pack_sha256"] = _sha256(blob)
+    manifest["pack_size"] = len(blob)
+    return manifest
+
+
+def read_pack(pack_path, passphrase):
+    """读包并解密；任何结构/认证失败一律抛 SoulPackError（不静默）。"""
+    with open(pack_path, "rb") as f:
+        blob = f.read()
+    head = len(MAGIC) + 1 + SALT_LEN + NONCE_LEN + 4
+    if len(blob) < head:
+        raise SoulPackError("灵魂包不完整（%d 字节 < 头部 %d）——拒绝半包恢复"
+                            % (len(blob), head))
+    if blob[:len(MAGIC)] != MAGIC:
+        raise SoulPackError("不是灵魂包（魔数不符）")
+    ver = blob[len(MAGIC)]
+    if ver != PACK_VERSION:
+        raise SoulPackError("灵魂包版本 %d 不受支持（本端 %d）" % (ver, PACK_VERSION))
+    off = len(MAGIC) + 1
+    salt = blob[off:off + SALT_LEN]
+    off += SALT_LEN
+    nonce = blob[off:off + NONCE_LEN]
+    off += NONCE_LEN
+    ct_len = struct.unpack(">I", blob[off:off + 4])[0]
+    off += 4
+    ct = blob[off:off + ct_len]
+    if len(ct) != ct_len:
+        raise SoulPackError("灵魂包被截断（密文 %d/%d 字节）——拒绝半包恢复"
+                            % (len(ct), ct_len))
+    key = _derive_key(passphrase, salt)
+    try:
+        plain = _aesgcm(key).decrypt(nonce, ct, MAGIC + bytes([ver]))
+    except Exception as e:
+        raise SoulPackError("解密/验签失败（口令错误或包被篡改）: %s"
+                            % type(e).__name__)
+    try:
+        obj = json.loads(plain.decode("utf-8"))
+        manifest = obj["manifest"]
+        files = {p: base64.b64decode(b) for p, b in obj["files"].items()}
+    except Exception as e:
+        raise SoulPackError("灵魂包内容损坏: %s" % type(e).__name__)
+    # 逐文件校验（防包内自洽但单文件损坏）
+    for item in manifest.get("files", []):
+        p = item["path"]
+        if p not in files:
+            raise SoulPackError("清单声明了 %s 但包内缺失" % p)
+        if _sha256(files[p]) != item["sha256"]:
+            raise SoulPackError("文件 %s 校验和不符（包被篡改）" % p)
+    return manifest, files
+
+
+def _write_with_backup(path, data):
+    os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+    if os.path.exists(path):
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        try:
+            with open(path, "rb") as f:
+                old = f.read()
+            with open(path + ".bak-soulrestore-" + stamp, "wb") as f:
+                f.write(old)
+        except OSError:
+            pass
+    tmp = path + ".soultmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def restore_pack(pack_path, base_dir, passphrase, dry_run=False):
+    """恢复灵魂包：按快照时间合并（本地更新者保留）。返回报告 dict。"""
+    manifest, files = read_pack(pack_path, passphrase)
+    base = os.path.abspath(base_dir)
+    created = manifest.get("created") or ""
+    report = {"created": created, "restored": [], "kept_local": [],
+              "dry_run": bool(dry_run), "absent": manifest.get("absent", [])}
+    for rel, data in sorted(files.items()):
+        dest = os.path.join(base, rel.replace("/", os.sep))
+        if os.path.isfile(dest):
+            dest_mtime = datetime.datetime.fromtimestamp(
+                os.path.getmtime(dest)).isoformat(timespec="seconds")
+            if created and dest_mtime > created:
+                report["kept_local"].append({"path": rel,
+                                             "local_mtime": dest_mtime,
+                                             "pack_created": created})
+                continue
+        if not dry_run:
+            _write_with_backup(dest, data)
+        report["restored"].append(rel)
+    return report
