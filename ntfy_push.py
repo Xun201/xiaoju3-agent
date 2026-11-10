@@ -1,0 +1,207 @@
+# -*- coding: utf-8 -*-
+"""ntfy_push · 手机推送转发通道（#370，官方免费公共通道 ntfy.sh）。
+
+设计稿：.scratch/ntfy_design_20261110.md（lead 审查通过；选型=ntfy.sh
+先跑通功能，老板拍板 2026-11-10）。
+
+机制（fire-and-forget，绝不阻塞 publish 调用线程）：
+- forward(event_type, payload)：查白名单 → 入 daemon 线程的有界队列
+  （32 上限，满则丢）→ worker POST JSON 到 ntfy 根路径（5s 超时）；
+- Publish as JSON 模式：中文标题走 JSON 字段，绝不上 HTTP header
+  （requests header 值仅 latin-1 可编码，中文必炸——设计稿 §3.5 坑 1）；
+- 失败/丢弃只写 _dev/agent_events.jsonl（category=system），静默降级
+  零抛出，绝不影响主链；
+- 白名单硬编码：bus_progress/collab_msg 不在表内=明确不推
+  （bus_progress 高频，ntfy.sh 免费 250 条/日限额红线）；
+- env 开关：XIAOJU3_NTFY_ENABLED（缺省 0）/XIAOJU3_NTFY_BASE_URL
+  （缺省 https://ntfy.sh）/XIAOJU3_NTFY_TOPIC（必填才启用）+
+  可选 XIAOJU3_NTFY_TOKEN（Bearer；密钥不入库不入 git）。
+- 三件套可删纪律：删本文件+测试+模板后，ui_events 的 ImportError
+  旁路即恢复原行为，零残留。
+"""
+import json
+import os
+import queue
+import threading
+import time
+
+import requests
+
+ENABLED_ENV = "XIAOJU3_NTFY_ENABLED"
+BASE_URL_ENV = "XIAOJU3_NTFY_BASE_URL"
+TOPIC_ENV = "XIAOJU3_NTFY_TOPIC"
+TOKEN_ENV = "XIAOJU3_NTFY_TOKEN"
+EVENTS_PATH_ENV = "XIAOJU3_NTFY_EVENTS_PATH"   # 测试注入键（XIAOJU3_PROACTIVE_DB_PATH 同款）
+
+DEFAULT_BASE_URL = "https://ntfy.sh"
+QUEUE_MAX = 32     # 有界队列上限（满则丢，慢网络不拖垮广播线程）
+POST_TIMEOUT = 5   # 秒；公网单次请求上限
+SUMMARY_MAX = 120  # 脱敏摘要长度上限
+
+# 白名单硬编码（设计稿 §5.3）：value=ntfy priority（3=默认档 4=critical 档）
+_WHITELIST = {
+    "bus_reply": 3,
+    "video_note_done": 3,
+    "proactive_fire": 4,
+    "relay_approval": 4,
+}
+
+# 事件→通知标签（title 用；事件名本身可出网，正文不出网）
+_LABELS = {
+    "bus_reply": "任务回复",
+    "video_note_done": "视频转写完成",
+    "proactive_fire": "主动提醒",
+    "relay_approval": "中继审批",
+}
+
+_QUEUE = queue.Queue(maxsize=QUEUE_MAX)
+_WORKER = None
+_WORKER_LOCK = threading.Lock()
+_LOG_LOCK = threading.Lock()
+
+
+def enabled():
+    """总开关：ENABLED 置 1 且 TOPIC 非空才启用（缺省关=零网络零成本）。"""
+    on = str(os.environ.get(ENABLED_ENV, "0")).strip().lower() in ("1", "true", "on")
+    return bool(on and str(os.environ.get(TOPIC_ENV, "")).strip())
+
+
+def _summary(event_type, payload):
+    """脱敏摘要：只推"事件级一句话"，reply 正文/文件路径/记忆内容一律
+    不出网（设计稿 §5.2 脱敏红线；截断 ≤SUMMARY_MAX）。"""
+    p = payload if isinstance(payload, dict) else {}
+    if event_type == "video_note_done":
+        base = "《{}》转写完成".format(str(p.get("title") or "")[:60])
+    elif event_type == "proactive_fire":
+        base = str(p.get("text") or "有一条主动提醒")
+    else:
+        base = _LABELS.get(event_type, "事件通知")
+    return "{}，详情看控制台".format(base)[:SUMMARY_MAX]
+
+
+def _build_body(event_type, payload):
+    """Publish as JSON 消息体（中文标题走 JSON 字段，绝不上 HTTP header）。"""
+    return {
+        "topic": str(os.environ.get(TOPIC_ENV, "")).strip(),
+        "title": "🦊 {}".format(_LABELS.get(event_type, "通知")),
+        "message": _summary(event_type, payload),
+        "priority": _WHITELIST[event_type],
+        "tags": ["white_check_mark"],
+    }
+
+
+def _events_path():
+    """事件库路径：测试注入键 > paths.DATA_ROOT/_dev/agent_events.jsonl
+    （DATA_ROOT 锚与 cwd 解耦，#319 同款纪律）。"""
+    p = os.environ.get(EVENTS_PATH_ENV)
+    if p:
+        return p
+    try:
+        from paths import DATA_ROOT
+        return os.path.join(DATA_ROOT, "_dev", "agent_events.jsonl")
+    except Exception:
+        return os.path.join("_dev", "agent_events.jsonl")
+
+
+def _log_event(action, result, details, target="ntfy"):
+    """失败/丢弃审计（静默降级：审计自身失败也绝不抛出）。"""
+    try:
+        entry = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "level": "WARN",
+            "category": "system",
+            "action": action,
+            "target": target,
+            "result": result,
+            "details": {"note": str(details)[:300]},
+        }
+        path = _events_path()
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with _LOG_LOCK:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _post(body):
+    """真实出口：POST JSON 到 ntfy 根路径（5s 超时）。token 可选
+    （自建/受保护 topic 用 Bearer），密钥只走 env 不入库。"""
+    headers = {}
+    token = str(os.environ.get(TOKEN_ENV, "")).strip()
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    base = str(os.environ.get(BASE_URL_ENV, DEFAULT_BASE_URL)).strip() or DEFAULT_BASE_URL
+    resp = requests.post(base, json=body, headers=headers, timeout=POST_TIMEOUT)
+    resp.raise_for_status()
+
+
+def _worker_loop():
+    """daemon 消费线程：逐条 POST，单条失败只记审计不退出。"""
+    while True:
+        body = None
+        try:
+            body = _QUEUE.get()
+            if body:
+                try:
+                    _post(body)
+                except Exception as e:
+                    _log_event("ntfy_post", "failure",
+                               type(e).__name__ + ": " + str(e),
+                               target=str(body.get("topic") or ""))
+        except Exception:
+            pass
+        finally:
+            try:
+                _QUEUE.task_done()
+            except Exception:
+                pass
+
+
+def _ensure_worker():
+    """懒启动 daemon worker（进程退出随之消亡，无需 join）。"""
+    global _WORKER
+    with _WORKER_LOCK:
+        if _WORKER is None or not _WORKER.is_alive():
+            _WORKER = threading.Thread(target=_worker_loop,
+                                       name="ntfy-push", daemon=True)
+            _WORKER.start()
+
+
+def forward(event_type, payload=None):
+    """ui_events.publish() 末尾的转发入口（fire-and-forget，绝不抛出）。
+
+    返回 True=已入队；False=未推（开关关/不在白名单/未配置 topic/
+    队列满丢弃）。"""
+    try:
+        if not enabled() or event_type not in _WHITELIST:
+            return False
+        body = _build_body(event_type, payload)
+        try:
+            _QUEUE.put_nowait(body)
+        except queue.Full:
+            _log_event("ntfy_enqueue", "dropped",
+                       "queue full({}), drop {}".format(QUEUE_MAX, event_type))
+            return False
+        _ensure_worker()
+        return True
+    except Exception as e:
+        _log_event("ntfy_forward", "failure", type(e).__name__ + ": " + str(e))
+        return False
+
+
+def _reset_for_tests():
+    """测试辅助：清空队列（worker 阻塞在 get 上无碍，_post 由测试 mock）。"""
+    while True:
+        try:
+            _QUEUE.get_nowait()
+            _QUEUE.task_done()
+        except queue.Empty:
+            break
+
+
+def _drain_for_tests(timeout=5.0):
+    """测试辅助：等待队列清空（worker 已 mock _post 时秒级返回）。"""
+    deadline = time.time() + timeout
+    while _QUEUE.unfinished_tasks > 0 and time.time() < deadline:
+        time.sleep(0.01)

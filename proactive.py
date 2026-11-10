@@ -374,6 +374,13 @@ def proactive_tick(now=None):
         signature = "fire"
         _append_log("tension_release", "fire",
                     f"tension={tension:.2f}", now, events=ev_names)
+        try:   # #370 主动唤醒推送：经 ui_events 总线→ntfy 白名单
+               # （priority 4 critical 档）；全部抑制/配额闸已在本 tick
+               # 内生效，此行只在 fired=True 分支触发，绝不绕过
+            import ui_events
+            ui_events.publish("proactive_fire", text=f"张力释放 tension={tension:.2f}")
+        except Exception:
+            pass   # 推送失败不致命（ui_events 既有纪律）
         tension = 0.0
         last_fire = now.isoformat(timespec="seconds")
     else:

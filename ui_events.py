@@ -55,6 +55,14 @@ def publish(event_type, **payload):
             delivered += 1
         except queue.Full:
             pass   # 慢消费者：丢事件不阻塞（status 兜底可查回）
+    try:   # #370 ntfy 手机推送转发（fire-and-forget）：开关关/白名单外
+           # 在 forward 内部早退，转发失败静默，绝不影响 UI 广播主链
+        import ntfy_push
+        ntfy_push.forward(event_type, payload)
+    except ImportError:
+        pass   # ntfy 三件套整体删除后旁路=零残留
+    except Exception:
+        pass
     return delivered
 
 

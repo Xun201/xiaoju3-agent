@@ -1,0 +1,369 @@
+# -*- coding: utf-8 -*-
+"""ntfy_push 测试锚（#370，ntfy_design_20261110.md §6）。
+
+纪律：全 mock（绝不真发网络请求——requests.post 的 patch 用 addCleanup
+持久保活到用例结束，防 worker 异步消费时 patch 已退出真发网络的竞态）；
+开关缺省关=零影响生命线；边界/异常全覆盖——开关关零影响/白名单排除
+bus_progress/队列满丢弃/网络失败静默/中文 JSON 不炸/topic 未配置不发。
+"""
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import ntfy_push
+import ui_events
+
+
+def _ntfy_env(**over):
+    """启用态 env 三件套（topic=测试值；token 留空）。"""
+    env = {
+        "XIAOJU3_NTFY_ENABLED": "1",
+        "XIAOJU3_NTFY_BASE_URL": "https://ntfy.example",
+        "XIAOJU3_NTFY_TOPIC": "xiaoju3-test-topic",
+        "XIAOJU3_NTFY_TOKEN": "",
+    }
+    env.update(over)
+    return env
+
+
+class NtfyBase(unittest.TestCase):
+    """隔离基座：每用例前清队列+事件库注入 tmp，绝不碰生产事件库。"""
+
+    def setUp(self):
+        ntfy_push._reset_for_tests()
+        self.tmp = tempfile.mkdtemp(prefix="xiaoju3_ntfy_")
+        self.events = os.path.join(self.tmp, "agent_events.jsonl")
+        patcher = mock.patch.dict(os.environ,
+                                  {"XIAOJU3_NTFY_EVENTS_PATH": self.events})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(ntfy_push._reset_for_tests)
+
+    def _activate(self, post_mock=None, env=None):
+        """启用态 env + requests.post mock 持久保活（addCleanup LIFO：
+        用例结束后先还原 requests.post 再还原 env）。"""
+        ep = mock.patch.dict(os.environ, env or _ntfy_env())
+        ep.start()
+        self.addCleanup(ep.stop)
+        if post_mock is None:
+            post_mock = mock.MagicMock(return_value=mock.MagicMock(
+                raise_for_status=lambda: None, status_code=200))
+        pp = mock.patch.object(ntfy_push.requests, "post", post_mock)
+        pp.start()
+        self.addCleanup(pp.stop)
+        return post_mock
+
+
+class SwitchOffTests(NtfyBase):
+    """锚：开关关/topic 未配置 → 零网络零副作用（生命线）。"""
+
+    def test_disabled_zero_side_effect(self):
+        # conftest 已硬置 ENABLED=0；显式再锁一遍防漂移
+        with mock.patch.dict(os.environ, {"XIAOJU3_NTFY_ENABLED": "0",
+                                          "XIAOJU3_NTFY_TOPIC": "xiaoju3-test-topic"}):
+            r = ntfy_push.forward("bus_reply", {"reply": "hi"})
+        self.assertFalse(r)
+        self.assertEqual(os.listdir(self.tmp), [])   # 未写任何事件文件
+        self.assertTrue(ntfy_push._QUEUE.empty())
+
+    def test_topic_missing_no_send(self):
+        # 开关开但 topic 空 → 不发（TOPIC 必填才启用）
+        with mock.patch.dict(os.environ, _ntfy_env(XIAOJU3_NTFY_TOPIC="")):
+            r = ntfy_push.forward("bus_reply", {"reply": "hi"})
+        self.assertFalse(r)
+        self.assertTrue(ntfy_push._QUEUE.empty())
+
+    def test_topic_whitespace_no_send(self):
+        with mock.patch.dict(os.environ, _ntfy_env(XIAOJU3_NTFY_TOPIC="   ")):
+            self.assertFalse(ntfy_push.enabled())
+
+    def test_disabled_does_not_touch_requests(self):
+        # 开关关时连 requests.post 都不许被触达（防隐形出口）
+        with mock.patch.dict(os.environ, {"XIAOJU3_NTFY_ENABLED": "0",
+                                          "XIAOJU3_NTFY_TOPIC": "t"}):
+            with mock.patch.object(ntfy_push.requests, "post") as post:
+                r = ntfy_push.forward("bus_reply", {"reply": "hi"})
+        self.assertFalse(r)
+        post.assert_not_called()
+
+
+class WhitelistTests(NtfyBase):
+    """锚：白名单硬排除 bus_progress/collab_msg（250 条/日限额红线）。"""
+
+    def test_bus_progress_excluded(self):
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertFalse(ntfy_push.forward("bus_progress", {"text": "x"}))
+        self.assertTrue(ntfy_push._QUEUE.empty())
+
+    def test_collab_msg_excluded(self):
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertFalse(ntfy_push.forward("collab_msg", {"msg": {}}))
+        self.assertTrue(ntfy_push._QUEUE.empty())
+
+    def test_unknown_event_excluded(self):
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertFalse(ntfy_push.forward("random_event", {}))
+        self.assertTrue(ntfy_push._QUEUE.empty())
+
+    def test_whitelist_exact_contents(self):
+        # 设计稿 §5.3 白名单硬编码四件：prio 锚死
+        self.assertEqual(
+            ntfy_push._WHITELIST,
+            {"bus_reply": 3, "video_note_done": 3,
+             "proactive_fire": 4, "relay_approval": 4})
+
+
+class EnqueueTests(NtfyBase):
+    """锚：白名单内事件正确入队+消息体正确（Publish as JSON）。
+    _ensure_worker 置 no-op：入队语义与 worker 消费解耦（worker 形态
+    归 WorkerTests），否则真 worker 会在断言前消费队列项（竞态）。"""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(ntfy_push, "_ensure_worker", lambda: None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_whitelisted_event_enqueues(self):
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            r = ntfy_push.forward("bus_reply", {"reply": "hi"})
+        self.assertTrue(r)
+        self.assertEqual(ntfy_push._QUEUE.qsize(), 1)
+        body = ntfy_push._QUEUE.get_nowait()
+        self.assertEqual(body["topic"], "xiaoju3-test-topic")
+        self.assertEqual(body["priority"], 3)
+        self.assertIn("title", body)
+        self.assertIn("message", body)
+
+    def test_proactive_fire_priority_4(self):
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertTrue(ntfy_push.forward("proactive_fire", {"text": "张力释放"}))
+        body = ntfy_push._QUEUE.get_nowait()
+        self.assertEqual(body["priority"], 4)
+
+    def test_body_is_json_serializable_with_chinese(self):
+        # 中文标题/摘要可被 json.dumps 序列化（Publish as JSON 模式根基）
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertTrue(ntfy_push.forward(
+                "video_note_done", {"title": "中文视频《火星救援》.mp4"}))
+        body = ntfy_push._QUEUE.get_nowait()
+        parsed = json.loads(json.dumps(body, ensure_ascii=False))   # 不炸=过
+        self.assertIn("🦊", parsed["title"])
+        self.assertTrue(parsed["message"].startswith("《"))   # 标题入摘要（设计稿允许项）
+        self.assertIn("转写完成", parsed["message"])
+        self.assertIn("详情看控制台", parsed["message"])
+
+    def test_summary_sanitized_no_reply_body(self):
+        # 脱敏红线：bus_reply 的 reply 正文绝不出网
+        secret = "SECRET-CONTENT-SHOULD-NOT-LEAK"
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertTrue(ntfy_push.forward("bus_reply", {"reply": secret}))
+        body = ntfy_push._QUEUE.get_nowait()
+        self.assertNotIn(secret, body["message"])
+
+    def test_summary_length_capped(self):
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            self.assertTrue(ntfy_push.forward(
+                "proactive_fire", {"text": "长" * 500}))
+        body = ntfy_push._QUEUE.get_nowait()
+        self.assertLessEqual(len(body["message"]), ntfy_push.SUMMARY_MAX)
+
+
+class WorkerTests(NtfyBase):
+    """锚：worker POST 形态+网络失败静默降级。"""
+
+    def test_worker_posts_json_no_chinese_header(self):
+        # Publish as JSON：requests.post 收 json= 参数，无自定义中文 header
+        post_mock = self._activate()
+        self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
+        ntfy_push._drain_for_tests()
+        self.assertEqual(post_mock.call_count, 1)
+        kwargs = post_mock.call_args.kwargs
+        self.assertEqual(kwargs.get("json"), {
+            "topic": "xiaoju3-test-topic",
+            "title": "🦊 任务回复",
+            "message": "任务回复，详情看控制台",
+            "priority": 3,
+            "tags": ["white_check_mark"],
+        })
+        self.assertEqual(kwargs.get("timeout"), ntfy_push.POST_TIMEOUT)
+        for v in (kwargs.get("headers") or {}).values():
+            v.encode("latin-1")   # header 全 latin-1 可编码（中文绝不上 header）
+        self.assertTrue(ntfy_push._QUEUE.empty())
+
+    def test_network_failure_silent_with_audit(self):
+        # 网络失败：静默降级——零抛出、审计落 tmp 事件库、worker 不死
+        post_mock = self._activate(mock.MagicMock(side_effect=Exception("network down")))
+        self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
+        ntfy_push._drain_for_tests()
+        self.assertTrue(os.path.isfile(self.events), "失败须写审计")
+        with open(self.events, encoding="utf-8") as f:
+            entry = json.loads(f.readline())
+        self.assertEqual(entry["category"], "system")
+        self.assertEqual(entry["result"], "failure")
+        self.assertIn("network down", entry["details"]["note"])
+        self.assertTrue(ntfy_push._QUEUE.empty())
+
+    def test_worker_survives_repeated_failures(self):
+        post_mock = self._activate(mock.MagicMock(side_effect=Exception("boom")))
+        for _ in range(4):
+            self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "x"}))
+        ntfy_push._drain_for_tests()
+        self.assertEqual(post_mock.call_count, 4)   # 连败 4 次 worker 仍活着
+
+    def test_token_header_latin1_safe(self):
+        # token 走 Bearer header（ASCII）；中文/空值不混入
+        post_mock = self._activate(env=_ntfy_env(XIAOJU3_NTFY_TOKEN="tk_test123"))
+        self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
+        ntfy_push._drain_for_tests()
+        headers = post_mock.call_args.kwargs.get("headers") or {}
+        self.assertEqual(headers.get("Authorization"), "Bearer tk_test123")
+        headers["Authorization"].encode("latin-1")
+
+    def test_no_token_no_auth_header(self):
+        post_mock = self._activate()   # env 默认 TOKEN=""
+        self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
+        ntfy_push._drain_for_tests()
+        self.assertEqual(post_mock.call_args.kwargs.get("headers"), {})
+
+
+class QueueFullTests(NtfyBase):
+    """锚：队列满丢弃+审计。
+
+    用 MagicMock 队列触发 put_nowait 抛 queue.Full（确定性路径）：
+    真 worker 被 WorkerTests 拉活后是常驻 daemon，真队列塞 32 条 filler
+    会被它并发消费（竞态），且消费会走到 _post——mock 队列双保险。"""
+
+    def test_queue_full_drop_with_audit(self):
+        import queue as qmod
+        fake = mock.MagicMock(spec=qmod.Queue)
+        fake.put_nowait.side_effect = qmod.Full()
+        fake.qsize.return_value = ntfy_push.QUEUE_MAX
+        with mock.patch.object(ntfy_push, "_QUEUE", fake):
+            with mock.patch.dict(os.environ, _ntfy_env()):
+                r = ntfy_push.forward("bus_reply", {"reply": "overflow"})
+        self.assertFalse(r)
+        self.assertTrue(os.path.isfile(self.events))
+        with open(self.events, encoding="utf-8") as f:
+            entry = json.loads(f.readline())
+        self.assertEqual(entry["result"], "dropped")
+        self.assertIn("queue full", entry["details"]["note"])
+
+
+class UiEventsWiringTests(NtfyBase):
+    """锚：ui_events.publish → ntfy_push.forward 链路真实打通
+    （不打 ui_events 内部 mock——防坑库 #21"单元全绿链路断"盲区）。"""
+
+    def test_publish_forwards_whitelisted_event(self):
+        post_mock = self._activate()
+        n = ui_events.publish("bus_reply", reply="hi")
+        self.assertEqual(n, 0)   # 无 UI 订阅者
+        ntfy_push._drain_for_tests()
+        self.assertEqual(post_mock.call_count, 1)
+
+    def test_publish_skips_excluded_event(self):
+        post_mock = self._activate()
+        ui_events.publish("bus_progress", text="x")
+        ntfy_push._drain_for_tests()
+        post_mock.assert_not_called()
+
+    def test_publish_survives_ntfy_module_missing(self):
+        # ImportError 旁路：sys.modules 抹掉 ntfy_push → publish 行为不变
+        import sys
+        had = "ntfy_push" in sys.modules
+        real = sys.modules.get("ntfy_push")
+        try:
+            sys.modules["ntfy_push"] = None   # import ntfy_push → ImportError
+            r = ui_events.publish("bus_reply", reply="x")
+            self.assertEqual(r, 0)
+        finally:
+            if had:
+                sys.modules["ntfy_push"] = real
+            else:
+                sys.modules.pop("ntfy_push", None)
+
+    def test_publish_survives_forward_crash(self):
+        # forward 内部炸（非 ImportError）→ publish 仍返回正常 delivered 数
+        with mock.patch.dict(os.environ, _ntfy_env()):
+            with mock.patch.object(ntfy_push, "forward",
+                                   side_effect=RuntimeError("boom")):
+                r = ui_events.publish("bus_reply", reply="x")
+        self.assertEqual(r, 0)
+
+
+class ProactiveFireWiringTests(NtfyBase):
+    """锚：proactive fire → ui_events.publish("proactive_fire") 一行接线
+    （真链路：不打 proactive 内部 mock，只压 _collect_events 事件源）。
+    publish 已 mock → ntfy 不被真实触达。"""
+
+    def test_fire_publishes_proactive_fire_event(self):
+        import proactive
+        from datetime import datetime
+        pub_mock = mock.MagicMock()
+        now = datetime(2026, 11, 10, 12, 0, 0)   # 正午：避开 quiet_hours
+        with mock.patch.dict(os.environ, {
+                "XIAOJU3_PROACTIVE_ENABLED": "1",
+                "XIAOJU3_PROACTIVE_DB_PATH": os.path.join(self.tmp, "p.db")}):
+            with mock.patch.object(proactive, "_collect_events",
+                                   return_value=[("todo_stale", 0.9)]):
+                with mock.patch.object(ui_events, "publish", pub_mock):
+                    r = proactive.proactive_tick(now)
+        self.assertTrue(r["fired"])
+        types = [c.args[0] for c in pub_mock.call_args_list
+                 if c.args and c.args[0] == "proactive_fire"]
+        self.assertEqual(types, ["proactive_fire"])
+
+    def test_suppress_does_not_publish(self):
+        # 抑制分支绝不 publish（复用既有闸——只在 fire 分支触发）
+        import proactive
+        from datetime import datetime
+        pub_mock = mock.MagicMock()
+        now = datetime(2026, 11, 10, 12, 0, 0)
+        with mock.patch.dict(os.environ, {
+                "XIAOJU3_PROACTIVE_ENABLED": "1",
+                "XIAOJU3_PROACTIVE_DB_PATH": os.path.join(self.tmp, "p.db")}):
+            with mock.patch.object(proactive, "_collect_events", return_value=[]):
+                with mock.patch.object(ui_events, "publish", pub_mock):
+                    r = proactive.proactive_tick(now)
+        self.assertFalse(r["fired"])
+        pub_mock.assert_not_called()
+
+    def test_fire_publish_crash_does_not_break_tick(self):
+        # publish 炸 → tick 照常 fire（推送失败不致命纪律）
+        import proactive
+        from datetime import datetime
+        now = datetime(2026, 11, 10, 12, 0, 0)
+        with mock.patch.dict(os.environ, {
+                "XIAOJU3_PROACTIVE_ENABLED": "1",
+                "XIAOJU3_PROACTIVE_DB_PATH": os.path.join(self.tmp, "p.db")}):
+            with mock.patch.object(proactive, "_collect_events",
+                                   return_value=[("todo_stale", 0.9)]):
+                with mock.patch.object(ui_events, "publish",
+                                       side_effect=RuntimeError("boom")):
+                    r = proactive.proactive_tick(now)
+        self.assertTrue(r["fired"])
+
+
+class DeletableTrioTests(unittest.TestCase):
+    """锚：三件套可删纪律的静态形态（删文件后 ui_events 零残留）。"""
+
+    def test_ui_events_only_single_touchpoint(self):
+        # ui_events.py 对 ntfy 的全部耦合=一处 try/except import（形态锚）
+        import inspect
+        src = inspect.getsource(ui_events)
+        self.assertEqual(src.count("import ntfy_push"), 1)
+        self.assertIn("except ImportError", src)
+
+    def test_ntfy_env_keys_are_exact_four(self):
+        # env 面=精确四键（三件套+可选 token），无隐藏键
+        self.assertEqual(
+            {ntfy_push.ENABLED_ENV, ntfy_push.BASE_URL_ENV, ntfy_push.TOPIC_ENV,
+             ntfy_push.TOKEN_ENV},
+            {"XIAOJU3_NTFY_ENABLED", "XIAOJU3_NTFY_BASE_URL",
+             "XIAOJU3_NTFY_TOPIC", "XIAOJU3_NTFY_TOKEN"})
+
+
+if __name__ == "__main__":
+    unittest.main()

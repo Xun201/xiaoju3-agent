@@ -74,6 +74,12 @@ TEST_ISOLATION = {
     "XIAOJU3_WAKER_ENABLED": "0",
     "XIAOJU3_TUNNEL_ENABLED": "0",
     "XIAOJU3_SUMMARY_FACTS_ENABLED": "0",
+    # #370 ntfy 手机推送：测试态物理断网（防真发 ntfy.sh 网络请求）——
+    # ENABLED 硬置 0 覆盖生产 .env.test 可能吸入的 1；topic 置空双保险
+    # （enabled() 要求两者齐备，任一缺即整链早退）。单测自开开关时用
+    # mock.patch.dict + 全 mock _post，绝不触达真实出口。
+    "XIAOJU3_NTFY_ENABLED": "0",
+    "XIAOJU3_NTFY_TOPIC": "",
     # —— S2（2026-11-05）：生产 xiaoju3_data/.env 已开 RAG=1/缓冲池=1，
     #    测试态必须硬关（硬覆盖 update，非 setdefault）：
     #    ① RAG 开着会让 _inject_memory_context 的 messages 形态漂移，
