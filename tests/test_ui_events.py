@@ -87,6 +87,15 @@ class EventsEndpointTests(unittest.TestCase):
     def setUp(self):
         import xiaoju3_dashboard as dashboard
         self.dashboard = dashboard
+        # [批85 顺序依赖假红根治] 显式清身份 ContextVar：全仓随机序中前位
+        # 用例可能残留 creator 身份 → api_events 走不同隔离分支 → 假红
+        # （秘书实锤：单跑绿/全仓红）。本用例语义=裸连接（无身份头），
+        # 无条件清零与语义一致，任何顺序都免疫。
+        try:
+            from agent_state import identity_manager
+            identity_manager.clear_current_identity()
+        except Exception:
+            pass
         self.client = dashboard.app.test_client()
 
     def tearDown(self):

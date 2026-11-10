@@ -59,11 +59,37 @@ def _auth():
     return (user, pwd)
 
 
+def _ensure_parent_dir(remote_path, session=None):
+    """确保远端父目录存在（MKCOL 逐级创建；405/301=已存在视为成功）。
+
+    [批85 联调实锤] 缺失父目录的 PUT 回 409（RFC4918 同语义）——不自动
+    建目录=首包必败。逐级建，已存在不报错，任何 MKCOL 失败只告警不阻断
+    （父目录可能由服务端策略管理，最终以上传结果为准）。"""
+    from urllib.parse import urljoin, quote
+    url, _u, _p = _cfg()
+    segs = [seg for seg in remote_path.strip("/").split("/") if seg]
+    if len(segs) <= 1:
+        return   # 直落根下，无父目录可建
+    prefix = _base(url)
+    for seg in segs[:-1]:
+        prefix = urljoin(prefix, quote(seg) + "/")
+        try:
+            r = (session or requests).request(
+                "MKCOL", prefix, auth=_auth(), timeout=10)
+            if r.status_code not in (200, 201, 301, 405):
+                print("⚠️ [webdav] MKCOL %s → HTTP %s（继续尝试上传）"
+                      % (prefix, r.status_code))
+        except Exception as e:
+            print("⚠️ [webdav] MKCOL 异常（继续尝试上传）: %s" % e)
+
+
 def put_atomic(remote_path, data, session=None):
-    """原子上传：PUT `<path>.part` → MOVE 到正式名。返回 remote_path。"""
+    """原子上传：自动确保远端父目录（批85 联调实锤 409）→ PUT
+    `<path>.part` → MOVE 到正式名。返回 remote_path。"""
     if not enabled():
         raise WebDAVError("WebDAV 未配置（%s/%s/%s）"
                           % (URL_ENV, USER_ENV, PASS_ENV))
+    _ensure_parent_dir(remote_path, session=session)
     if not isinstance(data, (bytes, bytearray)):
         raise WebDAVError("只接受 bytes")
     s = session or requests

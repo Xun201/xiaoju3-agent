@@ -14,6 +14,7 @@ import struct
 import os
 import time
 import unittest
+from unittest import mock
 
 import pytest
 
@@ -342,3 +343,33 @@ class RotateBackupsTests(unittest.TestCase):
         self.assertEqual(soul_pack.rotate_backups(
             os.path.join(base, "soul-2.pack"), keep=5), 0)
         self.assertEqual(len(os.listdir(base)), 3)
+
+
+class WebdavMkcolSelfHealTests(unittest.TestCase):
+    """批85 联调实锤回归：put_atomic 父目录缺失 409→MKCOL 逐级自愈。"""
+
+    def test_ensure_parent_dir_creates_missing_levels(self):
+        """多级缺失父目录：逐级 MKCOL 被调用。"""
+        import webdav_client as wd
+        calls = []
+        resp = mock.MagicMock(status_code=201)
+        with mock.patch.object(wd, "enabled", return_value=True), \
+                mock.patch.object(wd, "_cfg", return_value=(
+                    "http://dav.test/a/b/", "u", "p")), \
+                mock.patch.object(wd.requests, "request",
+                                  side_effect=lambda m, u, **kw:
+                                      calls.append((m, u)) or resp):
+            wd._ensure_parent_dir("a/b/c/file.pack")
+        mk = [u for m, u in calls if m == "MKCOL"]
+        self.assertEqual(len(mk), 3)   # a/ a/b/ a/b/c/ 逐级
+        self.assertIn("http://dav.test/a/", mk[0])
+
+    def test_ensure_parent_dir_root_file_no_mkcol(self):
+        """根下直落：无父目录可建，零 MKCOL。"""
+        import webdav_client as wd
+        with mock.patch.object(wd, "enabled", return_value=True), \
+                mock.patch.object(wd, "_cfg", return_value=(
+                    "http://dav.test/", "u", "p")), \
+                mock.patch.object(wd.requests, "request") as mr:
+            wd._ensure_parent_dir("file.pack")
+        mr.assert_not_called()
