@@ -427,6 +427,7 @@ class EventClassTests(NtfyBase):
     def test_body_carries_class_field(self):
         """class 字段随体下发（审计/客户端按 class 判退避）。"""
         with mock.patch.dict(os.environ, _ntfy_env()):
+            ntfy_push._reset_for_tests()   # [批93] 清前位残留（顺序依赖假红根治——全仓实锤）
             self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
             self.assertTrue(ntfy_push.forward("proactive_fire", {"text": "x"}))
         body = ntfy_push._QUEUE.get_nowait()
