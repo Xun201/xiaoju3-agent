@@ -12,7 +12,22 @@ import xiaoju3_dashboard as dash
 
 
 class NvmlTempTests(unittest.TestCase):
-    """_temp_from_nvml：异常吞返回 None（不炸链）+成功读值。"""
+    """_temp_from_nvml：异常吞返回 None（不炸链）+成功读值。
+
+    批73 性能锚（cProfile 实测：2s 轮询下每请求 nvmlInit+Shutdown=
+    2.2ms+0.7ms 纯驱动开关销）——改进程内 init 一次复用 + 失败熔断。"""
+
+    def setUp(self):
+        # 每用例重置会话级复用状态（模块级布尔，防用例间串态）
+        self._saved_inited = dash._NVML_INITED
+        self._saved_failed = dash._NVML_FAILED
+        dash._NVML_INITED = False
+        dash._NVML_FAILED = False
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        dash._NVML_INITED = self._saved_inited
+        dash._NVML_FAILED = self._saved_failed
 
     def test_nvml_exception_swallowed_returns_none(self):
         """pynvml init 抛异常（无驱动机器/未装包）→ None 落回原链，绝不炸。"""
@@ -26,16 +41,50 @@ class NvmlTempTests(unittest.TestCase):
             self.assertIsNone(dash._temp_from_nvml())
 
     def test_nvml_success_returns_float(self):
-        """正常路径：init→取句柄→读温度→shutdown 全链走通返回 float。"""
+        """正常路径：init→取句柄→读温度（批73 起不再 shutdown，会话复用）。"""
         import types
         fake = types.ModuleType("pynvml")
         fake.NVML_TEMPERATURE_GPU = 0
         fake.nvmlInit = lambda: None
         fake.nvmlDeviceGetHandleByIndex = lambda i: f"handle{i}"
         fake.nvmlDeviceGetTemperature = lambda h, t: 48
-        fake.nvmlShutdown = lambda: None
         with mock.patch.dict(sys.modules, {"pynvml": fake}):
             self.assertEqual(dash._temp_from_nvml(), 48.0)
+
+    def test_nvml_reuse_no_repeat_init(self):
+        """批73 锚：连续调用只 init 一次（会话级复用），读值正常。"""
+        import types
+        fake = types.ModuleType("pynvml")
+        fake.NVML_TEMPERATURE_GPU = 0
+        init_calls = []
+
+        def _init():
+            init_calls.append(1)
+        fake.nvmlInit = _init
+        fake.nvmlDeviceGetHandleByIndex = lambda i: "h"
+        fake.nvmlDeviceGetTemperature = lambda h, t: 46
+        with mock.patch.dict(sys.modules, {"pynvml": fake}):
+            self.assertEqual(dash._temp_from_nvml(), 46.0)
+            self.assertEqual(dash._temp_from_nvml(), 46.0)
+            self.assertEqual(dash._temp_from_nvml(), 46.0)
+        self.assertEqual(len(init_calls), 1)   # 复用：3 次调用 1 次 init
+
+    def test_nvml_failure_fuse(self):
+        """批73 锚：init 失败 → 本轮进程熔断（_NVML_FAILED），后续调用
+        直接 None 不再触 nvml（保持"落回下一级链"口径）。"""
+        import types
+        fake = types.ModuleType("pynvml")
+        init_calls = []
+
+        def _boom():
+            init_calls.append(1)
+            raise RuntimeError("no driver")
+        fake.nvmlInit = _boom
+        with mock.patch.dict(sys.modules, {"pynvml": fake}):
+            self.assertIsNone(dash._temp_from_nvml())
+            self.assertIsNone(dash._temp_from_nvml())
+        self.assertEqual(len(init_calls), 1)   # 熔断：第 2 次不再试
+        self.assertTrue(dash._NVML_FAILED)
 
     def test_chain_prefers_nvml_when_available(self):
         """链首接线：nvml 有值时 get_cpu_temp 直接用它（WMI/sys 不再触达）。"""
@@ -45,7 +94,6 @@ class NvmlTempTests(unittest.TestCase):
         fake.nvmlInit = lambda: None
         fake.nvmlDeviceGetHandleByIndex = lambda i: "h"
         fake.nvmlDeviceGetTemperature = lambda h, t: 47
-        fake.nvmlShutdown = lambda: None
         with mock.patch.dict(sys.modules, {"pynvml": fake}), \
                 mock.patch.object(dash, "_temp_from_psutil", return_value=99.0), \
                 mock.patch.object(dash, "_temp_from_wmi", return_value=98.0):

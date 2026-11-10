@@ -34,16 +34,45 @@ def get_creator_name(base_dir=None):
     只表现署名，不授予任何权限（权限由 LV4 决定）。公开版（无隔离区
     文件）返回空串，所有署名位置自动隐藏。base_dir 仅供测试注入临时
     目录（缺省 = 数据根下 xiaoju3_data）。
-    """
+
+    ⚡ 批73 性能（cProfile 实测 0.74ms/次）：/api/status 2s 轮询每请求
+    都重读 creator.json——署名文件正常运行期几乎不变，改 mtime 缓存：
+    文件 mtime+size 未变 → 直接用缓存值（0.02ms 级 stat 一跳）；
+    mtime 变化/文件增删 → 重读刷新。base_dir 注入（测试路径）不缓存，
+    保持测试注入零残留。锚：tests/test_main.py get_creator_name 读/
+    缺失两态 + tests/test_dashboard.py creator 字段 mock 链不受影响。"""
     base = base_dir or os.path.join(paths.DATA_ROOT,
                                     "xiaoju3_data")
     path = os.path.join(base, "creator.json")
+    if base_dir is None:
+        global _CREATOR_NAME_CACHE
+        try:
+            st = os.stat(path)
+            stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None   # 文件不存在：缓存空值态（防缺失文件反复 open）
+            if _CREATOR_NAME_CACHE is not None \
+                    and _CREATOR_NAME_CACHE[0] is None:
+                return _CREATOR_NAME_CACHE[1]
+            _CREATOR_NAME_CACHE = (None, "")
+            return ""
+        cached = _CREATOR_NAME_CACHE
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return str((data or {}).get("name") or "").strip()
+        name = str((data or {}).get("name") or "").strip()
     except Exception:
-        return ""
+        name = ""
+    if base_dir is None:
+        _CREATOR_NAME_CACHE = (stamp, name)
+    return name
+
+
+# 批73 性能：creator.json mtime 缓存（None=未初始化；(stamp, name)=已缓存；
+# stamp=None 表示"文件不存在"负缓存——/api/status 轮询不再反复 open 缺失文件）
+_CREATOR_NAME_CACHE = None
 
 
 def creator_command():

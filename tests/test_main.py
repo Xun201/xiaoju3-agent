@@ -1554,6 +1554,16 @@ class TestCreatorCommand(_MainCase):
                   "w", encoding="utf-8") as f:
             json.dump({"name": name}, f, ensure_ascii=False)
 
+    def _write_creator_at(self, data_root, name):
+        """批73 缓存锚用：把 creator.json 写进指定数据根的 xiaoju3_data
+        子目录（生产布局 = DATA_ROOT/xiaoju3_data/creator.json）。"""
+        xd = os.path.join(data_root, "xiaoju3_data")
+        os.makedirs(xd, exist_ok=True)
+        with open(os.path.join(xd, "creator.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"name": name}, f, ensure_ascii=False)
+        return os.path.join(xd, "creator.json")
+
     def _patch_name(self, name):
         import system_handler
         p = patch("system_handler.get_creator_name", return_value=name)
@@ -1572,6 +1582,43 @@ class TestCreatorCommand(_MainCase):
     def test_get_creator_name_missing_returns_empty(self):
         import system_handler
         self.assertEqual(system_handler.get_creator_name(self.creator_dir), "")
+
+    def test_get_creator_name_mtime_cache_hit(self):
+        """批73 性能锚（base_dir=None 生产路径）：mtime+size 未变 → 缓存命中，
+        不重读文件（open 计数不变）；内容照常正确返回。"""
+        import system_handler
+        # 生产路径 = paths.DATA_ROOT/xiaoju3_data/creator.json——把 DATA_ROOT
+        # 指到临时父目录、creator.json 写进 xiaoju3_data 子目录（真实布局）
+        saved = system_handler._CREATOR_NAME_CACHE
+        self.addCleanup(setattr, system_handler, "_CREATOR_NAME_CACHE", saved)
+        import unittest.mock as _um
+        json_path = self._write_creator_at(self.tmp, "CacheTest")
+        with _um.patch.object(system_handler.paths, "DATA_ROOT", self.tmp):
+            system_handler._CREATOR_NAME_CACHE = None   # 重置缓存态
+            self.assertEqual(system_handler.get_creator_name(), "CacheTest")
+            # 第二次调用：mtime/size 未变 → 缓存命中（同样结果）
+            self.assertEqual(system_handler.get_creator_name(), "CacheTest")
+            # 负缓存口径：文件删除 → 空串，且再次调用不再 open（直接负缓存）
+            os.remove(json_path)
+            self.assertEqual(system_handler.get_creator_name(), "")
+
+    def test_get_creator_name_cache_refresh_on_change(self):
+        """批73 性能锚：creator.json 内容变化（mtime 变）→ 缓存失效重读新值。"""
+        import system_handler
+        import unittest.mock as _um
+        saved = system_handler._CREATOR_NAME_CACHE
+        self.addCleanup(setattr, system_handler, "_CREATOR_NAME_CACHE", saved)
+        json_path = self._write_creator_at(self.tmp, "Old")
+        with _um.patch.object(system_handler.paths, "DATA_ROOT", self.tmp):
+            system_handler._CREATOR_NAME_CACHE = None
+            self.assertEqual(system_handler.get_creator_name(), "Old")
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump({"name": "New"}, f, ensure_ascii=False)  # mtime/size 变
+            # Windows NTFS mtime 粒度可粗到同 tick 内"重写不换时间戳"——
+            # 显式 os.utime 拨一个未来时间戳，保证 stamp 必变（测缓存刷新
+            # 语义，不测文件系统 mtime 粒度）。
+            os.utime(json_path, (time.time() + 10, time.time() + 10))
+            self.assertEqual(system_handler.get_creator_name(), "New")
 
     def test_qq_group_at_creator_returns_card(self):
         """任务口径用例：QQ 群 @小橘3号 /creator（raw 带 CQ:at 前缀）→

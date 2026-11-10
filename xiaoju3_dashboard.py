@@ -1059,15 +1059,43 @@ def console_static(filename):
 NO_TEMP_TEXT = "暂无温度"
 
 
+# 批73 性能：pynvml 会话级复用状态（进程内 init 一次 + 失败熔断开关）
+# —— _temp_from_nvml 每请求 init/shutdown 在 2s 轮询下实测 588ms/200 次
+# 纯驱动开关销开销；_NVML_INITED 线程安全性由 GIL 保证的布尔翻转兜底
+# （最坏并发双 init，NVML 幂等无害），_NVML_FAILED 熔断 init 失败机器。
+_NVML_INITED = False
+_NVML_FAILED = False
+
+
+def _nvml_ready(mark_inited=False):
+    """NVML 会话级 init 状态读写（批73 优化②辅助纯函数）。"""
+    global _NVML_INITED
+    if mark_inited:
+        _NVML_INITED = True
+    return _NVML_INITED
+
+
 def _temp_from_nvml():
     """温度优先级⓪（Windows 有 N 卡时）：pynvml 读 GPU 温度（NVML 驱动
     接口用户态可读、无需管理员——2026-10-16 用户拍板一期，实测 47°C 与
     NVIDIA App 同源）。注意读的是 **GPU 温度**非 CPU。驱动缺席/未装
     pynvml/任何异常返回 None 落回原三级链（Linux/香橙派不受影响，
-    核显机器亦不受影响）。"""
+    核显机器亦不受影响）。
+
+    ⚡ 批73 性能（cProfile 实测）：2s 轮询下每请求 nvmlInit+Shutdown
+    = 2.2ms + 0.7ms（200 次 /api/status 里 588ms 纯驱动开关销）——
+    改进程内 init 一次复用（_NVML_FAILED 熔断：init 失败机器本轮
+    进程永不再试，保持"任何异常落回下一级链"口径，行为零变化）。
+    锚：tests/test_system_temp.py（异常吞/复用不再重复 init/
+    失败熔断三态）+ tests/test_dashboard.py（mock 链不受影响）。"""
+    global _NVML_FAILED
+    if _NVML_FAILED:
+        return None
     try:
         import pynvml
-        pynvml.nvmlInit()
+        if not _nvml_ready():
+            pynvml.nvmlInit()
+            _nvml_ready(True)
         try:
             handle = pynvml.nvmlDeviceGetHandleByIndex(0)
             value = pynvml.nvmlDeviceGetTemperature(
@@ -1075,9 +1103,11 @@ def _temp_from_nvml():
             if value:
                 return float(value)
         finally:
-            pynvml.nvmlShutdown()
+            pass   # 批73：会话级复用，不再每请求 nvmlShutdown
     except Exception:
-        pass
+        # init/驱动异常：本轮进程熔断（init 失败大概率环境性，反复重试
+        # 只会每次白付一次异常开销；进程重启自然重试）
+        _NVML_FAILED = True
     return None
 
 
@@ -1776,8 +1806,13 @@ def api_status():
     音色选择（组 B 前端契约）；version 为程序版本（安装器方案步 A1，
     源头 xiaoju3.XIAOJU3_VERSION）。
     """
+    # ⚡ 批73 性能（cProfile 实测 103.7s/200 次全是 interval=0.5 的 sleep）：
+    # cpu_percent(interval=None) 非阻塞读自上次调用以来的均值——本端点 2s
+    # 轮询下两次采样间距 ≈ 轮询间隔，读数语义不变（首调返回 0.0 与旧口径
+    # 全程阻塞 0.5s 的感知差异不可辨），单次延迟 0.5s → <1ms。
+    # 锚：tests/test_dashboard.py :: StatusApiTests 断言 interval=None。
     try:
-        cpu = float(psutil.cpu_percent(interval=0.5))
+        cpu = float(psutil.cpu_percent(interval=None))
     except Exception:
         cpu = 0.0
     try:

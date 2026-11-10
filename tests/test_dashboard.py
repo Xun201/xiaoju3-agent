@@ -106,7 +106,10 @@ def _read_json_file(path):
 # ---------------------------------------------------------------------------
 
 class StatusApiTests(unittest.TestCase):
-    """系统状态接口：结构与 psutil 正常 / 异常两态。"""
+    """系统状态接口：结构与 psutil 正常 / 异常两态。
+
+    批73 性能锚：cpu_percent 非阻塞采样（interval=None，改前 0.5s 阻塞
+    实测 2s 轮询每次硬卡 500ms+）。"""
 
     def setUp(self):
         self.client = dashboard.app.test_client()
@@ -145,7 +148,10 @@ class StatusApiTests(unittest.TestCase):
         self.assertIsInstance(data["timestamp"], int)
         for key in ("cpu", "memory", "temperature"):
             self.assertIsInstance(data[key], (int, float))
-        fake_psutil.cpu_percent.assert_called_once_with(interval=0.5)
+        # 批73 性能：0.5s 阻塞采样（2s 轮询下 /api/status 每次响应硬卡
+        # 500ms+，cProfile 实测 200 次 103.7s 全在 time.sleep）改非阻塞
+        # interval=None——两次轮询间距即采样窗，读数语义不变。
+        fake_psutil.cpu_percent.assert_called_once_with(interval=None)
 
     def test_status_psutil_exception_fallback(self):
         """psutil 抛异常：cpu/memory/temperature 回退 0.0，接口不 500。"""
