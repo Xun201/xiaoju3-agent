@@ -277,3 +277,31 @@ if _F_TEMP:
     _os.environ['TMP'] = _F_TEMP       # 再设 env（子进程继承）
     _os.environ['TEMP'] = _F_TEMP
     _tempfile2.tempdir = _F_TEMP       # 显式落定（防再次缓存漂移）
+
+
+# ---------------------------------------------------------------------------
+# 8. _PROD_ENV 类真身配置兜底隔离（#377 机箱内聚，批88）：collab_hub 与
+#    tunnel_client 的 _load_env 都会兜底读生产 xiaoju3_data/.env（真身
+#    配置打穿测试——test_disabled_by_default 实锤在案）。autouse 钉两
+#    模块常量到 tmp 不存在文件（读失败=空兜底，测试态零生产吸入）；
+#    用例自管同名 patch 自然分层覆盖（历史隔离层同款纪律）。
+# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _isolate_prod_env_readers(tmp_path):
+    import sys as _sys
+    from unittest import mock as _mock
+
+    missing = str(tmp_path / "no_such_prod.env")
+    patchers = []
+    for mod_name in ("collab_hub", "tunnel_client"):
+        mod = _sys.modules.get(mod_name)
+        if mod is None or not hasattr(mod, "_PROD_ENV"):
+            continue
+        patchers.append(_mock.patch.object(mod, "_PROD_ENV", missing))
+    for p in patchers:
+        p.start()
+    try:
+        yield
+    finally:
+        for p in patchers:
+            p.stop()

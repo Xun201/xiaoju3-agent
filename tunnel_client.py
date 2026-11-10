@@ -69,6 +69,7 @@ import hashlib
 import hmac
 import json
 import os
+import paths
 import random
 import ssl
 import sys
@@ -211,7 +212,10 @@ if getattr(sys, "frozen", False):
 else:
     _ROOT = os.path.dirname(os.path.abspath(__file__))
 
-_PROD_ENV = r"F:\XUNandxiaoju3\xiaoju3_data\.env"   # 生产数据根 .env（collab_hub 同源）
+# [批88 #377 机箱原则] 生产 .env 路径改为 paths 推导（DATA_ROOT/
+# xiaoju3_data/.env）——此前硬编码本机绝对路径=换机即断（通用性
+# 纪律红线），非 frozen（开发仓）与 frozen（安装目录）两形态都自动对。
+_PROD_ENV = os.path.join(paths.DATA_ROOT, "xiaoju3_data", ".env")
 DEFAULT_IDENTITY = os.path.join(_ROOT, "agent_state", "tunnel_identity.json")
 
 # 模块级单例（进程内一个隧道线程；stop 后可重启）
