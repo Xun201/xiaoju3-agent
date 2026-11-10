@@ -256,3 +256,24 @@ def _disable_local_token_gate():
     finally:
         _dash._LOCAL_TOKEN_CACHE.clear()
         _dash._LOCAL_TOKEN_CACHE.update(old)
+
+
+# ---------------------------------------------------------------------------
+# 7. TEMP/TMP 迁移（批83 老板令）：C 盘被 %TEMP% tmp 目录反复撑爆（秘书实测
+#    剩余 0 字节）——测试进程临时目录强制指向 F:\Temp。注意 tempfile 在
+#    import 时缓存 tempdir，必须先置 None 再设 env 才生效（秘书交班坑）。
+#    仅测试进程生效（conftest 只进 pytest），不碰系统级环境变量。
+# ---------------------------------------------------------------------------
+import os as _os
+import tempfile as _tempfile2
+
+_F_TEMP = _os.path.join('F:' + _os.sep, 'Temp')
+try:
+    _os.makedirs(_F_TEMP, exist_ok=True)
+except OSError:
+    _F_TEMP = None   # F 盘异常时保持系统缺省（绝不因迁移炸测试）
+if _F_TEMP:
+    _tempfile2.tempdir = None          # 先清缓存
+    _os.environ['TMP'] = _F_TEMP       # 再设 env（子进程继承）
+    _os.environ['TEMP'] = _F_TEMP
+    _tempfile2.tempdir = _F_TEMP       # 显式落定（防再次缓存漂移）

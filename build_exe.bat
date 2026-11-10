@@ -2,6 +2,10 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
+rem [batch83] TEMP/TMP to F drive (boss order: C was filled by tmp)
+if not exist F:\Temp mkdir F:\Temp
+set "TEMP=F:\Temp"
+set "TMP=F:\Temp"
 rem [P0 閿佸畾 2026-11-05] 鎵撳寘蹇呴』鐢?C://Python314锛坧ywebview/playwright 绛?
 rem 鐢熶骇渚濊禆鍏ㄥ湪姝ょ幆澧冿級銆備簨鏁呭疄閿わ細瑁?python 鏇捐В鏋愬埌鏃佽矾 3.13 鐜鈥斺€?
 rem pywebview 缂哄腑琚?PyInstaller 闈欓粯璺宠繃锛屼骇鍑?41MB 娈嬪寘鍚姩鍗冲穿

@@ -332,6 +332,7 @@ LOCAL_TOKEN_SENSITIVE_PREFIXES = (
     "/api/tools",
     "/api/settings",
     "/api/desktop/skills",
+    "/api/soul/backup",      # 灵魂包=全部私有状态导出（批83）
 )
 
 
@@ -1961,6 +1962,17 @@ def soul_backup():
     - upload=true 且 WebDAV 已配置 → backup_soul_pack 原子上传；未配置时
       仅本地导出并如实返回 uploaded=false（不瞎报成功）；
     - 任何 SoulPackError/WebDAVError → 400/503 人话，绝不静默半成功。"""
+    # [锁定] creator gate fail-closed (LV4 only)
+    try:
+        from agent_state import identity_manager as _idm
+        _ident = _idm.current_identity()
+        _is_creator = _idm.is_creator(_ident)
+    except Exception:
+        _is_creator = False
+    if not _is_creator:
+        return jsonify({"code": 403,
+                        "error": "灵魂包备份需要 LV4 造物主设备——"
+                                 "请在电脑端控制台操作"}), 403
     body = request.get_json(silent=True) or {}
     passphrase = str(body.get("passphrase") or "")
     want_upload = bool(body.get("upload", True))
@@ -1997,11 +2009,6 @@ def soul_backup():
         # 上传失败但本地包完好：200+uploaded=false（诚实，不谎报云端成功）
         result["data"]["note"] = "WebDAV 上传失败（本地包已留底）: %s" % e
     return jsonify(result)
-
-
-# "/api/soul/backup" 加入敏感端点集合（含全部私有状态=最高敏）
-LOCAL_TOKEN_SENSITIVE_PREFIXES = LOCAL_TOKEN_SENSITIVE_PREFIXES + (
-    "/api/soul/backup",)
 
 
 @app.route("/api/history", methods=["GET"])

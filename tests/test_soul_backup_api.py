@@ -100,3 +100,65 @@ class SoulBackupEndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SoulBackupCreatorGateTests(unittest.TestCase):
+    """creator 门禁（批83 红队修复回归）：灵魂包=最高敏，非 LV4 一律 403。
+
+    身份注入形态与 test_dashboard 访客系列同款：guard 读 contextvars，
+    测试用 patch 驱动 current_identity 返回值。fail-closed：身份链异常=403。
+    """
+
+    def setUp(self):
+        self.client = dashboard.app.test_client()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(dashboard.paths, "DATA_ROOT", self._tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
+        agent_state = os.path.join(self._tmp.name, "agent_state")
+        os.makedirs(agent_state, exist_ok=True)
+        with open(os.path.join(agent_state, "preference.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"owner": "test"}, f)
+
+    @staticmethod
+    def _ident_ctx(ident):
+        """身份上下文 patch（guard 经 identity_manager.current_identity 读）。"""
+        from agent_state import identity_manager
+        return mock.patch.object(identity_manager, "current_identity",
+                                 return_value=ident)
+
+    def test_lan_guest_403(self):
+        """LAN 访客（非回环 IP、非中继、非 creator）：403 fail-closed。"""
+        with self._ident_ctx("ID-G-712472"):
+            r = self.client.post("/api/soul/backup",
+                                 json={"passphrase": "x" * 10})
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("LV4", r.get_json()["error"])
+
+    def test_relay_guest_403(self):
+        """中继访客（令牌门豁免路径）：creator 门禁仍挡——403。"""
+        import xiaoju3_dashboard as _dash
+        with self._ident_ctx(None):
+            r = self.client.post("/api/soul/backup",
+                                 json={"passphrase": "x" * 10},
+                                 headers={_dash.RELAY_VIA_HEADER: "relay"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_loopback_creator_200(self):
+        """回环造物主：200 正常导出。"""
+        with self._ident_ctx("ID-000001"):
+            r = self.client.post("/api/soul/backup",
+                                 json={"passphrase": "pass-12345678"})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.get_json()["data"]["uploaded"])   # 无 WebDAV=本地
+
+    def test_identity_chain_broken_403(self):
+        """身份链异常：fail-closed 403（宁可拒，绝不放行）。"""
+        from agent_state import identity_manager
+        with mock.patch.object(identity_manager, "current_identity",
+                               side_effect=RuntimeError("ctx broken")):
+            r = self.client.post("/api/soul/backup",
+                                 json={"passphrase": "x" * 10})
+        self.assertEqual(r.status_code, 403)

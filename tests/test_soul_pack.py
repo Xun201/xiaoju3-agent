@@ -8,8 +8,12 @@
 """
 
 import json
+import tempfile
+import shutil
+import struct
 import os
 import time
+import unittest
 
 import pytest
 
@@ -263,3 +267,78 @@ def test_backup_soul_pack_missing_file(monkeypatch, tmp_path):
     _dav_env(monkeypatch)
     with pytest.raises(webdav_client.WebDAVError, match="不存在"):
         webdav_client.backup_soul_pack(str(tmp_path / "nope.pack"))
+
+
+class LegacyKdfCompatTests(unittest.TestCase):
+    """批83：scrypt 旧包兼容（新旧包通吃实锚——秘书 P1-1）。"""
+
+    def test_scrypt_legacy_pack_roundtrip(self):
+        """手工构造 scrypt KDF 包 → restore_pack 按 header.name 分派成功。"""
+        import hashlib
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        base = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(base, ignore_errors=True))
+        rel = "agent_state/history_console.json"
+        d = os.path.join(base, "agent_state")
+        os.makedirs(d, exist_ok=True)
+        payload = [{"role": "user", "content": "旧包数据"}]
+        with open(os.path.join(d, "history_console.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+
+        salt = os.urandom(16)
+        nonce = os.urandom(12)
+        key = hashlib.scrypt(b"old-pass-123", salt=salt, n=soul_pack.KDF_N,
+                             r=soul_pack.KDF_R, p=soul_pack.KDF_P, dklen=32)
+        raw = json.dumps(payload).encode()
+        manifest = {"version": soul_pack.PACK_VERSION,
+                    "files": [{"path": rel, "size": len(raw),
+                               "sha256": hashlib.sha256(raw).hexdigest()}],
+                    "kdf": {"name": "scrypt", "n": soul_pack.KDF_N,
+                            "r": soul_pack.KDF_R, "p": soul_pack.KDF_P}}
+        files = {rel: __import__("base64").b64encode(raw).decode()}
+        plain = json.dumps({"manifest": manifest,
+                            "files": files}).encode()
+        ct = AESGCM(key).encrypt(nonce, plain,
+                            soul_pack.MAGIC
+                            + bytes([soul_pack.PACK_VERSION]))
+        header = (soul_pack.MAGIC + bytes([soul_pack.PACK_VERSION]) + salt + nonce
+                  + struct.pack(">I", len(ct)))
+        pack_path = os.path.join(base, "legacy.pack")
+        with open(pack_path, "wb") as f:
+            f.write(header + ct)
+        out = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(out, ignore_errors=True))
+        res = soul_pack.restore_pack(pack_path, out, "old-pass-123", dry_run=True)
+        self.assertIn("dry_run", res)
+
+
+class RotateBackupsTests(unittest.TestCase):
+    """批83：soul_backups 轮换（keep=5，hard_delete 真删）。"""
+
+    def test_rotate_keeps_latest_five(self):
+        base = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(base, ignore_errors=True))
+        for i in range(7):
+            p = os.path.join(base, "soul-%d.pack" % i)
+            with open(p, "wb") as f:
+                f.write(b"x")
+            os.utime(p, (1000000 + i * 100, 1000000 + i * 100))
+        latest = os.path.join(base, "soul-6.pack")
+        removed = soul_pack.rotate_backups(latest, keep=5)
+        self.assertEqual(removed, 2)
+        left = sorted(os.listdir(base))
+        self.assertEqual(len(left), 5)
+        self.assertNotIn("soul-0.pack", left)
+        self.assertNotIn("soul-1.pack", left)
+        self.assertIn("soul-6.pack", left)
+
+    def test_rotate_under_keep_no_delete(self):
+        base = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(base, ignore_errors=True))
+        for i in range(3):
+            with open(os.path.join(base, "soul-%d.pack" % i), "wb") as f:
+                f.write(b"x")
+        self.assertEqual(soul_pack.rotate_backups(
+            os.path.join(base, "soul-2.pack"), keep=5), 0)
+        self.assertEqual(len(os.listdir(base)), 3)
