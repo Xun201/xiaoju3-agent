@@ -1961,7 +1961,11 @@ def soul_backup():
     - 导出走 soul_pack.export_pack（原子落盘 xiaoju3_data/soul_backups/）；
     - upload=true 且 WebDAV 已配置 → backup_soul_pack 原子上传；未配置时
       仅本地导出并如实返回 uploaded=false（不瞎报成功）；
-    - 任何 SoulPackError/WebDAVError → 400/503 人话，绝不静默半成功。"""
+    - 任何 SoulPackError/WebDAVError → 400/503 人话，绝不静默半成功。
+    - 落点实锚：paths.DATA_ROOT/soul_backups/（frozen 生产=exe 所在
+      目录——秘书复核观察项，文档据此对齐）。
+    - dry_run=true：内存校验+返回 manifest，不落盘不上传（演练/审计
+      用，零垃圾包）。"""
     # [锁定] creator gate fail-closed (LV4 only)
     try:
         from agent_state import identity_manager as _idm
@@ -1982,6 +1986,22 @@ def soul_backup():
                                  "丢了即灵魂丢失"}), 400
     import soul_pack as _sp
     import webdav_client as _wd
+    if body.get("dry_run"):
+        # 演练/审计形态：内存校验（收集+manifest+SHA），零落盘零上传
+        try:
+            picked, absent = _sp.collect_files(paths.DATA_ROOT)
+            if not picked:
+                return jsonify({"code": 400,
+                                "error": "没有可导出的灵魂数据"}), 400
+            manifest = _sp.build_manifest(picked, absent)
+        except _sp.SoulPackError as e:
+            return jsonify({"code": 400, "error": "灵魂包校验失败: %s" % e}), 400
+        return jsonify({"code": 200,
+                        "data": {"dry_run": True,
+                                 "pack_sha256": manifest.get("pack_sha256"),
+                                 "files": len(manifest.get("files", [])),
+                                 "absent": manifest.get("absent", []),
+                                 "uploaded": False}})
     out_dir = os.path.join(paths.DATA_ROOT, SOUL_BACKUP_DIR_NAME)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")   # 顶层 from datetime import datetime
     pack_path = os.path.join(out_dir, "soul-%s.pack" % stamp)

@@ -162,3 +162,48 @@ class SoulBackupCreatorGateTests(unittest.TestCase):
             r = self.client.post("/api/soul/backup",
                                  json={"passphrase": "x" * 10})
         self.assertEqual(r.status_code, 403)
+
+
+class SoulBackupDryRunTests(unittest.TestCase):
+    """批86：dry_run 演练形态（内存校验，零落盘零上传）。"""
+
+    def setUp(self):
+        self.client = dashboard.app.test_client()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        p = mock.patch.object(dashboard.paths, "DATA_ROOT", self._tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
+        agent_state = os.path.join(self._tmp.name, "agent_state")
+        os.makedirs(agent_state, exist_ok=True)
+        with open(os.path.join(agent_state, "preference.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"owner": "test"}, f)
+
+    @staticmethod
+    def _ident_ctx(ident):
+        from agent_state import identity_manager
+        return mock.patch.object(identity_manager, "current_identity",
+                                 return_value=ident)
+
+    def test_dry_run_no_file_no_upload(self):
+        """dry_run=true：200+manifest，soul_backups 目录不产生任何包。"""
+        with self._ident_ctx("ID-000001"):
+            r = self.client.post("/api/soul/backup",
+                                 json={"passphrase": "pass-12345678",
+                                       "dry_run": True})
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()["data"]
+        self.assertTrue(d["dry_run"])
+        self.assertFalse(d["uploaded"])
+        self.assertGreaterEqual(d["files"], 1)
+        self.assertFalse(os.path.isdir(
+            os.path.join(self._tmp.name, "soul_backups")))
+
+    def test_dry_run_still_requires_creator(self):
+        """dry_run 也过 creator 门禁（演练=读全部私有状态清单）。"""
+        with self._ident_ctx(None):
+            r = self.client.post("/api/soul/backup",
+                                 json={"passphrase": "x" * 10,
+                                       "dry_run": True})
+        self.assertEqual(r.status_code, 403)
