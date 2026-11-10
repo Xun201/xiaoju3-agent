@@ -311,7 +311,8 @@ class PairRowAndVersionAnchorTests(M27SourceBase):
         self.assertRegex(self.js, r"var APP_VERSION = '小橘3号手机端 v[\d.]+';")
         self.assertIn("终端版本号互不相关", self.js)
         about = _span(self.js, "function renderAboutPanel(body) {", "/* ==================== 6.6")
-        self.assertEqual(about.count("'App 版本：' + APP_VERSION"), 2)
+        # 2026-11-10 命名纪律：关于页版本行=APP_VERSION 全名直显（不再拼「App 版本：」前缀），在线/离线双路径各一处
+        self.assertEqual(about.count("panel-line', APP_VERSION"), 2)
 
     def test_inline_synced(self):
         """锚⑪：内联段=源件（内联缺=修复没进包；APK 执行内联版）。"""
