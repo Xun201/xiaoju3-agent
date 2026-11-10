@@ -939,7 +939,7 @@ def api_relay_pairing():
         secret = tunnel_client.read_master_secret_file(secret_path)
         url = env.get("XIAOJU3_TUNNEL_URL") or tunnel_client.DEFAULT_URL
         # account 缺省 xiaoju：手机端缺省账户（mobile.html RELAY.accountId）
-        # 与实机 tunnel_run.bat 实配一致；配了 env 则双端同源解析。
+        # 历史口径（tunnel_run.bat 已退役归档 _dev/attic——2026-11-02 架构改进程内自启）；配了 env 则双端同源解析。
         account = env.get("XIAOJU3_TUNNEL_ACCOUNT") or "xiaoju"
         device_id = "PHONE-" + _secrets.token_hex(2).upper()
         token = tunnel_client.derive_register_token(secret, device_id)
