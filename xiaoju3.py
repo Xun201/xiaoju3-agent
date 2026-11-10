@@ -58,6 +58,11 @@ ENV_WRITE_ALLOWLIST = frozenset({
     "XIAOJU3_LAN_AUTH_CODE",
     # [批47] 造物主内部身份ID（凭证——控制台 Header/中继 token 判据）
     "XIAOJU3_CREATOR_ID",
+    # [批69 补同步，2026-11-10] #370 ntfy 四键：.env.example 已含（3861a78）
+    # 但漏同步本白名单——test_allowlist_matches_env_example 防漂移锚红，
+    # 本地修（与既有锚设计目的一致：两边任何一边增删键强制同步）。
+    "XIAOJU3_NTFY_ENABLED", "XIAOJU3_NTFY_BASE_URL", "XIAOJU3_NTFY_TOPIC",
+    "XIAOJU3_NTFY_TOKEN",
 })
 
 

@@ -405,7 +405,6 @@ class M27ForgeHeaderTests(unittest.TestCase):
     def setUp(self):
         self.client = dashboard.app.test_client()
         self.via = {dashboard.RELAY_VIA_HEADER: dashboard.RELAY_VIA_VALUE}
-
     def test_relay_forged_identity_without_sig_is_guest(self):
         """中继伪造身份头但不带签名 → 访客（fail-closed）。"""
         from agent_state import identity_manager as _idm
@@ -452,6 +451,105 @@ class M27ForgeHeaderTests(unittest.TestCase):
         finally:
             dashboard._M4_SECRET_CACHE.clear()
             dashboard._M4_SECRET_CACHE.update(old)
+
+
+class M27PlaintextCredentialClosedTests(unittest.TestCase):
+    """[F1 根治补锚，2026-11-10 老板拍板] 明文内部凭证通道摘除（fail-closed）。
+
+    旧漏洞：LAN 直连 + XIAOJU3_CREATOR_ID=ID-000001（默认值静态可猜，
+    .env.example 公开样例）→ level=creator 越权。根治=LAN 分支不再消费
+    任何明文身份头；合法 creator-over-LAN 只认四头 HMAC 签名通道。"""
+
+    LAN = {"REMOTE_ADDR": "198.18.1.0"}
+
+    def setUp(self):
+        self.client = dashboard.app.test_client()
+        tmp = tempfile.mkdtemp(prefix="xj3_m27_f1_")
+        self.hist_file = os.path.join(tmp, "history_console.json")
+        with open(self.hist_file, "w", encoding="utf-8") as f:
+            json.dump([{"role": "user", "content": "F1私有探针"}], f,
+                      ensure_ascii=False)
+        hist = mock.patch.object(dashboard, "HISTORY_FILE", self.hist_file)
+        hist.start()
+        self.addCleanup(hist.stop)
+
+    def test_lan_plaintext_creator_header_default_id_denied(self):
+        """核心锚：LAN + 明文 CREATOR_ID 默认值（原 F1 攻击向量）→ 访客。"""
+        from agent_state import identity_manager as _idm
+        r = self.client.get("/api/identity/status",
+                            environ_base=dict(self.LAN),
+                            headers={"XIAOJU3_CREATOR_ID": _idm.CREATOR_ID})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["data"]["level"], "guest")
+
+    def test_lan_plaintext_creator_header_no_history_leak(self):
+        """同向量打 /api/history：私有历史绝不泄露（fail-closed 读面）。"""
+        from agent_state import identity_manager as _idm
+        r = self.client.get("/api/history",
+                            environ_base=dict(self.LAN),
+                            headers={"XIAOJU3_CREATOR_ID": _idm.CREATOR_ID})
+        self.assertEqual(r.get_json()["data"]["messages"], [])
+
+    def test_lan_plaintext_creator_header_no_delete_no_dispatch(self):
+        """同向量打写面：DELETE 历史/派发任务=403（fail-closed 写面）。"""
+        from agent_state import identity_manager as _idm
+        h = {"XIAOJU3_CREATOR_ID": _idm.CREATOR_ID}
+        r = self.client.delete("/api/history", environ_base=dict(self.LAN),
+                               headers=h)
+        self.assertEqual(r.status_code, 403)
+        r2 = self.client.post("/api/mesh/dispatch", json={
+            "cap": "sensor.poll", "payload": {},
+            "idempotency_key": "m27-f1-probe"},
+            environ_base=dict(self.LAN), headers=h)
+        self.assertEqual(r2.status_code, 403)
+        # 数据没被动
+        with open(self.hist_file, encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)), 1)
+
+    def test_lan_signed_fourheader_still_works_not_regressed(self):
+        """对照：LAN 四头 HMAC 正签（合法通道）→ creator 仍放行（未焊死门）。"""
+        from agent_state import identity_manager as _idm
+        secret = b"N" * 32
+        old = dict(dashboard._M4_SECRET_CACHE)
+        dashboard._M4_SECRET_CACHE["secret"] = secret
+        dashboard._M4_SECRET_CACHE["tried"] = True
+        try:
+            exp = int(__import__("time").time()) + 3600
+            sig = dashboard.m4_derive_identity_sig(
+                secret, "PHONE-F1OK", _idm.CREATOR_ID, exp)
+            r = self.client.get("/api/identity/status",
+                                environ_base=dict(self.LAN),
+                                headers={
+                                    "X-XJ3-Identity-Id": _idm.CREATOR_ID,
+                                    "X-XJ3-Identity-Sig": sig,
+                                    "X-XJ3-Identity-Exp": str(exp),
+                                    "X-XJ3-Identity-Device": "PHONE-F1OK"})
+            self.assertEqual(r.get_json()["data"]["level"], "creator")
+        finally:
+            dashboard._M4_SECRET_CACHE.clear()
+            dashboard._M4_SECRET_CACHE.update(old)
+
+    def test_loopback_creator_unaffected_by_f1_fix(self):
+        """回归对照：回环=creator 语义零变化（F1 修复只收 LAN 分支）。"""
+        r = self.client.get("/api/identity/status")
+        self.assertEqual(r.get_json()["data"]["level"], "creator")
+
+    def test_plaintext_header_source_anchor_removed(self):
+        """源码语句形态锚：LAN 分支不再「读取」XIAOJU3_CREATOR_ID（防回退）。
+
+        锚语句形态（非文本子串——AGENTS.md 静态锚规范：注释/docstring
+        同形词不误触）：只断言 header.get(...) 调用形态不存在。"""
+        import inspect
+        import re as _re
+        src = inspect.getsource(dashboard._lan_auth_guard)
+        # ① 读头调用形态已消失（get("XIAOJU3_CREATOR_ID") 及变量别 名形态）
+        self.assertIsNone(_re.search(
+            r'headers?\.get\(\s*["\']XIAOJU3_CREATOR_ID["\']', src),
+            "LAN guard 又开始读取明文凭证头（F1 回退）")
+        # ② resolve_internal 不再携带来自请求头的凭证（只允许 "" 黑洞形态）
+        self.assertIsNone(_re.search(
+            r'resolve_internal\((?!""\))', src),
+            "resolve_internal 只允许 resolve_internal(\"\") 黑洞形态")
 
 
 if __name__ == "__main__":

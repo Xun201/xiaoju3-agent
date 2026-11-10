@@ -264,8 +264,9 @@ def _lan_auth_guard():
     一键通过）。本地 127.0.0.1 与隧道来源（X-XJ3-Via=relay，加密内层
     不可伪造）恒放行——单机自用体验零变化（报告口径）。"""
     # [批47] 请求级身份注入（铁血纪律 2）——置于所有早退之前：
-    # 回环=本机主控（造物主登录态）；带 XIAOJU3_CREATOR_ID Header 且
-    # 匹配=显式凭证；其余 LAN 访客。注入 identity_manager 上下文
+    # 回环=本机主控（造物主登录态）；隧道=云端盖章+本机桥签；LAN=四头
+    # HMAC 凭证（[F1 根治] 明文 XIAOJU3_CREATOR_ID 内部凭证通道已摘除，
+    # LAN 明文头不再被消费，一律访客）。注入 identity_manager 上下文
     # （[批47c] ContextVar 按上下文隔离）——聊天链 console_cloud_chat
     # 据此注入"用户XUN"或访客提示词；QQ 链无上下文=一律访客。
     try:
@@ -287,7 +288,8 @@ def _lan_auth_guard():
         else:
             # [批48 / M4] LAN 直连手机：验配对签发的身份凭证四头
             # （identity_id/sig/exp/device，HMAC 绑定 device_id 与有效期）；
-            # 验过才信任身份，否则退回旧的内部凭证通道（一律访客）。
+            # 验过才信任身份，否则一律访客（[F1 根治] 旧明文凭证 fallback
+            # 已摘除——不再有「不匹配任何凭证」的例外通道）。
             _lan_ident = ""
             try:
                 import hmac as _hm
@@ -305,9 +307,16 @@ def _lan_auth_guard():
             if _lan_ident:
                 _ident_snap = _idm.resolve_relay(_lan_ident)
             else:
-                cred = (request.headers.get("XIAOJU3_CREATOR_ID")
-                        or "").strip()
-                _ident_snap = _idm.resolve_internal(cred)
+                # [F1 根治，2026-11-10] 旧内部凭证通道（XIAOJU3_CREATOR_ID
+                # 明文 Header）整体摘除：LAN 分支不再消费任何明文身份头。
+                # 原因：CREATOR_ID 默认值 ID-000001 静态可猜（.env.example
+                # 公开样例值），LAN 内任何人发同名头即越权 creator——
+                # 且全仓无任何合法发送方（console.js/mobile_app.js 零引用，
+                # l0_agent 只发 X-Auth，手机走四头 HMAC 通道，回环走
+                # 上方 elif 恒 creator）。合法 creator-over-LAN 仍走上方
+                # 四头签名分支；此处 fail-closed 一律访客（不匹配任何
+                # 凭证 → _guest_id 持久绑定，与既有访客黑洞同语义）。
+                _ident_snap = _idm.resolve_internal("")
         _idm.set_current_identity(_ident_snap)
         # [批47c] 每请求捕获一份独立上下文快照存 flask.g（werkzeug 请求
         # 级隔离）。流式 generator 在别的线程执行，其两个 runner 用该快照
