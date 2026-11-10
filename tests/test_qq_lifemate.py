@@ -1065,3 +1065,105 @@ class TimeSegmentSanityTests(unittest.TestCase):
         out = waker._social_greeting("测试群", chat_fn=fake_chat)
         self.assertEqual(out, "在忙吗")
         self.assertTrue(captured, "prompt 应已构建")
+
+
+class AnchorBriefTests(unittest.TestCase):
+    """#364 节奏锚点（批91）：晨间/晚间窗+meta 闸+异常回落。"""
+
+    def _waker(self):
+        path = os.path.join(PLUGIN_SRC, "waker.py")
+        spec = importlib.util.spec_from_file_location("waker_test_anchor",
+                                                      path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_morning_and_evening_windows(self):
+        """7-10=晨间简报 / 20-23=晚间收尾 / 其余 None。"""
+        import datetime
+        w = self._waker()
+        cases = {
+            datetime.datetime(2026, 11, 11, 7, 30): "morning",
+            datetime.datetime(2026, 11, 11, 9, 59): "morning",
+            datetime.datetime(2026, 11, 11, 20, 0): "evening",
+            datetime.datetime(2026, 11, 11, 22, 59): "evening",
+            datetime.datetime(2026, 11, 11, 12, 0): None,
+            datetime.datetime(2026, 11, 11, 23, 30): None,
+            datetime.datetime(2026, 11, 11, 5, 0): None,
+        }
+        for dt, want in cases.items():
+            window, hint = w.anchor_brief(dt)
+            self.assertEqual(window, want, msg=str(dt))
+            if want:
+                self.assertTrue(hint)
+
+    def test_anchor_gate_once_per_window_per_day(self):
+        """meta 闸：本窗本日首次放行，之后零放行（每天每窗一次）。"""
+        import datetime
+        import sqlite3
+        w = self._waker()
+        db = sqlite3.connect(":memory:")
+        w._init_db(db) if hasattr(w, "_init_db") else None
+        # meta 表兜底（waker._db 建表形态）
+        db.execute("CREATE TABLE IF NOT EXISTS meta ("
+                   "k TEXT PRIMARY KEY, v TEXT)")
+        dt = datetime.datetime(2026, 11, 11, 8, 0)
+        w1, h1 = w.anchor_gate(db, dt)
+        w2, _h2 = w.anchor_gate(db, dt)
+        w3, _h3 = w.anchor_gate(db, dt)
+        self.assertEqual(w1, "morning")
+        self.assertIsNone(w2)
+        self.assertIsNone(w3)
+        # 窗切换（晚间）独立计
+        dt_eve = datetime.datetime(2026, 11, 11, 21, 0)
+        w4, _ = w.anchor_gate(db, dt_eve)
+        self.assertEqual(w4, "evening")
+
+    def test_anchor_exception_falls_back(self):
+        """meta 异常：回落 (None, None)，锚点绝不阻断唤醒链。"""
+        import datetime
+        w = self._waker()
+
+        class Boom:
+            def __getattr__(self, name):
+                raise RuntimeError("boom")
+
+        w1, h1 = w.anchor_gate(Boom(), datetime.datetime(2026, 11, 11, 8, 0))
+        self.assertIsNone(w1)
+        self.assertIsNone(h1)
+
+    def test_generate_accepts_anchor_hint(self):
+        """generate_wake_text 接 anchor_hint：mock ask_local 捕获 prompt。"""
+        import datetime
+        w = self._waker()
+        captured = {}
+
+        def fake_ask_local(messages, **kw):
+            captured["prompt"] = messages[-1]["content"]
+            return "普通句"
+
+        import brain
+        with mock.patch.object(brain, "ask_local",
+                               side_effect=fake_ask_local):
+            out, _kw = w.generate_wake_text(
+                "（未知）", datetime.datetime(2026, 11, 11, 8, 0),
+                anchor_hint="晨间简报场景测试")
+        self.assertIn("【节奏锚点】晨间简报场景测试", captured["prompt"])
+        self.assertEqual(out, "普通句")
+
+    def test_generate_no_hint_zero_change(self):
+        """anchor_hint=None：prompt 无锚点段（普通唤醒零变化）。"""
+        import datetime
+        w = self._waker()
+        captured = {}
+
+        def fake_ask_local(messages, **kw):
+            captured["prompt"] = messages[-1]["content"]
+            return "普通句"
+
+        import brain
+        with mock.patch.object(brain, "ask_local",
+                               side_effect=fake_ask_local):
+            w.generate_wake_text("（未知）",
+                                 datetime.datetime(2026, 11, 11, 12, 0))
+        self.assertNotIn("【节奏锚点】", captured["prompt"])

@@ -702,9 +702,45 @@ def enforce_context_independence(text, sticker_kw=None):
     return text, sticker_kw
 
 
-def generate_wake_text(scene_action, now_dt, db=None):
+def anchor_brief(now_dt):
+    """[批91 #364 节奏锚点] hour → (窗名, 提示) 或 (None, None)。
+
+    晨间 7-10 / 晚间 20-23；纯函数（可测）。编排指令只提"素材方向"，
+    文案仍由表达脑生成（严禁模板话硬发——与既有口径一致）。"""
+    h = now_dt.hour
+    if 7 <= h < 10:
+        return ("morning", "今天是晨间简报场景：自然带一句今日待办或天气"
+                "关心的钩子（像顺手提一句，不是播报），一两句即可。")
+    if 20 <= h < 23:
+        return ("evening", "今天是晚间收尾场景：自然问一句今天过得怎么样"
+                "或有什么没弄完的事（像家人随口一问，不是工作汇报），"
+                "一两句即可。")
+    return (None, None)
+
+
+def anchor_gate(db, now_dt):
+    """锚点闸：本窗本日首次唤醒才返回提示（meta 锚点标记，每天每窗一次）。
+    异常/数据不足=返回 (None, None)——锚点绝不阻断唤醒链。"""
+    try:
+        window, hint = anchor_brief(now_dt)
+        if not window:
+            return (None, None)
+        key = "anchor_%s_%s" % (window, now_dt.strftime("%Y%m%d"))
+        if meta_get(db, key):
+            return (None, None)   # 本窗已打过锚
+        meta_set(db, key, "1")
+        return (window, hint)
+    except Exception as e:
+        print(f"🦊 [waker] 锚点闸异常（回落普通唤醒）: {e}")
+        return (None, None)
+
+
+def generate_wake_text(scene_action, now_dt, db=None, anchor_hint=None):
     """本地模型生成唤醒话（人格 QQ 档+场景接续）。失败返回 None（本轮
-    放弃，下个检查周期再试——绝不拿模板话硬发）。"""
+    放弃，下个检查周期再试——绝不拿模板话硬发）。
+
+    [批91 #364] anchor_hint：节奏锚点编排提示（晨间简报/晚间收尾），
+    注入 prompt 末尾；None=普通唤醒零变化。"""
     try:
         import brain
         prompt = _WAKE_PROMPT.format(
@@ -714,6 +750,8 @@ def generate_wake_text(scene_action, now_dt, db=None):
             qq_recent=qq_recent_digest(),
             now=now_dt.strftime("%H:%M"),
             rand_seed=str(random.randint(1000, 9999)))  # M2.11.9：打破确定性
+        if anchor_hint:
+            prompt += "\n【节奏锚点】" + anchor_hint
         out = brain.ask_local(
             [{"role": "system", "content": QQ_PERSONA},
              {"role": "user", "content": prompt}])
@@ -837,8 +875,10 @@ def _wake_once_inner(now_dt):
         text, sticker_kw = None, None
         # ── 多脑流水线（design_multi_brain.md MVP）：表达脑渲染 → 仲裁脑
         # 质检 → FAIL 重渲染一次 → 仍 FAIL 模板降级（人称 100% 安全） ──
+        _window, _hint = anchor_gate(db, now_dt)   # [批91 #364] 锚点闸
         for attempt in range(2):
-            generated = generate_wake_text(last_scene(db), now_dt, db=db)
+            generated = generate_wake_text(last_scene(db), now_dt, db=db,
+                                           anchor_hint=_hint)
             if not generated:
                 break
             text, sticker_kw = generated
