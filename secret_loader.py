@@ -34,7 +34,9 @@ SENSITIVE_KEYS = (
     "TAVILY_API_KEY",
     "ONEBOT_TOKEN",
     "XIAOJU3_SOUL_TOKEN",
-    "XIAOJU3_TUNNEL_SECRET",
+    # 注意：XIAOJU3_TUNNEL_SECRET 是**文件路径**不是密钥（生产实测：
+    # F:\Orangepi_number3\_dev\relay\secret.key），搬进凭据库会让隧道直接起不来。
+    # 文件内容才是 secret，由 secret_vault 管；此键保持原样。
     "XIAOJU3_LAN_AUTH_CODE",
     "XIAOJU3_NTFY_TOKEN",
 )
@@ -69,13 +71,17 @@ def has_vault_secret(key):
 
 def read_vault_secret(key):
     try:
-        return _vault().read_secret(_cred(key)) or ""
+        raw = _vault().read_secret(_cred(key))
+        return (raw.decode("utf-8", "replace") if isinstance(raw, bytes)
+                else str(raw or ""))
     except Exception:
         return ""
 
 
 def write_vault_secret(key, value):
-    _vault().write_secret(value, _cred(key), comment="xiaoju3 env secret: " + key)
+    # secret_vault 只收 bytes（拒绝 str 落库，2026-11-10 实锤）
+    _vault().write_secret(str(value).encode("utf-8"), _cred(key),
+                          comment="xiaoju3 env secret: " + key)
 
 
 def mask(value):
@@ -86,17 +92,29 @@ def mask(value):
     return "%s***（%d 字符）" % (v[:1], len(v))
 
 
+def _is_placeholder(value):
+    """值是否为「空/注释占位」：迁移后写成 `KEY=` 或历史遗留带注释的行。
+
+    2026-11-10 实锤事故：早版迁移把注释写成行尾 `KEY=   # 已迁…`，而 .env 解析器
+    把 `#` 后面的中文当成了值（Authorization 头 latin-1 编码当场炸、隧道 secret
+    路径也变成注释文本）。因此判据必须含「以 # 开头」与「空串」两种。"""
+    v = str(value or "").strip()
+    return (not v) or v.startswith("#")
+
+
 def load_into_env(keys=None, overwrite=False):
     """把凭据管理器里的敏感项补进 os.environ。
 
-    返回 {key: "loaded"|"missing"|"disabled"|"skipped"}。已有 env 值默认不覆盖
-    （.env 仍然是最高优先级的显式配置），overwrite=True 时以凭据库为准。
+    返回 {key: "loaded"|"missing"|"disabled"|"skipped"}。已有 **有效** env 值默认
+    不覆盖（.env 仍是最高优先级的显式配置）；空值/注释占位视为无值 → 覆盖。
+    overwrite=True 时一律以凭据库为准。
     """
     report = {}
     if not is_enabled():
         return {k: "disabled" for k in (keys or SENSITIVE_KEYS)}
     for key in (keys or SENSITIVE_KEYS):
-        if not overwrite and os.environ.get(key):
+        cur = os.environ.get(key)
+        if not overwrite and not _is_placeholder(cur):
             report[key] = "skipped"
             continue
         val = read_vault_secret(key)
@@ -165,16 +183,21 @@ def migrate_from_env_file(path, dry_run=True, keys=None, backup=True):
         with open(bak, "w", encoding="utf-8") as f:
             f.write(raw)
         plan["backup"] = bak
-    # 改写：敏感非空行 → `KEY=` + 行尾注明已迁凭据库
+    # 改写：敏感非空行 → `KEY=`（**绝不行尾加注释**：.env 解析器会把注释当值，
+    # 2026-11-10 实锤事故）。迁移说明统一放文件头一行，避免污染 KEY 的值。
     lines = raw.splitlines(True)
     out_lines = []
+    note_done = False
     for line in lines:
         m = _LINE_RE.match(line.strip())
         if m and m.group(1) in moved:
-            out_lines.append("%s=   # 已迁 Windows 凭据管理器（xiaoju3/env/%s）\n"
-                             % (m.group(1), m.group(1)))
+            if not note_done:
+                out_lines.append("# [凭据迁移] 下列敏感项已迁 Windows 凭据管理器"
+                                 "（xiaoju3/env/<KEY>），本文件只留空占位\n")
+                note_done = True
+            out_lines.append("%s=\n" % m.group(1))
         else:
-            out_lines.append(line)
+            out_lines.append(line if line.endswith("\n") else line + "\n")
     with open(path, "w", encoding="utf-8") as f:
         f.write("".join(out_lines))
     plan["rewritten"] = True

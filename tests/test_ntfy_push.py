@@ -114,7 +114,8 @@ class WhitelistTests(NtfyBase):
             ntfy_push._WHITELIST,
             {"bus_reply": 3, "video_note_done": 3,
              "proactive_fire": 4, "relay_approval": 4,
-             "hitl_confirm": 4, "hitl_timeout": 4})
+             "hitl_confirm": 4, "hitl_timeout": 4,
+             "contract_reminder": 5})   # 契约式主动（2026-11-10 老板令）：最高优先级必达
 
 
 class EnqueueTests(NtfyBase):
@@ -415,6 +416,7 @@ class EventClassTests(NtfyBase):
             "relay_approval": "alert",
             "hitl_confirm": "alert",
             "hitl_timeout": "alert",
+            "contract_reminder": "contract",   # 契约式主动：必达、不占预算、不受静默窗
         })
 
     def test_unknown_event_defaults_to_care(self):

@@ -48,6 +48,7 @@ _WHITELIST = {
     "relay_approval": 4,
     "hitl_confirm": 4,
     "hitl_timeout": 4,
+    "contract_reminder": 5,   # 契约式主动：最高推送优先级（用户自己定的闹钟）
 }
 
 # 事件→通知标签（title 用；事件名本身可出网，正文不出网）
@@ -58,6 +59,7 @@ _LABELS = {
     "relay_approval": "中继审批",
     "hitl_confirm": "熔断确认",
     "hitl_timeout": "熔断超时",
+    "contract_reminder": "契约提醒",   # M5.5：用户自己设定的闹钟/提醒（契约式主动）
 }
 
 # [M5-1 架构 3.4a 事件分类表] 退避白名单判定只读 class 不读内容——
@@ -74,6 +76,10 @@ EVENT_CLASSES = {
     "relay_approval": "alert",
     "hitl_confirm": "alert",
     "hitl_timeout": "alert",
+    # [契约式主动 2026-11-10 老板补充令] 用户明确设定的闹钟/提醒 > 一切抗打扰
+    # 策略：必达、不占骚扰预算、不参与退避（静默窗照推）。无 user 出处的时间点
+    # 仍走 care/environment 推断，绝不允许自己脑补成 contract。
+    "contract_reminder": "contract",
 }
 
 # [M5-1 三层预算]（架构 3.6：ntfy.sh 免费版 250 条/日硬限对齐）：
@@ -82,6 +88,10 @@ EVENT_CLASSES = {
 #   不占预算（必达红线），预算只拦 care/reminder。
 DAILY_BUDGET = 240
 HOURLY_BUDGET = 30
+# [契约式主动 2026-11-10] 用户自己定的闹钟/提醒：失败必须有界重试，重试尽仍失败
+# 走告警事件（契约未履约必须让人知道），绝不静默吞掉。
+CONTRACT_RETRY_MAX = 3
+CONTRACT_RETRY_BACKOFF = 1.0
 BUDGET_TODAY_ENV = "XIAOJU3_NTFY_BUDGET_DATE"
 BUDGET_COUNT_ENV = "XIAOJU3_NTFY_BUDGET_COUNT"
 
@@ -182,18 +192,38 @@ def _post(body):
 
 
 def _worker_loop():
-    """daemon 消费线程：逐条 POST，单条失败只记审计不退出。"""
+    """daemon 消费线程：逐条 POST，单条失败只记审计不退出。
+
+    [契约式主动 2026-11-10] class=contract（用户自己定的闹钟/提醒）推送失败
+    必须有界重试；重试尽仍失败 → 记 contract_undelivered 告警事件，绝不静默
+    吞掉——「约好的提醒没响」属于契约未履约，必须让人知道。"""
     while True:
         body = None
         try:
             body = _QUEUE.get()
             if body:
-                try:
-                    _post(body)
-                except Exception as e:
+                cls = str(body.get("class") or "")
+                attempts = CONTRACT_RETRY_MAX if cls == "contract" else 1
+                last_err = None
+                for i in range(attempts):
+                    try:
+                        _post(body)
+                        last_err = None
+                        break
+                    except Exception as e:
+                        last_err = e
+                        if i + 1 < attempts:
+                            time.sleep(CONTRACT_RETRY_BACKOFF * (i + 1))
+                if last_err is not None:
                     _log_event("ntfy_post", "failure",
-                               type(e).__name__ + ": " + str(e),
+                               type(last_err).__name__ + ": " + str(last_err),
                                target=str(body.get("topic") or ""))
+                    if cls == "contract":
+                        _log_event(
+                            "contract_undelivered", "failure",
+                            "契约式提醒推送失败（已重试 %d 次）——契约未履约，必须让人知道"
+                            % attempts,
+                            target=str(body.get("topic") or ""))
         except Exception:
             pass
         finally:
@@ -254,7 +284,7 @@ def forward(event_type, payload=None):
         if not enabled() or event_type not in _WHITELIST:
             return False
         cls = event_class(event_type)
-        if cls not in ("alert", "receipt"):
+        if cls not in ("alert", "receipt", "contract"):
             _day, today_n, _hk, _hh = _budget_state()
             if today_n >= DAILY_BUDGET:
                 _log_event("ntfy_budget", "exhausted",
@@ -267,9 +297,13 @@ def forward(event_type, payload=None):
         except queue.Full:
             _log_event("ntfy_enqueue", "dropped",
                        "queue full({}), drop {}".format(QUEUE_MAX, event_type))
+            if cls == "contract":
+                _log_event("contract_undelivered", "failure",
+                           "契约式提醒队列拥塞被丢弃——契约未履约，必须让人知道",
+                           target=str(body.get("topic") or ""))
             return False
         _ensure_worker()
-        if cls not in ("alert", "receipt"):
+        if cls not in ("alert", "receipt", "contract"):
             _day, _n, _hk, _hh = _budget_state()
             _budget_spend(_day, _hk)
         return True

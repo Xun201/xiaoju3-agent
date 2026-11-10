@@ -261,7 +261,7 @@ def test_migrate_apply_writes_vault_and_blanks_file(tmp_path, monkeypatch):
     env.write_text("DEEPSEEK_API_KEY=sk-abc\nOTHER=1\n", encoding="utf-8")
     plan = secret_loader.migrate_from_env_file(str(env), dry_run=False)
     assert plan["rewritten"] is True
-    assert written.get("xiaoju3/env/DEEPSEEK_API_KEY") == "sk-abc"
+    assert written.get("xiaoju3/env/DEEPSEEK_API_KEY") == b"sk-abc"   # vault 只收 bytes
     txt = env.read_text(encoding="utf-8")
     assert "sk-abc" not in txt, "迁移后 .env 不许残留明文"
     assert txt.count("DEEPSEEK_API_KEY=") == 1
