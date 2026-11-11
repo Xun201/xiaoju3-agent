@@ -199,3 +199,13 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 **诚实边界**：mesh_intent 规则层目前不会把任何文本解析成高危 cap（键集只有 sensor/timer/notify 三族）——auto_dispatch 的高危 403 分支当前语义上是「未来防线」；真锚是「解析出高危必拦」的守恒断言，规则层将来加键（如系统重启）时锚自动变严。
 
 **证据**：锚 28→31；mesh 全家族（lease+intent+m2+m7a+m27）98 passed；全仓干净环境 4055 passed/18 skipped/0 failed/exit 0。回滚锚 bak-20261112-012155（三件）。
+
+## 批100 · 2.5.3.22 上产（M7 接线批首次进生产，2026-11-12 01:3x–01:5x，zcode-包工头）
+
+**内容**：批96（M7-A 隐私三级分流+六因子路由）+ 批97/98/98-R1（M7-B 租约认领+身份绑定+PC 在线优先语义收正）+ 批99/99-R1（dispatch/auto_dispatch 接线+S3 重派路径 fail-open 堵死+auto_dispatch 功能回归修复）首次打进生产包。秘书终验签字通过（auto_dispatch e2e 复验 200/parsed_count=1、is_high_risk_cap 双端共用、31 锚单跑绿、全仓独立 4055/0 红）。
+
+**上产链**（批94 固化流程全复用）：build_exe.bat 一键（PY=C://Python314）→ make_build_assets 抓 VERSION=2.5.3.22 → sync_front_version 三源一致 → PyInstaller onedir → **bs4 PYZ 闸 PASS** → Inno 编译 66.5s → xiaoju3-2.5.3.22-setup.exe **136,619,857 B** 归位交付中心验证通过 → 停生产 3 进程（AppMutex 踩坑复用）→ /VERYSILENT /DIR=F:\XUNandxiaoju3 **rc=0/20s** → install_gate --check --expect 2.5.3.22 **[PASS] 全机唯一**（两次）→ 任务计划跨会话拉起 **3 进程** → /api/status **version=2.5.3.22** → 生产 plugins qq_lifemate waker.py/express.py SHA 与仓库逐位一致（6B29EBAA3802/A0B586661C50）。
+
+**回滚**：上一版包 2.5.3.21 在交付中心/安装包/电脑/正式版；xiaoju3.py 版本位改动唯一（git diff 一行）。
+
+**挂账**：秘书 P2——两条 getsource 行号锚（api_chat_stream/api_events）在 82b5c41 全仓跑出过顺序依赖假红（单跑绿，机制未修），下批改显式标记常量或 getsourcefile 校验形态；2.5.3.22 生产实弹验证（dispatch 三态+auto_dispatch 派活）归秘书。
