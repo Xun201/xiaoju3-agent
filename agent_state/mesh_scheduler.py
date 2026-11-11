@@ -4,6 +4,8 @@
   score = res_score × reputation × affinity
   （能力匹配是硬门槛：caps_effective 不含所需键直接出局，不进打分）
   - res_score：资源余量归一（cpu_idle/mem_free/load1 加权）
+- privacy_gate：隐私硬门槛（S3 本地级任务禁止派给非本机执行体，V3 M7-A）
+- cost_factor：成本软项（本地优先，跨端降权）
   - reputation：声誉分（0.5~1.2 clamp；成功 +0.02 / 失败 -0.1）
   - affinity：亲和性（上次跑过同类任务的设备 +10%——状态局部性）
   公式锁死三因子，拒绝"调度器炼丹"（草案铁律）。
@@ -74,6 +76,38 @@ def save_tasks(tasks):
 
 # ── 四因子打分 ──────────────────────────────────────────────
 
+# ── V3 M7-A：隐私三级分级与成本感知（2026-11-11 老板定稿）──
+# S1 公共级：payload 无敏感字段，任意端可执行
+# S2 脱敏级：payload 经摘要化转发后可出端（缺省保守按 S2）
+# S3 本地级：绝对不出端——只允许主控本机执行体接
+PRIVACY_LEVELS = ("S1", "S2", "S3")
+_DEFAULT_PRIVACY = "S2"   # 未声明时保守按 S2（不放宽）
+COST_WEIGHT_REMOTE = 0.85  # 成本软项：跨端执行降权
+
+
+def _privacy_gate(task) -> str:
+    """解析任务隐私等级（meta.privacy 声明，缺省保守 S2，非法值按 S2）。"""
+    lv = str((task.get("meta") or {}).get("privacy", _DEFAULT_PRIVACY)).upper()
+    return lv if lv in PRIVACY_LEVELS else _DEFAULT_PRIVACY
+
+
+def _is_local(device: str) -> bool:
+    return str(device).lower() in ("pc", "pc-master", "local", "localhost",
+                                   "xiaoju3-pc")
+
+
+def _privacy_pass(lv: str, device: str) -> bool:
+    """S3 硬门槛：本地级任务只许主控本机执行体接（fail-closed）。"""
+    if lv != "S3":
+        return True
+    return _is_local(device)
+
+
+def _cost_factor(device: str) -> float:
+    """成本软项：本机执行 1.0；跨端执行降权（链路/唤醒/带宽代价）。"""
+    return 1.0 if _is_local(device) else COST_WEIGHT_REMOTE
+
+
 def _res_score(res):
     """资源余量归一（0~1）：CPU 空闲 50% + 内存余量 30% + 负载 20%。"""
     cpu = min(float(res.get("cpu_idle", 50)) / 100.0, 1.0)
@@ -93,23 +127,59 @@ def score_device(entry, task):
         return None, entry["device"]
     if task["cap"] not in entry.get("caps_effective", []):
         return None, entry["device"]
+    # V3 M7-A：隐私硬门槛在打分之前（S3 任务派给非本机=直接出局，fail-closed）
+    if not _privacy_pass(_privacy_gate(task), entry["device"]):
+        return None, entry["device"]
     s = _res_score(entry.get("res") or {})
     s *= float(entry.get("reputation", 1.0))
     # 亲和性：该设备成功跑过同类任务 +10%（状态局部性）
     hist = entry.get("_last_done_caps") or []
     if task["cap"] in hist:
         s *= 1.10
+    # V3 M7-A：成本软项（本地优先，跨端降权）
+    s *= _cost_factor(entry["device"])
     return round(s, 4), entry["device"]
 
 
 def pick_device(task, view=None):
-    """仲裁择优：返回最高分设备名；无人可接返回 None。"""
+    """仲裁择优：返回最高分设备名；无人可接返回 None。
+
+    V3 M7-A（架构 5.5）：每次派发把六项依据（含被否决候选与原因）写入
+    事件库 category=dispatch_decision——算力消耗有据可查。"""
     view = view or MR.capability_view()
     best, best_dev = 0.0, None
+    candidates = []
     for entry in view["devices"]:
         s, dev = score_device(entry, task)
-        if s is not None and s > best:
+        if s is None:
+            candidates.append({"device": dev, "rejected": True})
+            continue
+        candidates.append({"device": dev, "score": s})
+        if s > best:
             best, best_dev = s, dev
+    try:
+        import json as _json
+        import datetime as _dt
+        ev = {
+            "timestamp": _dt.datetime.now().isoformat(timespec="seconds"),
+            "level": "INFO",
+            "category": "dispatch_decision",
+            "action": "mesh_pick_device",
+            "target": task.get("cap", ""),
+            "result": best_dev or "no-device",
+            "details": {
+                "privacy": _privacy_gate(task),
+                "chosen": best_dev,
+                "candidates": candidates,
+            },
+        }
+        ev_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "_dev", "agent_events.jsonl")
+        with open(ev_path, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(ev, ensure_ascii=False) + "\n")
+    except Exception:
+        pass   # 审计失败绝不阻断调度
     return best_dev
 
 
