@@ -157,3 +157,15 @@ pending **108**（P0 全部=手机真机线等物理/拍板；P1 剩 #362 需解
 **Ruff 基线**：改动文件违规 26→28（净增 2：1 条 BLE001=在线判定 fail-safe 生命线设计（与全仓 S110/BLE001 豁免口径一致不扫不改）、1 条 UP031=沿用全文件 % 格式风格），其余全为存量豁免（F401 本仓永久禁自动修）。
 
 **回滚锚**：agent_state/lease_manager.py.bak-20261112-002741、tests/test_lease_manager.py.bak-20261112-002741。
+
+## 批98-R1 · PC 在线判定语义收正（秘书复验返工项，2026-11-12 00:4x–01:0x，zcode-包工头）
+
+**返工点**：批98 必改2 后半不通过——生产形态两错边：包外 import mesh_registry 必失败→恒 True（手机永远拿不到租约）；可导入又无 PC 条目→恒 False（非主控认领被放行）。根因=模型选错：PC 从不以 mesh 设备身份注册（它是主控），lease_manager 又跑在 PC 主进程内，进程内观测自身离线前提不成立；旧测试用注入 registry 掩盖了生产形态差异。
+
+**修法（按秘书三条）**：
+1. 删 mesh_registry 取数路径（ruff 21 条全存量豁免，比上轮还少 2 条兜底类）。
+2. 语义收正：PC 进程内=在线恒真，非主控在 PC 本机认领必拒；registry 非空=M7-B2 手机侧副本视图语义（副本无主控条目=不可达→主控代签手机认领放行）——「离线交手机」完整实现归 M7-B2 手机侧组件（有自己的租约副本和时钟），PC 模块不造假；实现边界已写进 docstring。
+3. 生产形态锚：test_production_shape_no_registry_injection——不注入 registry 断言 _pc_master_online() is True 且非主控认领被拒。
+DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」，签发资格仍被 Ed25519 验签硬闸兜底。
+
+**证据**：锚 19→21（主控本机放行/副本视图双锚替换旧 fail-safe 锚）；文件 21 passed/0.77s；hitl+m27 定向 49 passed；全仓 4045 passed/18 skipped/0 failed/exit 0。回滚锚 bak-20261112-004812。

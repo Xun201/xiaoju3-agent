@@ -266,41 +266,62 @@ class LeaseSecurityRedLineTests(unittest.TestCase):
         self.assertIn("身份绑定失败", r)
 
     def test_pc_online_blocks_non_master_claim(self):
-        """🔴 PC 在线优先（批98 必改2 实装）：主控心跳窗内，非主控认领=拒绝。"""
-        reg = {"pc-master": {"last_seen": 100}}   # PC 在线（now=100）
+        """🔴 PC 在线优先（批98 复验收正语义）：PC 进程内=在线恒真，
+        非主控认领=拒绝（含主控代签形态——签发资格与认领资格两闸分立）。"""
         payload = {"task_scope": "*", "holder": "PC-phone",
                    "expires_at": 1000, "renew_count": 0, "issued_at": 100}
         ok, r = lease_manager.claim_lease(
             "PC-phone", now=100, pubkeys_path=self.pub_path,
-            signature_b64=self._sig(payload),   # PC-main 主控代签，绑定过
-            registry=reg)
-        self.assertFalse(ok, "PC 在线时手机认领被放行=PC 优先没实现")
+            signature_b64=self._sig(payload))   # PC-main 主控代签，绑定过
+        self.assertFalse(ok, "PC 进程内非主控认领被放行=PC 优先没实现")
         self.assertIn("PC 主控在线", r)
         recs = [x for x in self._events()
                 if x.get("result") == "pc-online-priority"]
         self.assertTrue(recs, "pc-online-priority 未落事件库")
 
-    def test_pc_offline_allows_master_cosign_claim(self):
-        """PC 离线：主控代签手机认领=放行（架构 5.6 离线交手机正路径）。"""
-        reg = {"pc-master": {"last_seen": 100 - 600}}   # 600s 前心跳=离线
+    def test_master_holder_claim_passes_in_process(self):
+        """主控本人认领：PC 进程内放行（源头资格闸正路径）。"""
+        payload, sig = self._claim(now=100, holder="PC-main")
+        ok, r = lease_manager.claim_lease(
+            "PC-main", now=100, pubkeys_path=self.pub_path,
+            signature_b64=sig)
+        self.assertTrue(ok, msg=r)
+        self.assertEqual(lease_manager.lease_holder(now=150), "PC-main")
+
+    def test_phone_side_view_offline_allows_master_cosign(self):
+        """M7-B2 手机侧副本视角（registry 非空=副本语义）：副本里无主控
+        条目=PC 不可达 → 主控代签手机认领放行（「离线交手机」的假想
+        数据源；完整实现归 M7-B2，此处只锚视图语义不造假）。"""
+        registry = {"orangepi-3b": {"last_seen": 100}}   # 无任何 PC 主控条目
         payload = {"task_scope": "*", "holder": "PC-phone",
                    "expires_at": 1000, "renew_count": 0, "issued_at": 100}
         ok, r = lease_manager.claim_lease(
             "PC-phone", now=100, pubkeys_path=self.pub_path,
-            signature_b64=self._sig(payload), registry=reg)
+            signature_b64=self._sig(payload), registry=registry)
         self.assertTrue(ok, msg=r)
         self.assertEqual(lease_manager.lease_holder(now=150), "PC-phone")
 
-    def test_pc_online_check_fails_safe_to_online(self):
-        """在线判定异常按在线处理（fail-safe：宁可拒绝不可放空）。"""
-        import mesh_registry
+    def test_phone_side_view_master_reachable_blocks(self):
+        """M7-B2 手机侧副本视角：副本里有主控条目=主控可达 → 非主控认领拒。"""
+        registry = {"pc-master": {"last_seen": 100}}
         payload = {"task_scope": "*", "holder": "PC-phone",
                    "expires_at": 1000, "renew_count": 0, "issued_at": 100}
-        with mock.patch.object(mesh_registry, "load_registry",
-                               side_effect=RuntimeError("io error")):
-            ok, r = lease_manager.claim_lease(
-                "PC-phone", now=100, pubkeys_path=self.pub_path,
-                signature_b64=self._sig(payload))
+        ok, r = lease_manager.claim_lease(
+            "PC-phone", now=100, pubkeys_path=self.pub_path,
+            signature_b64=self._sig(payload), registry=registry)
+        self.assertFalse(ok)
+        self.assertIn("PC 主控在线", r)
+
+    def test_production_shape_no_registry_injection(self):
+        """🔴 生产形态锚（秘书批98 复验要求，防注入 registry 掩盖差异）：
+        不注入 registry 时 _pc_master_online() 恒真（PC 进程内语义），
+        非主控认领在本形态必拒——离线放行绝不能发生在生产取数形态。"""
+        self.assertIs(lease_manager._pc_master_online(), True)
+        payload = {"task_scope": "*", "holder": "PC-phone",
+                   "expires_at": 1000, "renew_count": 0, "issued_at": 100}
+        ok, r = lease_manager.claim_lease(
+            "PC-phone", now=100, pubkeys_path=self.pub_path,
+            signature_b64=self._sig(payload))
         self.assertFalse(ok)
         self.assertIn("PC 主控在线", r)
 

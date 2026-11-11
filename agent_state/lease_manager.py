@@ -28,11 +28,14 @@ from hitl_token import (BadSignatureError, VerifyKey, load_pubkeys,
 LEASE_TTL_S = 15 * 60        # PC 离线时手机拿 15 分钟临时租约
 RENEW_MAX = 3                # 续租上限（防永久霸占）
 ORANGEPI_DEVICE_PREFIX = "orangepi"   # 香橙派只上报不认领
-PC_ONLINE_WINDOW_S = 90      # PC 在线判定窗（与 mesh 心跳 90s 口径一致）
+PC_ONLINE_WINDOW_S = 90      # 保留：M7-B2 手机侧副本心跳窗口径（本模块暂不消费）
 
-# PC 主控集合（代签资格白名单）：只有主控可代他人签租约，其余设备只能
-# 自签。默认收录本仓三条已知主控命名（mesh/tunnel/测试口径），部署可
-# 用环境变量 XIAOJU3_PC_MASTERS 覆盖（逗号分隔，大小写不敏感）。
+# PC 主控集合（代签资格白名单）——【测试/部署口径，非生产设备实名】：
+# 生产注册表无 PC 设备条目（PC=主控不注册，2026-11-12 秘书复验实锤），
+# 本集合只用于①测试构造②部署方经环境变量 XIAOJU3_PC_MASTERS 显式
+# 覆盖为真实主控设备名（逗号分隔，大小写不敏感）。未覆盖时按缺省集合
+# 保守放行自签/主控代签资格判定，签发资格本身仍被 Ed25519 验签硬闸兜底
+# （无注册私钥=签不出来），不构成放权口子。
 DEFAULT_PC_MASTERS = ("pc-master", "pc-main", "pc-s001")
 
 
@@ -53,26 +56,25 @@ def _same_device(a, b):
 
 
 def _pc_master_online(now=None, registry=None):
-    """PC 主控在线判定：mesh 注册表主控 last_seen 距今 ≤ 90s（心跳口径）。
+    """PC 主控在线判定（批98 复验收正语义，架构 5.6 实现边界）。
 
-    registry 参数=测试注入。注册表不可读/异常 → True（fail-safe：宁可
-    拒绝下游认领，不可让非主控设备钻「PC 离线」的空子）。"""
-    now = now if now is not None else _now()
-    if registry is None:
-        try:
-            import mesh_registry
-            registry = mesh_registry.load_registry()
-        except Exception:
-            return True
-    for dev in _pc_masters():
-        e = (registry or {}).get(dev) or {}
-        try:
-            last = int(e.get("last_seen") or 0)
-        except (TypeError, ValueError):
-            continue
-        if last and 0 <= now - last <= PC_ONLINE_WINDOW_S:
-            return True
-    return False
+    本模块跑在 PC 主进程内——进程活着=PC 在线，恒真；PC 不以 mesh
+    设备身份注册（注册表里查 PC 条目=模型错误，2026-11-12 秘书复验
+    实锤：包外 import mesh_registry 必失败→恒 True，可导入又无 PC
+    条目→恒 False，两种形态各错一边）。
+
+    registry 参数仅为向后兼容保留（调用方传入时：非空 registry 视为
+    「手机侧副本视角」按 M7-B2 语义判——无 PC 主控条目=PC 离线；
+    空/None=PC 进程内视角恒真）。「离线交手机」完整实现归 M7-B2
+    手机侧组件（有自己的租约副本和时钟），不在 PC 模块内造假。"""
+    del now   # 进程内视角无时钟语义；保留参数位兼容既有调用
+    if registry:
+        for dev in _pc_masters():
+            e = registry.get(dev) or {}
+            if e:
+                return True   # 手机侧副本里有主控条目=主控可达
+        return False
+    return True
 
 _LEASE_FILE = None
 
@@ -229,13 +231,13 @@ def claim_lease(holder, now=None, pubkeys_path=None,
                    {"holder": holder, "signed_by": who,
                     "reason": binding_err})
         return False, binding_err
-    # PC 在线优先：主控心跳在窗内时，非 PC 主控不得认领（PC 离线才轮到
-    # 手机临时接管）。主控在线判定失败按在线处理（fail-safe）。
-    if not _is_pc_master(holder) and _pc_master_online(now=now,
-                                                       registry=registry):
+    # PC 在线优先（批98 复验收正）：PC 进程内=在线恒真——非主控设备在
+    # PC 本机认领一律拒绝（确认权/派活权源头都在主控）；「离线交手机」
+    # 归 M7-B2 手机侧组件（带自己的租约副本视角），不在本模块造假。
+    if not _is_pc_master(holder) and _pc_master_online(registry=registry):
         _log_event("lease", "claim_rejected", "pc-online-priority",
                    {"holder": holder, "signed_by": who})
-        return False, "PC 主控在线（心跳窗内），非主控设备不得认领租约"
+        return False, "PC 主控在线（本机进程内），非主控设备不得认领租约"
     data["lease"] = payload
     data["signed_by"] = who
     data["signature"] = signature_b64
