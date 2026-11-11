@@ -7,12 +7,18 @@ bus_progress/队列满丢弃/网络失败静默/中文 JSON 不炸/topic 未配�
 """
 import json
 import os
+import queue
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
 import ntfy_push
 import ui_events
+
+#: 原始 _ensure_worker（基座会把它 patch 成 no-op，隔离锚要拿真身造遗留 worker）
+_REAL_ENSURE_WORKER = ntfy_push._ensure_worker
 
 
 def _ntfy_env(**over):
@@ -27,11 +33,62 @@ def _ntfy_env(**over):
     return env
 
 
+class _OwnerOnlyQueue(queue.Queue):
+    """只允许「创建它的线程」消费的队列（测试隔离专用）。
+
+    ntfy worker 是进程级常驻 daemon：一旦在任何用例里被拉活就一直活着，而且
+    每轮都从模块全局重新取 _QUEUE。若本用例仍用同一个队列对象，worker 会在
+    forward() 入队与 get_nowait() 断言之间把消息吃掉——2026-11-11 全仓实锤的
+    顺序依赖假红（4010 passed / 1 failed 抛 queue.Empty；单文件整跑 38 passed、
+    单条单跑必绿）。
+
+    非属主线程的 get() 永久阻塞（daemon 随进程退出），等价于把遗留 worker 停
+    在旧队列上——入队语义因此与任何遗留消费者彻底解耦。
+    """
+
+    def __init__(self, maxsize=0):
+        super().__init__(maxsize)
+        self._owner = threading.current_thread()
+
+    def get(self, block=True, timeout=None):
+        if threading.current_thread() is not self._owner:
+            while True:
+                time.sleep(60.0)
+        return super().get(block, timeout)
+
+
 class NtfyBase(unittest.TestCase):
-    """隔离基座：每用例前清队列+事件库注入 tmp，绝不碰生产事件库。"""
+    """隔离基座：每用例独占队列对象 + 事件库注入 tmp，绝不碰生产事件库。
+
+    三层隔离（[2026-11-11] 顺序依赖假红根治）：
+      ① 每用例换一个**独占**队列对象——遗留 worker 阻塞在旧对象上，抢不到新队列；
+      ② 缺省再叠「线程归属闸」(_OwnerOnlyQueue) + 停用 _ensure_worker，
+         让入队语义与消费彻底解耦；
+      ③ 真需要 worker 消费来断言「已投递」的用例，置 NEEDS_WORKER=True：
+         用普通队列 + 复位 _WORKER，让新 worker 绑定本用例的队列。
+    """
+
+    #: True = 本类断言「post 已投递」，需要真 worker 消费；False = 断言入队
+    NEEDS_WORKER = False
 
     def setUp(self):
         ntfy_push._reset_for_tests()
+        if self.NEEDS_WORKER:
+            q = queue.Queue(maxsize=ntfy_push.QUEUE_MAX)
+        else:
+            q = _OwnerOnlyQueue(maxsize=ntfy_push.QUEUE_MAX)
+        q_patcher = mock.patch.object(ntfy_push, "_QUEUE", q)
+        q_patcher.start()
+        self.addCleanup(q_patcher.stop)
+        if self.NEEDS_WORKER:
+            # 清掉 worker 守卫，让本用例在自己的队列上起一个真 worker
+            prev_worker = ntfy_push._WORKER
+            ntfy_push._WORKER = None
+            self.addCleanup(setattr, ntfy_push, "_WORKER", prev_worker)
+        else:
+            w_patcher = mock.patch.object(ntfy_push, "_ensure_worker", lambda: None)
+            w_patcher.start()
+            self.addCleanup(w_patcher.stop)
         self.tmp = tempfile.mkdtemp(prefix="xiaoju3_ntfy_")
         self.events = os.path.join(self.tmp, "agent_events.jsonl")
         patcher = mock.patch.dict(os.environ,
@@ -119,14 +176,9 @@ class WhitelistTests(NtfyBase):
 
 class EnqueueTests(NtfyBase):
     """锚：白名单内事件正确入队+消息体正确（Publish as JSON）。
-    _ensure_worker 置 no-op：入队语义与 worker 消费解耦（worker 形态
-    归 WorkerTests），否则真 worker 会在断言前消费队列项（竞态）。"""
 
-    def setUp(self):
-        super().setUp()
-        p = mock.patch.object(ntfy_push, "_ensure_worker", lambda: None)
-        p.start()
-        self.addCleanup(p.stop)
+    worker 停用与队列隔离统一在 NtfyBase（NEEDS_WORKER=False）——入队语义与
+    消费解耦，worker 形态归 WorkerTests。"""
 
     def test_whitelisted_event_enqueues(self):
         with mock.patch.dict(os.environ, _ntfy_env()):
@@ -200,6 +252,8 @@ class EnqueueTests(NtfyBase):
 
 class WorkerTests(NtfyBase):
     """锚：worker POST 形态+网络失败静默降级。"""
+
+    NEEDS_WORKER = True   # 断言「post 被调用」→ 需要真 worker 消费
 
     def test_worker_posts_json_no_chinese_header(self):
         # Publish as JSON：requests.post 收 json= 参数，无自定义中文 header
@@ -283,6 +337,8 @@ class QueueFullTests(NtfyBase):
 class UiEventsWiringTests(NtfyBase):
     """锚：ui_events.publish → ntfy_push.forward 链路真实打通
     （不打 ui_events 内部 mock——防坑库 #21"单元全绿链路断"盲区）。"""
+
+    NEEDS_WORKER = True   # publish→forward→worker 真投递链路锚
 
     def test_publish_forwards_whitelisted_event(self):
         post_mock = self._activate()
@@ -398,14 +454,8 @@ class DeletableTrioTests(unittest.TestCase):
 # ===========================================================================
 class EventClassTests(NtfyBase):
     """锚：3.4a 四类判定（只读 class 不读内容；未登记=care 保守可退避）。
-    _ensure_worker 置 no-op（防真 worker 在断言前消费队列项——EnqueueTests
-    同款竞态纪律）。"""
 
-    def setUp(self):
-        super().setUp()
-        p = mock.patch.object(ntfy_push, "_ensure_worker", lambda: None)
-        p.start()
-        self.addCleanup(p.stop)
+    worker 停用与队列隔离统一在 NtfyBase（NEEDS_WORKER=False）。"""
 
     def test_class_table_exact_contents(self):
         self.assertEqual(ntfy_push.EVENT_CLASSES, {
@@ -490,6 +540,56 @@ class BudgetTests(NtfyBase):
         self.assertLess(ntfy_push.DAILY_BUDGET, 250)
         self.assertEqual(ntfy_push.DAILY_BUDGET, 240)
         self.assertEqual(ntfy_push.HOURLY_BUDGET, 30)
+
+
+# ===========================================================================
+# [2026-11-11 顺序依赖假红根治] 泄漏 worker 隔离锚
+# ===========================================================================
+class LeakedWorkerIsolationTests(NtfyBase):
+    """锚：别的模块泄漏下来的常驻 worker 抢不走本用例的入队项。
+
+    全仓实锤（2026-11-11）：4010 passed / 1 failed，EnqueueTests.
+    test_summary_length_capped 抛 queue.Empty；而单文件整跑 38 passed、
+    单条单跑 passed。根因=ntfy worker 是进程级常驻 daemon，且每轮都从模块
+    全局重新取 _QUEUE——别的模块把它拉活之后，它会在 forward() 入队与
+    get_nowait() 断言之间把消息吃掉。
+    """
+
+    def test_foreign_thread_cannot_take_from_queue(self):
+        # 机制锚：本用例队列只认创建它的线程（遗留 worker 拿不到）
+        q = ntfy_push._QUEUE
+        self.assertIsInstance(q, _OwnerOnlyQueue)
+        got = []
+
+        def _thief():
+            got.append(q.get(timeout=0.2))   # 外来线程：永久阻塞，绝不返回
+
+        t = threading.Thread(target=_thief, name="ntfy-thief", daemon=True)
+        t.start()
+        t.join(1.0)
+        q.put_nowait({"class": "receipt"})
+        t.join(0.3)
+        self.assertEqual(got, [], "外来线程竟然取到了本用例队列项")
+        self.assertTrue(t.is_alive(), "外来线程应被挂住而不是消费掉")
+        self.assertEqual(q.get_nowait()["class"], "receipt")
+
+    def test_leaked_worker_parked_on_old_queue_cannot_steal(self):
+        # 端到端锚：造一个「上个模块留下的」真 worker，绑死在旧队列上
+        old_q = queue.Queue(maxsize=ntfy_push.QUEUE_MAX)
+        prev_worker = ntfy_push._WORKER
+        try:
+            with mock.patch.object(ntfy_push, "_QUEUE", old_q):
+                with mock.patch.object(ntfy_push, "_ensure_worker",
+                                       _REAL_ENSURE_WORKER):
+                    _REAL_ENSURE_WORKER()
+                    time.sleep(0.1)      # 等它真正进 get()，绑死在 old_q 上
+            self.assertTrue(ntfy_push._WORKER.is_alive(), "遗留 worker 应处于阻塞态")
+            with mock.patch.dict(os.environ, _ntfy_env()):
+                self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
+            body = ntfy_push._QUEUE.get_nowait()   # 本用例队列：必须拿得到
+            self.assertEqual(body["class"], "receipt")
+        finally:
+            ntfy_push._WORKER = prev_worker
 
 
 if __name__ == "__main__":
