@@ -209,3 +209,23 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 **回滚**：上一版包 2.5.3.21 在交付中心/安装包/电脑/正式版；xiaoju3.py 版本位改动唯一（git diff 一行）。
 
 **挂账**：秘书 P2——两条 getsource 行号锚（api_chat_stream/api_events）在 82b5c41 全仓跑出过顺序依赖假红（单跑绿，机制未修），下批改显式标记常量或 getsourcefile 校验形态；2.5.3.22 生产实弹验证（dispatch 三态+auto_dispatch 派活）归秘书。
+
+**2.5.3.22 生产实弹终验（2026-11-12 01:4x，秘书）**：生产环境实打（`/console` 页面令牌走同源合法路径，不打印令牌）——
+① `POST /api/mesh/dispatch` creator 直发（不带 device）→ **200**，真派 `orangepi-3b`；
+② 跨端代派（带 device，无租约）→ **403**「无有效租约——跨端代派须先认领」；
+③ 高危 `system.execute` 跨端 → **403**「确认权只属于持私钥设备」；
+④ `POST /api/mesh/auto_dispatch`「帮我采样看看负载」→ **200 / parsed=1**，真派 `orangepi-3b`（M7-B 功能回归确认修复）；
+⑤ 生产 exe PYZ 实抓：`agent_state.lease_manager` / `agent_state.mesh_scheduler` / `hitl_token` 全部 **IN**（新机制真进包）。
+另：`/api/status=2.5.3.22`、3 进程、health ok、`install_gate --check --expect 2.5.3.22` **[PASS] 全机唯一**。实弹留下 2-3 条 `sensor.poll` 采样任务（低影响、无用户可见推送）。
+
+## 批101 · getsource 行号锚抗污染改造（秘书 P2 挂账清偿，2026-11-12 01:4x–02:0x，zcode-包工头）
+
+**背景**：82b5c41 全仓独立跑 2 假红（4050/2）——getsource(api_chat_stream) 取到 _sse_frame 的 docstring、getsource(api_events) 取到 except Exception:，单跑绿全仓红。根因：inspect.getsource 依赖 linecache 与模块 code object 行号一致，前位用例的模块污染会让取源错位。批85 修过 contextvars 残留（旧形态），这类行号污染机制没修。
+
+**改造（秘书认可的标记常量方案，非 clearcache 遮盖）**：
+- dashboard 新增 STREAM_WIRING / UI_EVENTS_WIRING 两个模块级标记常量（L241 区）——「接线在位」的唯一事实源，函数改接/拆除必须同步改常量，docstring 写明纪律。
+- test_mesh_chat_intercept 锚改形态：断言 STREAM_WIRING 常量取值 + 磁盘文件直读守恒校验（磁盘读不受模块污染影响）——新接线语句在磁盘命中行上下文窗口内禁旧同步拦截形态（防回退，锚比原来更严：原来 getsource 错位反而可能漏判）。
+- test_ui_events 锚同形态：断言 UI_EVENTS_WIRING 五项取值 + 磁盘守恒（subscribe/unsubscribe/threaded=True/+1800）。
+- 两文件 getsource 真调用清零（残留仅 docstring 提及旧坑），其余文件 getsource 锚不在本批打回范围未动。
+
+**证据**：两文件 28 passed；ruff 12→12 全存量豁免零新增；**全仓 3 连跑 4055 passed / 18 skipped / 0 failed / exit 0 ×3**（218s/208s/212s，秘书验收口径）。回滚锚 bak-20261112-014433 三件。

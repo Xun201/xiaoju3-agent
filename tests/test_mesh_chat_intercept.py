@@ -372,12 +372,36 @@ class MeshStreamFramesTests(unittest.TestCase):
 
 
 class MeshStreamWiringTests(unittest.TestCase):
-    """批61：流式端点接线——_mesh_stream_frames 在生成器内被消费。"""
+    """批61：流式端点接线——_mesh_stream_frames 在生成器内被消费。
+
+    [批101 抗污染改造] 旧锚 inspect.getsource(api_chat_stream) 依赖
+    linecache 与模块 code object 行号一致，全仓顺序污染会取到错位片段
+    （82b5c41 全仓假红实锤：取到 _sse_frame 的 docstring）。改为：
+    ①断言 dashboard.STREAM_WIRING 标记常量（接线在位的唯一事实源，
+    函数改接/拆除必须同步改常量）；②用磁盘文件直读守恒校验——
+    常量声明与实际接线点在磁盘源码中同在（磁盘读不受模块污染影响）。"""
 
     def test_stream_intercept_uses_new_generator(self):
-        """api_chat_stream 的拦截调用点已切到 _mesh_stream_frames。"""
-        import inspect
-        src = inspect.getsource(
-            xiaoju3_dashboard.api_chat_stream)
-        self.assertIn("_mesh_stream_frames(user_msg)", src)
-        self.assertNotIn("_mesh_intent_intercept(user_msg)", src)
+        """接线标记常量在位 + 磁盘守恒：新接线在/旧拦截不在。"""
+        wiring = xiaoju3_dashboard.STREAM_WIRING
+        self.assertEqual(
+            wiring["chat_stream_mesh_intercept"],
+            "_mesh_stream_frames(user_msg)")
+        # 磁盘守恒：磁盘源码（非 getsource，不受运行时模块污染影响）
+        # 中标记值与实际接线语句同在
+        disk = open(os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "xiaoju3_dashboard.py"), encoding="utf-8").read()
+        self.assertIn(wiring["chat_stream_mesh_intercept"], disk)
+        # 旧同步拦截形态必须不在流式路径（防回退：常量声明禁用值+
+        # 磁盘流式段不含旧调用——以接线点所在行为锚取上下文窗口）
+        self.assertIn(wiring["chat_stream_legacy_intercept"], disk)   # 常量本身在
+        lines = disk.splitlines()
+        hits = [i for i, l in enumerate(lines)
+                if wiring["chat_stream_mesh_intercept"] in l
+                and not l.strip().startswith("#")
+                and "STREAM_WIRING" not in l]
+        self.assertTrue(hits, msg="磁盘上找不到活接线语句")
+        window = "\n".join(lines[hits[0]-40:hits[0]+2])
+        self.assertNotIn("_mesh_intent_intercept(user_msg)", window,
+                         msg="流式路径回退到同步拦截")

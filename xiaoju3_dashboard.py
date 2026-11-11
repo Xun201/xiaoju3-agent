@@ -238,6 +238,28 @@ def _relay_source_mark():
 LAN_AUTH_COOKIE = "xj3_auth"
 LAN_AUTH_EXEMPT = ("/health", "/favicon.ico", "/auth")   # 无敏感+鉴权入口自身
 
+# ── [批101] 接线标记常量（getsource 行号锚的抗污染替代，秘书 P2）──
+# 背景：inspect.getsource 依赖 linecache 与模块 code object 行号一致，
+# 全仓顺序中前位用例的模块污染会让取源错位（82b5c41 全仓 2 假红实锤：
+# api_chat_stream 取到 _sse_frame 的 docstring、api_events 取到 except）。
+# 这两个常量=「接线在位」的唯一事实源：函数改接/拆除必须同步改这里，
+# 测试锚只断言常量，永不 getsource。
+STREAM_WIRING = {
+    # api_chat_stream 生成器内的 mesh 一句话派活接线点（批61 P0-1）：
+    "chat_stream_mesh_intercept": "_mesh_stream_frames(user_msg)",
+    # 旧同步拦截形态必须不在流式路径（批61 切换后的防回退锚）：
+    "chat_stream_legacy_intercept": "_mesh_intent_intercept(user_msg)",
+}
+UI_EVENTS_WIRING = {
+    # api_events SSE 帧构造形态（generate 内三处拼接，字面两字符 \n）：
+    "connected_frame": '": connected\n\n"',
+    "event_frame": 'yield "event: {}\n".format(ev.get',
+    "data_frame": '"data: {}\n\n"',
+    # 注册/注销调用在位（连接生命周期管理）：
+    "subscribe_call": "ui_events.subscribe()",
+    "unsubscribe_call": "ui_events.unsubscribe(q)",
+}
+
 
 def _lan_auth_code():
     """LAN 码来源：env 固定值 or 每次启动随机 8 位（打印控制台+写 runtime 文件

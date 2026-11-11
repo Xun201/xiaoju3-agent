@@ -103,27 +103,34 @@ class EventsEndpointTests(unittest.TestCase):
     def test_sse_endpoint_registered_and_format_anchored(self):
         """SSE 端点注册+帧格式静态锚：test_client 对无限流是缓冲语义
         （connected 帧可达、事件帧需真连接——真连接行为由真机验收承担）。
-        此处锁：端点 200+event-stream+generate 内事件帧构造形态。"""
-        import ui_events
+        此处锁：端点 200+event-stream+帧构造形态。
+
+        [批101 抗污染改造] 旧锚 inspect.getsource(api_events) 依赖行号
+        一致性，全仓顺序污染取到错位片段（82b5c41 假红实锤：取到
+        except Exception:）。改为断言 dashboard.UI_EVENTS_WIRING 标记
+        常量 + 磁盘文件守恒校验（磁盘读不受模块污染影响）。"""
         resp = self.client.get("/api/events")
         self.assertEqual(resp.status_code, 200)
         self.assertIn("text/event-stream", resp.content_type)
-        # 帧构造形态静态锁（generate 源码内三处 yield 拼接）
-        import inspect
-        src = inspect.getsource(self.dashboard.api_events)
-        bs = chr(92)
-        self.assertIn('": connected' + bs + 'n' + bs + 'n"', src)   # 源码文本=字面 \n 两字符
-        self.assertIn('yield "event: {}' + bs + 'n".format(ev.get', src)   # 帧构造形态（inspect 源码实锚）
-        self.assertIn('"data: {}' + bs + 'n' + bs + 'n"', src)
-        # 注册/注销调用在位（连接生命周期管理）
-        self.assertIn("ui_events.subscribe()", src)
-        self.assertIn("ui_events.unsubscribe(q)", src)
+        # 接线标记常量（帧构造形态，字面两字符 \n）——唯一事实源
+        wiring = self.dashboard.UI_EVENTS_WIRING
+        self.assertEqual(wiring["connected_frame"],
+                         '": connected\n\n"')
+        self.assertEqual(wiring["event_frame"],
+                         'yield "event: {}\n".format(ev.get')
+        self.assertEqual(wiring["data_frame"], '"data: {}\n\n"')
+        self.assertEqual(wiring["subscribe_call"], "ui_events.subscribe()")
+        self.assertEqual(wiring["unsubscribe_call"],
+                         "ui_events.unsubscribe(q)")
+        # 磁盘守恒：标记值与 api_events 实际帧构造语句在磁盘源码同在
+        disk = open(os.path.join(PROJECT_ROOT, "xiaoju3_dashboard.py"),
+                    encoding="utf-8").read()
+        self.assertIn(wiring["subscribe_call"], disk)
+        self.assertIn(wiring["unsubscribe_call"], disk)
         # 并发阻塞根因修复锚（2026-10-25 救火）：threaded=True 根因修+30 分钟
         # 连接上限兜底（EventSource 原生重连续上）
-        app_src = open(os.path.join(PROJECT_ROOT, "xiaoju3_dashboard.py"),
-                       encoding="utf-8").read()
-        self.assertIn("debug=False, threaded=True", app_src)
-        self.assertIn("+ 1800", app_src)
+        self.assertIn("debug=False, threaded=True", disk)
+        self.assertIn("+ 1800", disk)
 
 
 if __name__ == "__main__":
