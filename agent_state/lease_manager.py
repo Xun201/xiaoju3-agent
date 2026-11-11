@@ -346,6 +346,12 @@ HIGH_RISK_CAPS = ("system.execute", "file.delete", "shell.run",
                   "home.control")
 
 
+def is_high_risk_cap(cap):
+    """高危 cap 判定（批99-R1 抽出共用）：dispatch/auto_dispatch 两端口
+    同一口径——高危恒拒（确认权只属持私钥设备，hitl_token 唯一入口）。"""
+    return str(cap or "") in HIGH_RISK_CAPS
+
+
 def check_dispatch_right(device, cap, now=None):
     """派活权闸：返回 (ok, reason)——批98 起 fail-closed。
 
@@ -357,7 +363,7 @@ def check_dispatch_right(device, cap, now=None):
     - 判定异常 fail-closed 拒绝。"""
     now = now if now is not None else _now()
     cap = str(cap or "")
-    if cap in HIGH_RISK_CAPS:
+    if is_high_risk_cap(cap):
         _log_event("lease", "dispatch_rejected", "high-risk",
                    {"device": device, "cap": cap})
         return False, "高危操作（%s）不走租约——确认权只属于持私钥设备" % cap

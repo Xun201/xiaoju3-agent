@@ -498,6 +498,46 @@ class Batch99WiringTests(unittest.TestCase):
                          msg="S3 任务被派给非本机=meta 没进 gate")
         self.assertIsNone(task["assigned"])
 
+    def test_auto_dispatch_normal_text_200_with_tasks(self):
+        """🔴 批99-R1 e2e 锚（秘书复验实证回归处）：一句话派活正常文本
+        → 200 且 tasks 非空——creator 本机直发只判高危，不经跨端代派闸。"""
+        r = self.c.post("/api/mesh/auto_dispatch", json={
+            "text": "通知我该喝水了", "idempotency_key": "b99r1-auto-ok"})
+        j = r.get_json()
+        self.assertEqual(j["code"], 200,
+                         msg="正常一句话派活被打死=功能回归 %s" % j)
+        self.assertTrue(j["data"]["tasks"],
+                        msg="可解析任务数为 0=闸把派活打死了")
+
+    def test_auto_dispatch_high_risk_text_403(self):
+        """🔴 批99-R1 e2e 锚：高危文本 → 403（确认权不下放，端点级实锚）。"""
+        r = self.c.post("/api/mesh/auto_dispatch", json={
+            "text": "帮我执行系统重启命令", "idempotency_key": "b99r1-hr"})
+        j = r.get_json()
+        if r.status_code == 403:
+            self.assertIn("高危操作", j["error"])
+        else:
+            # 规则层没把高危文本解析成高危 cap——诚实路径：tasks 空+200
+            # （不装懂）。此时必须没有任务被派出去。
+            self.assertEqual(j["code"], 200)
+            self.assertEqual(j["data"]["tasks"], [],
+                             msg="高危文本解析出任务却没被闸拦=红线失守")
+            self.assertEqual(j["data"]["parsed_count"], 0)
+
+    def test_is_high_risk_cap_shared_by_both_endpoints(self):
+        """is_high_risk_cap 共用口径锚：两端口同一判定（批99-R1 抽出）。"""
+        self.assertTrue(lease_manager.is_high_risk_cap("system.execute"))
+        self.assertTrue(lease_manager.is_high_risk_cap("file.delete"))
+        self.assertFalse(lease_manager.is_high_risk_cap("notify.push"))
+        self.assertFalse(lease_manager.is_high_risk_cap("sensor.poll"))
+        self.assertFalse(lease_manager.is_high_risk_cap(None))
+        src = __import__("inspect").getsource(lease_manager)
+        self.assertIn("def is_high_risk_cap", src)
+        # check_dispatch_right 内部必须走共用函数（防两端口口径漂移）
+        gate_src = __import__("inspect").getsource(
+            lease_manager.check_dispatch_right)
+        self.assertIn("is_high_risk_cap", gate_src)
+
     def test_lease_path_anchor_three_tier(self):
         """lease 路径三级锚（批97 paths.AGENT_STATE_DIR 幽灵属性根治）：
         env 优先，env 清空回退 xiaoju3/模块目录，绝不再 import paths。"""

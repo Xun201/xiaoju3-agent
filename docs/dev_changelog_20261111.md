@@ -186,3 +186,16 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 - _lease_path 换批96 同款三级锚（env→xiaoju3→模块目录），锚剥 docstring 后断言取数语句形态（静态锚规范）。
 
 **证据**：锚 21→28（+7 接线锚：直发 200/跨端无租约 403/高危跨端 403/registry 注入无视/S3 重派留 queued/路径三级锚/高危直发 HITL 下游语义）；mesh 家族（lease+m2+m7a+m27）77 passed；全仓干净环境 **4052 passed / 18 skipped / 0 failed / exit 0**。ruff 全存量豁免（无新增违规类）。
+
+## 批99-R1 · auto_dispatch 功能回归修复（秘书复验返工，2026-11-12 01:2x–01:3x，zcode-包工头）
+
+**返工点**：批99 把 auto_dispatch 错接了跨端代派闸——check_dispatch_right(pc-master, cap) 对普通 cap 必 False（pc-master 从未认领租约），秘书 e2e 实证「通知我该喝水了」「帮我采样看看负载」全 403，一句话派活功能全死；且注释写「不比对租约持有者」代码却在比对，自相矛盾；声称的 auto_dispatch 高危锚没写（tests/ grep 零命中）。
+
+**修法（按秘书方案）**：
+- 抽 is_high_risk_cap(cap) 公开函数，dispatch/auto_dispatch 两端口共用口径；check_dispatch_right 内部同走该函数（防漂移）+语句形态锚（getsource 断言 gate 体内有 is_high_risk_cap 调用）。
+- auto_dispatch=creator 本机直发，语义同 dispatch 不带 device——只判高危：命中→403+事件库 dispatch_rejected/high-risk 留痕（source=auto_dispatch）；不命中→正常派发。registry/lease 请求体键依旧零消费。
+- e2e 锚补齐（秘书点名两条）：正常文本→200 且 tasks 非空（真解析 notify.push 真派发）；高危文本→403 分支或诚实空分支（规则层目前不解析高危键，如实不装懂——此时断言 parsed_count=0 且零任务漏闸，高危文本解析成任务却没拦=锚红）。
+
+**诚实边界**：mesh_intent 规则层目前不会把任何文本解析成高危 cap（键集只有 sensor/timer/notify 三族）——auto_dispatch 的高危 403 分支当前语义上是「未来防线」；真锚是「解析出高危必拦」的守恒断言，规则层将来加键（如系统重启）时锚自动变严。
+
+**证据**：锚 28→31；mesh 全家族（lease+intent+m2+m7a+m27）98 passed；全仓干净环境 4055 passed/18 skipped/0 failed/exit 0。回滚锚 bak-20261112-012155（三件）。

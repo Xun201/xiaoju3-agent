@@ -1726,15 +1726,20 @@ def api_mesh_auto_dispatch():
         base_key = str(payload.get("idempotency_key") or
                        ("auto-%d" % int(time.time())))
         for i, t in enumerate(tasks):
-            # [批99] 每个子任务过派活权闸：auto_dispatch 是本机 creator 直发
-            # （门禁在入口），高危 cap 同样恒拒（确认权不下放）；无跨端代派
-            # 设备概念，不比对租约持有者。registry/lease 参数绝不从请求体
-            # 透传（接线红线）。
+            # [批99-R1] auto_dispatch=creator 本机直发，语义同 dispatch
+            # 不带 device——只判高危 cap（确认权不下放），不经跨端代派
+            # 租约闸（主控不经闸是本仓统一口径；批99 错过闸把一句话派活
+            # 全打死，秘书复验 e2e 实锤）。registry/lease 参数绝不从请求
+            # 体透传（接线红线）。
             from agent_state import lease_manager as _lease
-            gok, greason = _lease.check_dispatch_right(
-                "pc-master", t["cap"])
-            if not gok:
-                return jsonify({"code": 403, "error": greason}), 403
+            if _lease.is_high_risk_cap(t["cap"]):
+                from hitl_token import _log_event
+                _log_event("lease", "dispatch_rejected", "high-risk",
+                           {"device": "pc-master", "cap": t["cap"],
+                            "source": "auto_dispatch"})
+                return jsonify({"code": 403, "error":
+                                "高危操作（%s）不走租约——确认权只属于"
+                                "持私钥设备" % t["cap"]}), 403
             ok, task, created = _sched.submit(
                 cap=t["cap"], payload=t["payload"],
                 idempotency_key="%s-%d" % (base_key, i),
