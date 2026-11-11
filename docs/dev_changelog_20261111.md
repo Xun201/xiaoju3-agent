@@ -169,3 +169,20 @@ pending **108**（P0 全部=手机真机线等物理/拍板；P1 剩 #362 需解
 DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」，签发资格仍被 Ed25519 验签硬闸兜底。
 
 **证据**：锚 19→21（主控本机放行/副本视图双锚替换旧 fail-safe 锚）；文件 21 passed/0.77s；hitl+m27 定向 49 passed；全仓 4045 passed/18 skipped/0 failed/exit 0。回滚锚 bak-20261112-004812。
+
+**批98-R1 终验（2026-11-12 00:5x，秘书）**：M7-B 返工项复验 **PASS**。三态实测——生产形态 `_pc_master_online()=True`（手机自签拒/主控本人放行）、手机侧副本视图无主控条目→主控代签手机认领放行、有主控条目→拒；红线不回归（香橙派代签=identity-binding 拒、陌生设备派活=no-lease 拒、高危 cap 恒拒、notify.push 已出高危表）。21 锚自跑 21 passed；全仓独立跑 **4045 passed / 18 skipped / 0 failed / exit 0**；`hitl_token.py` 累计零改动。架构 5.6 补两条：实现边界（PC 进程内恒真，离线接管归 M7-B2 手机侧组件）+ 接线红线（`registry` 副本视图参数不得从请求体透传）。
+
+## 批99 · M7-B 接线 + 批96 遗留 fail-open 堵死（2026-11-12 01:0x–01:2x，zcode-包工头）
+
+**侦察实抓两个真问题**：
+1. **_arbitrate() 丢 meta**：L246 调 pick_device({cap}) 只传 cap——S3 隐私声明在重派/心跳 sweep 路径上进不了 privacy_gate（缺省按 S2 放行跨端）。批96 M7-A 只接了 submit→即时仲裁主路径，批58 老路径漏了。fail-open 实锤。
+2. **_lease_path 幽灵属性**：批97 写的 import paths + paths.AGENT_STATE_DIR——paths 模块根本没有该属性（只有 DATA_ROOT 等 5 个常量），AttributeError 被 _load() except 静默吞掉=租约永远落不了盘。接线探针打 dispatch 端点 403「租约状态判定异常」暴露。
+
+**接线落地**：
+- /api/mesh/dispatch：creator 门禁后接 check_dispatch_right——payload 带 device=跨端代派（无租约 403 no-lease 留痕）；不带 device=creator 本机直发不经闸（确认权/派活权源头在主控，HITL 两阶段在执行层把关）；高危 cap 带 device 恒 403。
+- /api/mesh/auto_dispatch：每子任务过闸（高危 cap 恒拒，主控直发不比对持有者）。
+- _arbitrate 传 meta：pick_device({cap, meta})——S3 声明全路径进 privacy_gate。
+- registry/lease 请求体键零消费（秘书批98 接线红线：防请求方可控旁路）+红线锚（payload 带 registry 键不影响判定）。
+- _lease_path 换批96 同款三级锚（env→xiaoju3→模块目录），锚剥 docstring 后断言取数语句形态（静态锚规范）。
+
+**证据**：锚 21→28（+7 接线锚：直发 200/跨端无租约 403/高危跨端 403/registry 注入无视/S3 重派留 queued/路径三级锚/高危直发 HITL 下游语义）；mesh 家族（lease+m2+m7a+m27）77 passed；全仓干净环境 **4052 passed / 18 skipped / 0 failed / exit 0**。ruff 全存量豁免（无新增违规类）。

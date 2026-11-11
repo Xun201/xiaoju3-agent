@@ -1726,6 +1726,15 @@ def api_mesh_auto_dispatch():
         base_key = str(payload.get("idempotency_key") or
                        ("auto-%d" % int(time.time())))
         for i, t in enumerate(tasks):
+            # [批99] 每个子任务过派活权闸：auto_dispatch 是本机 creator 直发
+            # （门禁在入口），高危 cap 同样恒拒（确认权不下放）；无跨端代派
+            # 设备概念，不比对租约持有者。registry/lease 参数绝不从请求体
+            # 透传（接线红线）。
+            from agent_state import lease_manager as _lease
+            gok, greason = _lease.check_dispatch_right(
+                "pc-master", t["cap"])
+            if not gok:
+                return jsonify({"code": 403, "error": greason}), 403
             ok, task, created = _sched.submit(
                 cap=t["cap"], payload=t["payload"],
                 idempotency_key="%s-%d" % (base_key, i),
@@ -1746,7 +1755,19 @@ def api_mesh_dispatch():
 
     [批48 / M4] 造物主门禁：派发属高权限动作，仅 LV4（creator）可发起；
     访客设备（含未重新扫码的旧手机）403 + 人话指引，链路仍可正常读
-    devices/tasks、聊天，绝不因门禁断连。"""
+    devices/tasks、聊天，绝不因门禁断连。
+
+    [批99] M7-B 派活权闸接线：creator 门禁之后、submit 之前过
+    check_dispatch_right——高危 cap（system.execute/file.delete/
+    shell.run/home.control）恒拒且留痕（确认权只属持私钥设备，
+    hitl_token 不认租约）；跨端代派设备须持有效租约（fail-closed，
+    架构 5.6「跨端代派须持有效租约」实装）。
+
+    闸的 device 语义（批99 探针定案）：payload 带 device=跨端代派
+    （闸按持有者比对，无租约 403）；不带 device=creator 本机直发
+    （不经本闸——确认权/派活权源头都在主控，dashboard creator 门禁
+    已把关）。registry/lease 参数绝不从请求体透传（秘书批98 接线
+    红线：防请求方可控旁路）。"""
     try:
         from agent_state import identity_manager as _idm
         if not _idm.is_creator(_idm.current_identity()):
@@ -1754,6 +1775,13 @@ def api_mesh_dispatch():
                             "error": "派发任务需要 LV4 造物主设备——"
                                      "请在电脑端重新扫码配对后再试"}), 403
         payload = request.get_json(force=True, silent=True) or {}
+        gate_dev = str(payload.get("device") or "").strip()[:64]
+        if gate_dev:
+            from agent_state import lease_manager as _lease
+            ok, reason = _lease.check_dispatch_right(gate_dev,
+                                                     payload.get("cap"))
+            if not ok:
+                return jsonify({"code": 403, "error": reason}), 403
         from agent_state import mesh_scheduler as _sched
         ok, task, created = _sched.submit(
             cap=payload.get("cap"),

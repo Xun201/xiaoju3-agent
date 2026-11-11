@@ -28,6 +28,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(
 import nacl.signing
 import lease_manager
 import hitl_token
+from agent_state import mesh_registry as MR
+from agent_state import mesh_scheduler as MS
 
 
 class LeaseManagerTests(unittest.TestCase):
@@ -409,6 +411,123 @@ class DispatchRightGateTests(unittest.TestCase):
             "stranger-x", "notify.push", now=100)
         self.assertFalse(ok2)
         self.assertIn("无有效租约", r2)
+
+
+class Batch99WiringTests(unittest.TestCase):
+    """批99 M7-B 接线锚：dispatch 端点双形态 + auto_dispatch 高危拒 +
+    _arbitrate meta 随行（S3 进 privacy_gate）+ lease 路径三级锚修复。
+    秘书批98 接线红线：registry/lease 参数绝不从请求体透传——端点
+    payload 里出现 registry 键直接无视（不消费）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        os.environ["XIAOJU3_TEST_NO_LAN_AUTH"] = "1"
+        cls.tmp_dir = tempfile.mkdtemp(prefix="xj3_b99_")
+        cls._orig_reg = MR.MESH_REGISTRY_FILE
+        cls._orig_tasks = MS.MESH_TASKS_FILE
+        cls._orig_lease = lease_manager._LEASE_FILE
+        MR.MESH_REGISTRY_FILE = os.path.join(cls.tmp_dir, "device_mesh.json")
+        MS.MESH_TASKS_FILE = os.path.join(cls.tmp_dir, "mesh_tasks.json")
+        lease_manager._set_lease_path(os.path.join(
+            cls.tmp_dir, "claim_lease.json"))
+        import xiaoju3_dashboard as _dash
+        _dash._LOCAL_TOKEN_CACHE.update({"tried": True, "token": None})
+        cls.c = _dash.app.test_client()
+        cls.c.post("/api/mesh/register", json={
+            "device": "mock-l0-node",
+            "caps": ["notify.push", "timer.cron", "sensor.poll"],
+            "res": {"cpu_idle": 75, "mem_free_mb": 1000}})
+
+    @classmethod
+    def tearDownClass(cls):
+        from hard_delete import hard_rmtree
+        MR.MESH_REGISTRY_FILE = cls._orig_reg
+        MS.MESH_TASKS_FILE = cls._orig_tasks
+        lease_manager._set_lease_path(cls._orig_lease)
+        hard_rmtree(cls.tmp_dir)
+
+    def test_creator_direct_dispatch_passes_without_device(self):
+        """本机 creator 直发（不带 device）：不经租约持有者比对，200。"""
+        r = self.c.post("/api/mesh/dispatch", json={
+            "cap": "notify.push", "payload": {"text": "b99"},
+            "idempotency_key": "b99-direct"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+
+    def test_cross_device_dispatch_without_lease_403(self):
+        """跨端代派（带 device，无租约）：403 + no-lease 理由。"""
+        r = self.c.post("/api/mesh/dispatch", json={
+            "cap": "notify.push", "payload": {"text": "b99"},
+            "idempotency_key": "b99-cross", "device": "mock-l0-node"})
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("无有效租约", r.get_json()["error"])
+
+    def test_high_risk_cap_creator_direct_allowed_hitl_downstream(self):
+        """高危 cap 本机 creator 直发：dispatch 层 200——creator 是 HITL
+        两阶段确认的合法发起方（确认权源头），租约闸只拦「租约持有者
+        派高危」（单元锚 test_high_risk_rejected_even_with_lease 已锚）。"""
+        r = self.c.post("/api/mesh/dispatch", json={
+            "cap": "system.execute", "payload": {}})
+        self.assertEqual(r.status_code, 200, r.get_json())
+
+    def test_high_risk_cap_cross_device_403(self):
+        """高危 cap 跨端代派（带 device）：端点层 403（高危恒拒留痕）。"""
+        r = self.c.post("/api/mesh/dispatch", json={
+            "cap": "system.execute", "payload": {},
+            "device": "mock-l0-node"})
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("高危操作", r.get_json()["error"])
+
+    def test_registry_key_in_payload_is_ignored(self):
+        """接线红线锚：payload 带 registry/lease 键不影响闸判定（不消费）。"""
+        r = self.c.post("/api/mesh/dispatch", json={
+            "cap": "notify.push", "payload": {"text": "b99"},
+            "idempotency_key": "b99-inject", "device": "mock-l0-node",
+            "registry": {"pc-master": {"last_seen": 1}}})
+        self.assertEqual(r.status_code, 403)
+
+    def test_arbitrate_carries_meta_into_privacy_gate(self):
+        """S3 声明经 _arbitrate 重派路径也进 privacy_gate（批98 发现的
+        fail-open 在此堵死）：非本机设备全出局，任务留 queued。"""
+        MR.register("orangepi-3b", ["sensor.poll"],
+                    res={"cpu_idle": 80, "mem_free_mb": 1500, "load1": 0.5})
+        _ok, task, _c = MS.submit(
+            cap="sensor.poll", payload={}, idempotency_key="b99-s3",
+            meta={"privacy": "S3"})
+        self.assertEqual(task["status"], MS.T_QUEUED,
+                         msg="S3 任务被派给非本机=meta 没进 gate")
+        self.assertIsNone(task["assigned"])
+
+    def test_lease_path_anchor_three_tier(self):
+        """lease 路径三级锚（批97 paths.AGENT_STATE_DIR 幽灵属性根治）：
+        env 优先，env 清空回退 xiaoju3/模块目录，绝不再 import paths。"""
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix="b99lp_")
+        old_env = os.environ.get("AGENT_STATE_DIR")
+        old_file = lease_manager._LEASE_FILE
+        try:
+            os.environ["AGENT_STATE_DIR"] = tmp
+            lease_manager._LEASE_FILE = None
+            self.assertEqual(lease_manager._lease_path(),
+                             os.path.join(tmp, "claim_lease.json"))
+            os.environ.pop("AGENT_STATE_DIR", None)
+            lease_manager._LEASE_FILE = None
+            p = lease_manager._lease_path()
+            self.assertTrue(p.endswith("claim_lease.json"))
+            src = __import__("inspect").getsource(
+                lease_manager._agent_state_anchor)
+            # 锚语句形态（静态锚规范）：锚真取数语句，不锚 docstring 注释
+            import re as _re
+            body = _re.sub(r'""".*?"""', "", src, flags=_re.DOTALL)
+            self.assertNotIn("paths.AGENT_STATE_DIR", body,
+                             msg="幽灵属性取数语句回流=批97 坑复发")
+            self.assertIn("import xiaoju3 as _x", body)
+        finally:
+            if old_env is not None:
+                os.environ["AGENT_STATE_DIR"] = old_env
+            lease_manager._LEASE_FILE = old_file
+            from hard_delete import hard_rmtree
+            hard_rmtree(tmp)
 
 
 if __name__ == "__main__":

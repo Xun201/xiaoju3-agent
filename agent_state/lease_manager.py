@@ -79,12 +79,27 @@ def _pc_master_online(now=None, registry=None):
 _LEASE_FILE = None
 
 
+def _agent_state_anchor():
+    """数据目录锚（批99 修正，同 mesh_scheduler 三级兼容链）：
+    env AGENT_STATE_DIR → xiaoju3.AGENT_STATE_DIR（frozen 下 xiaoju3 已算好
+    但不写回 os.environ）→ 模块目录回退。批97 旧写法 import paths 取
+    paths.AGENT_STATE_DIR——paths 根本没有该属性，AttributeError 被
+    _load() 静默吞掉=租约永远落不了盘（2026-11-12 接线探针实锤）。"""
+    v = os.environ.get("AGENT_STATE_DIR")
+    if v:
+        return v
+    try:
+        import xiaoju3 as _x
+        return getattr(_x, "AGENT_STATE_DIR")
+    except Exception:
+        return os.path.dirname(os.path.abspath(__file__))
+
+
 def _lease_path():
     """租约持久化路径（agent_state/claim_lease.json，单租约白板）。"""
     global _LEASE_FILE
     if _LEASE_FILE is None:
-        import paths
-        _LEASE_FILE = os.path.join(paths.AGENT_STATE_DIR, "claim_lease.json")
+        _LEASE_FILE = os.path.join(_agent_state_anchor(), "claim_lease.json")
     return _LEASE_FILE
 
 

@@ -242,8 +242,10 @@ def _arbitrate(task_id):
                 save_tasks(tasks)
                 return
             task["status"] = T_QUEUED     # 重派
-        # queued → 择优派发
-        dev = pick_device({"cap": task["cap"]})
+        # queued → 择优派发（批99：meta 必须随行——S3 隐私声明只有带 meta
+        # 才进得了 privacy_gate，批98 复验发现的 fail-open 在此堵死）
+        dev = pick_device({"cap": task["cap"],
+                           "meta": task.get("meta") or {}})
         if not dev:
             save_tasks(tasks)   # 无人可接：留 queued（心跳触发再试）
             return
