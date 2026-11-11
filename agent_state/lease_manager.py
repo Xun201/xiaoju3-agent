@@ -28,6 +28,51 @@ from hitl_token import (BadSignatureError, VerifyKey, load_pubkeys,
 LEASE_TTL_S = 15 * 60        # PC 离线时手机拿 15 分钟临时租约
 RENEW_MAX = 3                # 续租上限（防永久霸占）
 ORANGEPI_DEVICE_PREFIX = "orangepi"   # 香橙派只上报不认领
+PC_ONLINE_WINDOW_S = 90      # PC 在线判定窗（与 mesh 心跳 90s 口径一致）
+
+# PC 主控集合（代签资格白名单）：只有主控可代他人签租约，其余设备只能
+# 自签。默认收录本仓三条已知主控命名（mesh/tunnel/测试口径），部署可
+# 用环境变量 XIAOJU3_PC_MASTERS 覆盖（逗号分隔，大小写不敏感）。
+DEFAULT_PC_MASTERS = ("pc-master", "pc-main", "pc-s001")
+
+
+def _pc_masters():
+    v = os.environ.get("XIAOJU3_PC_MASTERS")
+    if v:
+        return tuple(x.strip().lower() for x in v.split(",") if x.strip())
+    return DEFAULT_PC_MASTERS
+
+
+def _is_pc_master(device):
+    d = str(device or "").strip().lower()
+    return d in _pc_masters()
+
+
+def _same_device(a, b):
+    return str(a or "").strip().lower() == str(b or "").strip().lower()
+
+
+def _pc_master_online(now=None, registry=None):
+    """PC 主控在线判定：mesh 注册表主控 last_seen 距今 ≤ 90s（心跳口径）。
+
+    registry 参数=测试注入。注册表不可读/异常 → True（fail-safe：宁可
+    拒绝下游认领，不可让非主控设备钻「PC 离线」的空子）。"""
+    now = now if now is not None else _now()
+    if registry is None:
+        try:
+            import mesh_registry
+            registry = mesh_registry.load_registry()
+        except Exception:
+            return True
+    for dev in _pc_masters():
+        e = (registry or {}).get(dev) or {}
+        try:
+            last = int(e.get("last_seen") or 0)
+        except (TypeError, ValueError):
+            continue
+        if last and 0 <= now - last <= PC_ONLINE_WINDOW_S:
+            return True
+    return False
 
 _LEASE_FILE = None
 
@@ -86,7 +131,10 @@ def verify_lease_signature(payload, signature_b64, pubkeys_path=None):
     """验签：payload 逐字节还原 → 注册公钥表逐设备试验。
 
     返回 (True, device_id) 或 (False, 原因)。无签名/错签名/无注册公钥
-    一律 False，且调用方负责落事件库（本函数只判不记，记在 claim）。"""
+    一律 False，且调用方负责落事件库（本函数只判不记，记在 claim）。
+
+    注意：本函数只回答「签名是不是注册设备签的」，签发资格（自签/代签
+    授权）在 claim_lease 的 _check_binding 里判定——两层缺一不可。"""
     if not signature_b64:
         return False, "无签名"
     try:
@@ -119,13 +167,29 @@ def verify_lease_signature(payload, signature_b64, pubkeys_path=None):
     return False, "无匹配注册公钥（伪造或未注册设备）"
 
 
+def _check_binding(payload, signer, holder):
+    """签发资格判定（架构 5.6 身份绑定，批98 补）：signer 与 holder 必须有
+    授权关系——自签（holder 自己签）或 PC 主控代签。其余一律拒绝。
+
+    返回 None（通过）或拒绝原因字符串。"""
+    if _same_device(signer, holder):
+        return None
+    if _is_pc_master(signer):
+        return None
+    return ("身份绑定失败：签发方 %s 既非 holder 本人也无 PC 主控代签资格"
+            % signer)
+
+
 def claim_lease(holder, now=None, pubkeys_path=None,
-                signature_b64=None, lease_ttl=LEASE_TTL_S):
+                signature_b64=None, lease_ttl=LEASE_TTL_S,
+                registry=None):
     """认领租约：无人持有/已过期 → 上锁给 holder；已被持 → 拒绝。
 
-    安全闸（架构 5.6）：
+    安全闸（架构 5.6，批98 收严）：
     - 香橙派（orangepi*）只上报不认领——直接拒绝；
-    - 租约凭证必须验签通过（签发方须持注册私钥）——伪造=拒绝+事件库留痕。
+    - 租约凭证必须验签通过（签发方须持注册私钥）——伪造=拒绝+事件库留痕；
+    - 身份绑定：自签或 PC 主控代签，其余拒绝（防香橙派私钥签给第三者）；
+    - PC 在线（心跳 ≤90s）时只许 PC 主控认领——PC 优先实装。
     返回 (ok, reason)。"""
     now = now if now is not None else _now()
     if str(holder or "").startswith(ORANGEPI_DEVICE_PREFIX):
@@ -158,6 +222,20 @@ def claim_lease(holder, now=None, pubkeys_path=None,
         _log_event("lease", "claim_rejected", "bad-signature",
                    {"holder": holder, "reason": who})
         return False, "租约验签失败: %s" % who
+    # 身份绑定：验签通过≠有资格签（香橙派私钥冒签给他人在此拦截）
+    binding_err = _check_binding(payload, who, holder)
+    if binding_err:
+        _log_event("lease", "claim_rejected", "identity-binding",
+                   {"holder": holder, "signed_by": who,
+                    "reason": binding_err})
+        return False, binding_err
+    # PC 在线优先：主控心跳在窗内时，非 PC 主控不得认领（PC 离线才轮到
+    # 手机临时接管）。主控在线判定失败按在线处理（fail-safe）。
+    if not _is_pc_master(holder) and _pc_master_online(now=now,
+                                                       registry=registry):
+        _log_event("lease", "claim_rejected", "pc-online-priority",
+                   {"holder": holder, "signed_by": who})
+        return False, "PC 主控在线（心跳窗内），非主控设备不得认领租约"
     data["lease"] = payload
     data["signed_by"] = who
     data["signature"] = signature_b64
@@ -169,8 +247,12 @@ def claim_lease(holder, now=None, pubkeys_path=None,
         holder, lease_ttl // 60, who)
 
 
-def renew_lease(holder, now=None, pubkeys_path=None, signature_b64=None):
-    """续租：renew_count+1（≤RENEW_MAX），到期时间顺延。伪造=拒绝留痕。"""
+def renew_lease(holder, now=None, pubkeys_path=None, signature_b64=None,
+                registry=None):
+    """续租：renew_count+1（≤RENEW_MAX），到期时间顺延。伪造=拒绝留痕。
+
+    批98 收严：续租凭证同样过身份绑定（自签/主控代签），签发方与原租约
+    签发方不一致也要 PC 主控资格——防「验签过但资格不够」的横向渗透。"""
     now = now if now is not None else _now()
     data = _load()
     lease = data.get("lease")
@@ -197,6 +279,11 @@ def renew_lease(holder, now=None, pubkeys_path=None, signature_b64=None):
         _log_event("lease", "renew_rejected", "bad-signature",
                    {"holder": holder, "reason": who})
         return False, "续租验签失败: %s" % who
+    binding_err = _check_binding(payload, who, holder)
+    if binding_err:
+        _log_event("lease", "renew_rejected", "identity-binding",
+                   {"holder": holder, "signed_by": who, "reason": binding_err})
+        return False, binding_err
     data["lease"] = payload
     data["signed_by"] = who
     data["signature"] = signature_b64
@@ -234,20 +321,22 @@ def lease_holder(now=None):
     return None
 
 
-# ==================== 派活权闸（M7-B 接线，批97） ====================
+# ==================== 派活权闸（M7-B 接线，批97；批98 fail-closed 收严） ====================
 # 高危 cap 族（HITL 系）：租约持有者派发这些=拒绝（确认权只属 creator/
 # 持私钥设备——hitl_token.confirm 唯一入口不认租约，红线①）。
+# notify.push 是自报级通知键（mesh_registry 白名单），非高危——批98 移出。
 HIGH_RISK_CAPS = ("system.execute", "file.delete", "shell.run",
-                  "home.control", "notify.push")
+                  "home.control")
 
 
 def check_dispatch_right(device, cap, now=None):
-    """派活权闸：返回 (ok, reason)。
+    """派活权闸：返回 (ok, reason)——批98 起 fail-closed。
 
-    规则（架构 5.6 + 红线）：
+    规则（架构 5.6「跨端代派须持有效租约」实装）：
     - 高危 cap 族：无论持不持租约都拒绝（确认权只走 hitl_token）；
-    - 非高危：creator 本机直发不走本闸（dashboard creator 门禁前置），
-      跨端代派（手机/PC 代持租约场景）须持有效租约；
+    - 非高危：持有效租约 → 放行；无租约 → 拒绝（fail-closed）。
+      creator 本机直发不经本闸（dashboard creator 门禁前置），走本闸的
+      都是跨端代派设备，必须持租约——没有借条就不派活；
     - 判定异常 fail-closed 拒绝。"""
     now = now if now is not None else _now()
     cap = str(cap or "")
@@ -263,7 +352,7 @@ def check_dispatch_right(device, cap, now=None):
         return False, "租约状态判定异常（fail-closed）"
     if holder == device:
         return True, "持有效租约"
-    # 未持租约的设备：dashboard creator 门禁前置管理（creator 直发=放行
-    # 到门禁层；跨端代派场景=门禁已 403，无需重复拦）
-    return True, "creator 门禁前置"
+    _log_event("lease", "dispatch_rejected", "no-lease",
+               {"device": device, "cap": cap, "actual_holder": holder})
+    return False, "无有效租约——跨端代派须先认领（架构 5.6 fail-closed）"
 

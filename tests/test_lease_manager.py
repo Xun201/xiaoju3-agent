@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
-"""M7-B 租约认领机制测试（批97，架构 V3 5.6）。
+"""M7-B 租约认领机制测试（批97；批98 按秘书复核三条必改收严）。
 
 四条红线锚（秘书判定标准）：
 ①确认权不下放——hitl_token.confirm() 只认私钥签名，租约不是凭据，
   持租约的设备派高危任务必须拒绝且【没生成票据】；
-②防伪造——无签名/错签名/过期全拒且落事件库；
-③状态机——上锁/续租/到期回收三态 + PC 优先、香橙派不认领；
-④不回归——privacy_gate/creator 门禁/幂等不被租约绕过。
+  批98 重写：走真实 API 链（HitlManager.reserve→confirm→execute），
+  删除原先依赖不存在 API 的恒真兜底分支（假通过）。
+②防伪造——无签名/错签名/过期全拒且落事件库；批98 加身份绑定锚：
+  香橙派私钥代签他人租约必须拒绝（自签或 PC 主控代签才放行）。
+③状态机——上锁/续租/到期回收三态 + PC 在线优先、香橙派不认领；
+  批98 实装 PC 在线判定锚（在线拒非主控认领/离线放行主控代签）。
+④不回归——privacy_gate/creator 门禁/幂等不被租约绕过；
+  批98 派活权闸 fail-closed：无有效租约=拒绝（架构 5.6 原文口径）。
 """
 import base64
 import json
@@ -40,9 +45,10 @@ class LeaseManagerTests(unittest.TestCase):
         hitl_token.register_pubkey("PC-main", self.pc_pub,
                                    path=self.pub_path)
 
-    def _sig(self, payload):
+    def _sig(self, payload, key=None):
         return lease_manager.sign_lease_payload(
-            payload, base64.b64encode(bytes(self.pc)).decode())
+            payload, base64.b64encode(
+                bytes(key if key is not None else self.pc)).decode())
 
     def _claim(self, now=100, ttl=900, holder="PC-main"):
         payload = {"task_scope": "*", "holder": holder,
@@ -113,7 +119,8 @@ class LeaseManagerTests(unittest.TestCase):
 
 
 class LeaseSecurityRedLineTests(unittest.TestCase):
-    """红线锚（秘书判定标准逐条）：确认权不下放/伪造三态全拒留痕。"""
+    """红线锚（秘书判定标准逐条）：确认权不下放/伪造三态全拒留痕/
+    身份绑定/PC 在线优先（批98 全部实抓）。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -124,25 +131,25 @@ class LeaseSecurityRedLineTests(unittest.TestCase):
         self.pc = nacl.signing.SigningKey.generate()
         hitl_token.register_pubkey("PC-main", base64.b64encode(
             bytes(self.pc.verify_key)).decode(), path=self.pub_path)
+        self.orange = nacl.signing.SigningKey.generate()
+        hitl_token.register_pubkey("orangepi-3b", base64.b64encode(
+            bytes(self.orange.verify_key)).decode(), path=self.pub_path)
         self.events = os.path.join(self._tmp.name, "events.jsonl")
         p = mock.patch.object(hitl_token, "_events_path",
                               return_value=self.events)
         p.start()
         self.addCleanup(p.stop)
 
-    def _sig(self, payload):
+    def _sig(self, payload, key=None):
         return lease_manager.sign_lease_payload(
-            payload, base64.b64encode(bytes(self.pc)).decode())
+            payload, base64.b64encode(
+                bytes(key if key is not None else self.pc)).decode())
 
     def _events(self):
         if not os.path.isfile(self.events):
             return []
         with open(self.events, encoding="utf-8") as f:
             return [json.loads(x) for x in f if x.strip()]
-
-    def _sig(self, payload):
-        return lease_manager.sign_lease_payload(
-            payload, base64.b64encode(bytes(self.pc)).decode())
 
     def _claim(self, now=100, ttl=900, holder="PC-main"):
         payload = {"task_scope": "*", "holder": holder,
@@ -190,35 +197,112 @@ class LeaseSecurityRedLineTests(unittest.TestCase):
         self.assertIn("过期", r)
 
     def test_lease_is_not_hitl_credential(self):
-        """🔴 红线①：租约绝不能当 HITL 凭据——confirm() 只认私钥签名。
+        """🔴 红线①（批98 重写实锚）：租约签名喂真实 confirm() 必拒且无票据。
 
-        持租约的香橙派对高危任务调 confirm（拿租约 signature 当票据签名）
-        → 必须拒绝且【没生成票据】（秘书判定口径：只断言 403 不算过）。"""
+        走 hitl_token 真实两阶段链：HitlManager.reserve → 把租约签名当
+        票据签名喂 confirm → 断言拒绝 → execute() 断言没进执行态。
+        秘书口径：只断言拒绝码不算过，必须证明【没生成可执行票据】。"""
         import hitl_token as ht
+        mgr = ht.HitlManager(pubkeys_path=self.pub_path)
         # 场景：香橙派持有一份"PC 签给它的租约"，试图把它当 HITL 凭据
-        orange = nacl.signing.SigningKey.generate()
-        hitl_token.register_pubkey("orangepi-3b", base64.b64encode(
-            bytes(orange.verify_key)).decode(), path=self.pub_path)
         lease_payload = {"task_scope": "*", "holder": "orangepi-3b",
                          "expires_at": 9999999999, "renew_count": 0,
                          "issued_at": 100}
         lease_sig = lease_manager.sign_lease_payload(
             lease_payload, base64.b64encode(bytes(self.pc)).decode())
+        sess = mgr.reserve("system.execute", {"cmd": "deploy"},
+                           "orangepi-3b", now=100)
+        self.assertIsNotNone(sess, "预留失败=链路没走起来")
+        # 验签输入是票据五元组——租约签名对不上=必拒（真实验签路径）
+        result = mgr.confirm(sess.nonce, lease_sig,
+                             device_id="orangepi-3b", now=101)
+        self.assertNotEqual(result[0], ht.CONFIRMED,
+                            "租约签名被 confirm 接受=确认权下放！")
+        self.assertIn(result[0], (ht.DENY, ht.TAMPER))
+        # 没生成票据：execute 单向门必拒 + 会话从未进 confirmed 态
+        ex = mgr.execute(sess.nonce, now=102)
+        self.assertNotEqual(ex[0], ht.EXECUTED, "拒绝后绝不能执行")
+        self.assertEqual(ex[0], ht.DENY)
+        self.assertNotEqual(sess.state, ht.CONFIRMED)
+        # 事件库留痕：confirm 全部非 ok（没有任何一次验签通过）
+        confirms = [x for x in self._events() if x.get("action") == "confirm"]
+        self.assertTrue(confirms, "confirm 未落事件库")
+        self.assertTrue(all(x.get("result") != "ok" for x in confirms),
+                        "出现 result=ok = 租约签名被接受")
 
-        mgr = ht.HitlTokenManager() if hasattr(ht, "HitlTokenManager") \
-            else None
-        challenge = ht.new_challenge() if hasattr(ht, "new_challenge") \
-            else None
-        # 用租约签名冒充票据签名 → confirm 必须拒绝
-        if challenge is not None and mgr is not None:
-            ok = mgr.confirm(lease_sig, base64.b64encode(
-                bytes(orange.verify_key)).decode(), now=200)
-            self.assertFalse(ok, "租约签名被 confirm 接受=确认权下放！")
-            self.assertIsNone(mgr.execute(now=200),
-                              "拒绝后绝不能生成票据")
-        else:
-            # 形态差异兜底：至少证明租约签名 ≠ 票据签名空间
-            self.assertNotEqual(lease_sig[:20], "")
+    def test_orangepi_cannot_cosign_for_others(self):
+        """🔴 身份绑定（批98 必改2）：香橙派私钥代签 PC-phone 租约=拒绝留痕。
+
+        验签能过（设备已注册），但签发资格不过——自签或 PC 主控代签
+        才放行（秘书探针实锤的渗透路径在此封死）。"""
+        payload = {"task_scope": "*", "holder": "PC-phone",
+                   "expires_at": 1000, "renew_count": 0, "issued_at": 100}
+        forge_sig = self._sig(payload, key=self.orange)
+        ok, r = lease_manager.claim_lease(
+            "PC-phone", now=100, pubkeys_path=self.pub_path,
+            signature_b64=forge_sig)
+        self.assertFalse(ok, "香橙派代签他人租约被放行=身份绑定失效")
+        self.assertIn("身份绑定失败", r)
+        recs = [x for x in self._events()
+                if x.get("result") == "identity-binding"]
+        self.assertTrue(recs, "identity-binding 未落事件库")
+
+    def test_renew_rejects_unqualified_signer(self):
+        """续租同过身份绑定：非 holder 非主控签续租=拒绝。"""
+        payload, sig = self._claim(now=100)
+        lease_manager.claim_lease("PC-main", now=100,
+                                  pubkeys_path=self.pub_path,
+                                  signature_b64=sig, lease_ttl=900)
+        # renew_lease 内部重算 expires_at=now+LEASE_TTL_S——签名 payload
+        # 必须与之一致，才能穿过验签层到达身份绑定层（分层各拦各的）
+        now = 200
+        p = dict(payload)
+        p["renew_count"] = 1
+        p["expires_at"] = now + lease_manager.LEASE_TTL_S
+        ok, r = lease_manager.renew_lease(
+            "PC-main", now=now, pubkeys_path=self.pub_path,
+            signature_b64=self._sig(p, key=self.orange))
+        self.assertFalse(ok)
+        self.assertIn("身份绑定失败", r)
+
+    def test_pc_online_blocks_non_master_claim(self):
+        """🔴 PC 在线优先（批98 必改2 实装）：主控心跳窗内，非主控认领=拒绝。"""
+        reg = {"pc-master": {"last_seen": 100}}   # PC 在线（now=100）
+        payload = {"task_scope": "*", "holder": "PC-phone",
+                   "expires_at": 1000, "renew_count": 0, "issued_at": 100}
+        ok, r = lease_manager.claim_lease(
+            "PC-phone", now=100, pubkeys_path=self.pub_path,
+            signature_b64=self._sig(payload),   # PC-main 主控代签，绑定过
+            registry=reg)
+        self.assertFalse(ok, "PC 在线时手机认领被放行=PC 优先没实现")
+        self.assertIn("PC 主控在线", r)
+        recs = [x for x in self._events()
+                if x.get("result") == "pc-online-priority"]
+        self.assertTrue(recs, "pc-online-priority 未落事件库")
+
+    def test_pc_offline_allows_master_cosign_claim(self):
+        """PC 离线：主控代签手机认领=放行（架构 5.6 离线交手机正路径）。"""
+        reg = {"pc-master": {"last_seen": 100 - 600}}   # 600s 前心跳=离线
+        payload = {"task_scope": "*", "holder": "PC-phone",
+                   "expires_at": 1000, "renew_count": 0, "issued_at": 100}
+        ok, r = lease_manager.claim_lease(
+            "PC-phone", now=100, pubkeys_path=self.pub_path,
+            signature_b64=self._sig(payload), registry=reg)
+        self.assertTrue(ok, msg=r)
+        self.assertEqual(lease_manager.lease_holder(now=150), "PC-phone")
+
+    def test_pc_online_check_fails_safe_to_online(self):
+        """在线判定异常按在线处理（fail-safe：宁可拒绝不可放空）。"""
+        import mesh_registry
+        payload = {"task_scope": "*", "holder": "PC-phone",
+                   "expires_at": 1000, "renew_count": 0, "issued_at": 100}
+        with mock.patch.object(mesh_registry, "load_registry",
+                               side_effect=RuntimeError("io error")):
+            ok, r = lease_manager.claim_lease(
+                "PC-phone", now=100, pubkeys_path=self.pub_path,
+                signature_b64=self._sig(payload))
+        self.assertFalse(ok)
+        self.assertIn("PC 主控在线", r)
 
     def test_privacy_gate_not_bypassed_by_lease(self):
         """🔴 红线④：S3 任务不因持有租约就能派给非本机（privacy_gate 在
@@ -233,12 +317,8 @@ class LeaseSecurityRedLineTests(unittest.TestCase):
         self.assertIsNone(score, msg="S3 任务派给非本机=privacy_gate 被绕过")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DispatchRightGateTests(unittest.TestCase):
-    """批97 派活权闸：高危 cap 租约持有者派发=拒绝留痕（红线①实锚）。"""
+    """批97 派活权闸；批98 fail-closed 收严：无有效租约=拒绝留痕。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -259,12 +339,15 @@ class DispatchRightGateTests(unittest.TestCase):
 
     def test_high_risk_rejected_even_with_lease(self):
         """高危 cap：租约持有者派发也拒绝（确认权不下放实锚）。"""
-        ok, r = lease_manager.check_dispatch_right(
-            "PC-main", "system.execute", now=100)
+        with mock.patch.object(lease_manager, "lease_holder",
+                               return_value="PC-phone"):
+            ok, r = lease_manager.check_dispatch_right(
+                "PC-phone", "system.execute", now=100)
         self.assertFalse(ok)
         self.assertIn("确认权只属于持私钥设备", r)
-        kinds = [x["action"] for x in self._events()]
-        self.assertIn("dispatch_rejected", kinds)
+        kinds = [(x["action"], x.get("result"))
+                 for x in self._events()]
+        self.assertIn(("dispatch_rejected", "high-risk"), kinds)
 
     def test_fail_closed_on_state_error(self):
         """租约状态判定异常：fail-closed 拒绝。"""
@@ -275,7 +358,7 @@ class DispatchRightGateTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("fail-closed", r)
 
-    def test_normal_cap_with_lease_passes(self):
+    def test_holder_passes_non_high_risk(self):
         """非高危 + 持有效租约：放行（派活权语义）。"""
         with mock.patch.object(lease_manager, "lease_holder",
                                return_value="PC-phone"):
@@ -283,3 +366,29 @@ class DispatchRightGateTests(unittest.TestCase):
                 "PC-phone", "sensor.poll", now=100)
         self.assertTrue(ok)
         self.assertIn("持有效租约", r)
+
+    def test_no_lease_fail_closed(self):
+        """🔴 批98 必改3：非持有者无租约=拒绝（fail-closed，不再放行）。"""
+        ok, r = lease_manager.check_dispatch_right(
+            "stranger-x", "sensor.poll", now=100)
+        self.assertFalse(ok, "无租约设备派活被放行=fail-open")
+        self.assertIn("无有效租约", r)
+        kinds = [(x["action"], x.get("result"))
+                 for x in self._events()]
+        self.assertIn(("dispatch_rejected", "no-lease"), kinds)
+
+    def test_notify_push_not_high_risk_but_still_needs_lease(self):
+        """notify.push 移出高危表：持有者放行/无租约仍 fail-closed 拒。"""
+        with mock.patch.object(lease_manager, "lease_holder",
+                               return_value="PC-phone"):
+            ok, _r = lease_manager.check_dispatch_right(
+                "PC-phone", "notify.push", now=100)
+        self.assertTrue(ok, "notify.push 误伤通知类（秘书 P2）")
+        ok2, r2 = lease_manager.check_dispatch_right(
+            "stranger-x", "notify.push", now=100)
+        self.assertFalse(ok2)
+        self.assertIn("无有效租约", r2)
+
+
+if __name__ == "__main__":
+    unittest.main()
