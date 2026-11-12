@@ -4647,8 +4647,7 @@ var qrcode = function() {
         // intent_router 链；打字触发保持原样不受影响）。不在表内的插件
         // 仍为纯展示。upload 动作=复用 ＋ 菜单的文件选择流（桌面窗口）。
         const PLUGIN_QUICK_ACTIONS = {
-            stock_assistant: '帮我选股',
-            dice:            '掷骰子',
+                    dice:            '掷骰子',
             video_ingest:    '提取视频内容',
             doc_ingest:      null,   // 无指令语义：整行点击=弹文件选择（原流程）
         };

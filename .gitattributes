@@ -1,0 +1,17 @@
+# 批110 续：换行形态治理（2026-11-13 夜班）——core.autocrlf=true 会让
+# 工作区文件在 checkout/stash 等操作后被 CRLF 化，而 F5 段落定位的 node
+# 驱动用 LF needle（tests/test_f5_refresh_fix.py），CRLF 化即 9 假红
+# （批109 已实锤一次）。仓库侧根治：文本源码统一 LF 入库，工作区不再
+# 被自动改写。二进制产物与 APK 资源不受影响。
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.apk binary
+*.exe binary
+*.db binary
+*.woff binary
+*.woff2 binary
+*.mp3 binary

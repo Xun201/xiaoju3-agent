@@ -128,17 +128,27 @@ class StandingOrdersHitlWiringTests(unittest.TestCase):
             f.write(FULL_SO)
         proactive._SO_CACHE.update(
             {"mtime": None, "parsed": None, "valid": False})
-        self.addCleanup(tools._HITL_PENDING.clear)
-        # 测试态：不推协作台卡
-        self._test_mode = mock.patch.dict(os.environ,
-                                          {"XIAOJU3_TEST_MODE": "1"})
-        self._test_mode.start()
-        self.addCleanup(self._test_mode.stop)
+        self.addCleanup(proactive._SO_CACHE.update,
+                        {"mtime": None, "parsed": None, "valid": False})
+        # 隔离加固（批110-全仓红根治）：_HITL_PENDING/_HITL_MGR 是模块级
+        # 单例，全仓时序中其它模块可能写入——快照恢复+用例内差量断言，
+        # 绝不断言全局绝对值
+        self._snap_pending = dict(tools._HITL_PENDING)
+        self._snap_mgr = tools._HITL_MGR
+        self.addCleanup(self._restore_hitl_state)
+
+    def _restore_hitl_state(self):
+        tools._HITL_PENDING.clear()
+        tools._HITL_PENDING.update(self._snap_pending)
+        tools._HITL_MGR = self._snap_mgr
 
     def _deny(self, tool="system_manage", args=None):
         pm = mock.Mock()
         pm.level_value.return_value = 4
-        return tools._deny_high_risk(tool, args or {"action": "purge"})
+        before = len(tools._HITL_PENDING)
+        r = tools._deny_high_risk(tool, args or {"action": "purge"})
+        self._delta = len(tools._HITL_PENDING) - before
+        return r
 
     def test_so_valid_reserves_hitl_ticket(self):
         """standing_orders 命中「必须先问」→ 走 hitl_token 预留（密码学
@@ -146,9 +156,9 @@ class StandingOrdersHitlWiringTests(unittest.TestCase):
         r = self._deny()
         self.assertIn("standing_orders", r)
         self.assertIn("等待老板在手机端确认", r)
-        self.assertEqual(len(tools._HITL_PENDING), 1,
+        self.assertEqual(self._delta, 1,
                          msg="预留未入会话簿=确认后无法续链")
-        sess = next(iter(tools._HITL_PENDING.values()))["sess"]
+        sess = list(tools._HITL_PENDING.values())[-1]["sess"]
         self.assertEqual(sess.state, hitl_token.RESERVED,
                          msg="预留必须上锁不执行（两阶段①）")
         self.assertIsNotNone(sess.challenge)
@@ -161,13 +171,15 @@ class StandingOrdersHitlWiringTests(unittest.TestCase):
             {"mtime": None, "parsed": None, "valid": False})
         r = self._deny()
         self.assertIn("请示卡", r)
-        self.assertEqual(len(tools._HITL_PENDING), 0)
+        self.assertEqual(self._delta, 0,
+                         msg="回落旧卡链绝不能产新预留（差量断言抗全仓时序污染）")
 
     def test_ticket_is_not_executable_by_lease_or_text(self):
         """红线锚（架构 6.6）：确认权只认私钥签名——会话 reserved 态下
         execute 必拒；「同意」文本不是凭据。"""
         r = self._deny()
-        nonce = next(iter(tools._HITL_PENDING))
+        self.assertEqual(self._delta, 1)
+        nonce = list(tools._HITL_PENDING.keys())[-1]
         mgr = tools._hitl_manager()
         self.assertEqual(mgr.execute(nonce)[0], hitl_token.DENY,
                          msg="未确认的预留绝不能进执行态")
