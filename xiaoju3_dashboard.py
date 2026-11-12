@@ -2522,6 +2522,24 @@ def api_first_run_installer_report():
     })
 
 
+@app.route("/api/selfcheck")
+def api_selfcheck():
+    """安装体检（批106，机箱原则）：只读复用 install_gate scan+judge，
+    结论翻成人话。与 xiaoju3.exe --install-check 同一实现
+    （install_selfcheck.run），报告同时落盘 xiaoju3_data/install_selfcheck.txt。
+    依赖面：install_selfcheck/install_gate 均 stdlib，零新增依赖。"""
+    import install_selfcheck
+    try:
+        result = install_selfcheck.run()
+    except Exception as e:   # 体检自身异常：如实报错，不许伪造通过
+        return jsonify({"code": 500, "error": f"体检执行失败：{e}"}), 500
+    try:
+        install_selfcheck.save_report(result)
+    except Exception:
+        pass   # 落盘失败不阻塞接口返回（报告文件是附加出口）
+    return jsonify({"code": 200, "data": result})
+
+
 @app.route("/api/first_run/complete", methods=["POST"])
 @_relay_forbidden
 def api_first_run_complete():

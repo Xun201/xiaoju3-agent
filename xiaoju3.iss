@@ -37,8 +37,8 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Source: "dist\xiaoju3\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: ".env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "QUICKSTART.md"; DestDir: "{app}"; Flags: ignoreversion
-; 批105 产品化 P0：安装完成页「体检」复选的执行体（门禁结论翻成人话）
-Source: "xiaoju3_data\install_selfcheck.bat"; DestDir: "{app}\xiaoju3_data"; Flags: ignoreversion
+; 批106：体检已进应用本体（xiaoju3.exe --install-check / /api/selfcheck），
+; 不再随包任何外部脚本——批105 的 bat/ps1 外挂退役（机箱原则）
 ; #373 机箱原则：隧道三件套随包分发——信任锚公钥证书落 xiaoju3_data/relay/
 ;   （tunnel_client.resolve_cafile_path 三级解析缺省命中）；secret 不随包、
 ;   identity 首启自动生成（relay_crypto.load_or_create_identity）
@@ -57,7 +57,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\xiaoju3.exe"; Description: "立即启动小橘3号"; Flags: nowait postinstall skipifsilent
-Filename: "{cmd}"; Parameters: "/C ""{app}\xiaoju3_data\install_selfcheck.bat"""; Description: "生成安装体检报告（门禁结论，翻成人话）"; Flags: postinstall skipifsilent runhidden
+Filename: "{app}\xiaoju3.exe"; Parameters: "--install-check"; Description: "生成安装体检报告（门禁结论，翻成人话）"; Flags: postinstall skipifsilent
 
 [Dirs]
 Name: "{app}\xiaoju3_data"

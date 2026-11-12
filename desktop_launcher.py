@@ -1334,6 +1334,11 @@ if __name__ == "__main__":
     multiprocessing.freeze_support()
     # spawn-self 角色分流（方案 §2.1）：exe 单一入口，按 argv 标志进三角色。
     # launcher/dashboard 角色延迟 import——非 frozen 桌面形态依赖面零变化。
+    # 批106 安装体检（机箱原则）：--install-check 在 GUI/webview 初始化之前
+    # 拦截——绝不拉起界面，跑完只读体检直接退出（exit 0/1 有意义）。
+    if "--install-check" in sys.argv[1:]:
+        import install_selfcheck
+        sys.exit(install_selfcheck.main(sys.argv[1:]))
     role = route_argv(sys.argv[1:])
     if role == "launcher":
         import xiaoju3_launcher

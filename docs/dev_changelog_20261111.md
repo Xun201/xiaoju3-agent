@@ -229,3 +229,33 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 - 两文件 getsource 真调用清零（残留仅 docstring 提及旧坑），其余文件 getsource 锚不在本批打回范围未动。
 
 **证据**：两文件 28 passed；ruff 12→12 全存量豁免零新增；**全仓 3 连跑 4055 passed / 18 skipped / 0 failed / exit 0 ×3**（218s/208s/212s，秘书验收口径）。回滚锚 bak-20261112-014433 三件。
+
+## 批102 · 三大文档升 V4：赛博小队 + 四项底座吸收（2026-11-12 10:2x，秘书执行；代码零改动）
+
+**背景**：老板拍板"赛博小队"新战略并认可《底座吸收报告》排期，要求三份文档从 V3 升维到 V4，且用逐行归属核对防吞内容。
+
+**架构 V4（315 → 357 行）**：
+- 新增 **第九章 赛博小队**（9.1 定义：小队=独立记忆域+角色级权限+Workspace 隔离，不是角色扮演；9.2 竞品实测的三处硬伤；9.3 三落点对到现有代码——Hindsight bank 前缀 / role_gate 叠在六因子与隐私门之上 / `agent_state/workspaces/<role>/`；9.4 五角色；9.5 四条不变量（手性安全根不漂移、角色不能自授、跨域须显式、不按角色换模型）；9.6 排期=M8，之前只做底座不动编排）
+- 四项底座吸收写进对应章节：**Letta MemFS projection/manifest→2.7**、**IslandRun 类型化占位符+可逆匿名化→5.5（S2 升级）**、**AXCrew checkpoint 思路的租约 generation 隔离→5.6**（诚实标注 AXCrew 只有 checkpoint、其自认不保证副作用只执行一次）、**HDP scope（intent/data_classification/network_egress/persistence）+ 离线验签→6.4**（写死边界：HDP 不是授权协议，只对齐溯源结构，不得声称实现 HDP）
+- 8.3 里程碑补 M8；8.4 补"小队形态下同样排除"（角色隔离解决分工与权限，不是容错）；附录第 8 行补 v4 三条映射；参考资料补 6 条（含 HDP arXiv 2604.04522、IslandRun 2512.00595）
+
+**功能 V4（117 → 139 行）**：新增 **第七章 赛博小队角色功能域**（7.1 生活管家/7.2 工作秘书/7.3 日程专员/7.4 财务专员"只提案只出报表绝不动钱"/7.5 健康专员"S3 本地处理绝不出端"/7.6 角色间只传摘要/7.7 M8 优先级 P0-P2）；原第七章顺延为第八章并补 8.7 M8。
+
+**UI V4（113 → 153 行）**：新增 **第九章 小队面板与 HDP 授权展示**（9.1 纸卡式小队面板+右滑抽屉三块+禁区；9.2 HDP scope 四行人话展示表+缺行禁用按钮+出网二次勾选+失败态；9.3 与纸色/图表规范的关系）；8.3 负面清单加两条可 grep 项（技术字段名上屏 0、角色性格标签 0）。**同时纠正版本号错记**：UI 上一版实际是 v2（v3 批次只改了架构与功能），本次一并补上缺口并在头部写明。
+
+**核对**：三份均做逐行归属核对——旧稿丢失行 5/8/1，全部为有意替换（版本头、8.3/8.4 扩展句、附录映射行、功能第七章重编号为第八章）；无内容蒸发。去 AI 味禁用词检查：新增文字 0 命中，存量 4 处（架构 6.8 旧条目、功能 8.1、UI 8.3 清单本身）未动。
+
+**回滚锚**：三份 `.bak-20261112-1025`（SHA 校验一致）。
+
+**未做**：产品代码/测试零改动；等 ZCode 中午额度恢复后按 V4 排期开工（先 HDP scope 1 天、再 soul_pack manifest 2-3 天）。
+**答辩防杠指南与产品化补丁（2026-11-12 10:3x，秘书）**：第三方评价四条逐条取证——①"核心功能未接线"部分成立：情绪记忆注入真接线（brain.py L2235/L2370，生产开关已开），Hindsight 长期记忆代码已接但生产 `.env` **无 `XIAOJU3_HINDSIGHT_RAG`（缺省关，生产未生效）**，HITL 密码学票据**未接工具链**（tools.py L102-116 只发请示卡）；②"部署门槛高"不成立：交付是 setup.exe（iss L22 免管理员/L37 整目录/L56 装完即启动），Ollama 只是可选加速（brain.py L4 1 秒探测后热切云端），残余门槛只有"填一个 API Key"；③缺第三方实测、④零社区——均成立，不装。产出 Demo 三演三不演清单（D1 派活三态/D2 情绪记忆/D3 安装门禁；禁演 HITL 端到端、手机离线接管、五角色小队）+ 产品化补丁 P0 三件（首启向导/召回验收后开 RAG/安装完成页体检），排期入下一批。
+**批105 复验（2026-11-12 10:4x，秘书）**：①**向导存在——我的旧判断有误，已更正**：`/api/first_run/status` 生产 2.5.3.22 实测 200（`first_run:false`），`/api/first_run/probes` 真跑出四项（ollama/napcat/HA 可选/deepseek），console.js 三份各 9 处覆盖层；答辩防杠指南 P0 表已把"首启向导"从待办改为"已存在"。②**批105 体检在用户机上不可用（实测三处断链）**：`xiaoju3.iss` 只打了 `install_selfcheck.bat`（ps1 命中 0）→ 用户点复选时 bat 找不到 ps1；`install_gate.py` 未随包（[Files] 仅 dist\*.env.example/QUICKSTART/cert/bat）→ 即便补进 ps1 也落到「[警告] 未找到 install_gate.py」；脚本还依赖系统 `python`（PyInstaller onedir 不带 python.exe，生产目录实测 0）。开发仓实测能过是因为三样东西都在。修法：自检搬进应用本体（`xiaoju3.exe --install-check` 或 `/api/selfcheck`），安装器复选只负责打开控制台。已写入下一批 P0。③批105 的工程细节本身规范（ps1 带 UTF-8 BOM `EF BB BF`、bat 纯 ASCII 壳 + `-ExecutionPolicy Bypass`、iss 提交 `bc88798`、报告落 `xiaoju3_data/install_selfcheck.txt` 且中文正确）。
+
+## 批106（2026-11-12 午）安装体检进本体（机箱原则修复批105 假功能）
+
+- **背景**：秘书复验实锤批105 体检在用户机是假功能（bat 引用未随包 ps1、install_gate.py 未随包、依赖系统 python 三处断链）。老板执行令：把自检写进应用本体，安装器勾选只调本体。
+- **落法**：新建 install_selfcheck.py（复用 install_gate scan+judge，只读；expect 版本取随包常量 XIAOJU3_VERSION，禁用 repo_version 磁盘读——防「依赖开发环境」复发）；desktop_launcher __main__ 在 GUI 初始化之前拦截 --install-check（绝不拉窗）；dashboard 新增 /api/selfcheck；iss 完成页复选改直调 xiaoju3.exe --install-check（记事本展示报告），bat/ps1 硬删除退役；spec hiddenimports 补 install_selfcheck/install_gate。
+- **候选方案对比**：a) 修 bat 打包三件（把 ps1/gate.py/python 便携版全塞进包）——体积膨胀且仍是外挂，违反机箱原则，否；b) 自检进本体（选中之）——零新依赖（install_gate 全 stdlib），天然带运行时；c) 只留 /api/selfcheck——装机完成时 5003 可能没起，CLI 分支必须有。
+- **实测证据**：27+11 离线锚绿；PYZ 验包 install_selfcheck/install_gate 在包；剥 PATH+陌生 cwd 跑冻结 exe 出完整中文报告 exit 码正确；clean-sim 还抓到自排除 bug（体检进程把自己计成运行实例会假报多开）当场修+补锚。
+- **诚实边界（未验证）**：真·干净虚拟机未做（秘书口径近似：剥 PATH/陌生 cwd/无仓库文件）；装机完成页复选的真机点击待 2.5.3.23 上产后老板验；Hindsight 召回 20/20 命中（改写提问口径）但开关未开，等老板人工复核命中质量。
+- **回滚**：desktop_launcher/xiaoju3_dashboard/xiaoju3.iss/xiaoju3.py .bak-20261112 备份在仓库根；版本位回 2.5.3.22 即回批100 形态。

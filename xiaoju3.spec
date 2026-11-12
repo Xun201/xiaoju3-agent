@@ -128,6 +128,11 @@ datas=[
         'requests',
         # ── 项目主链与延迟导入模块（显式列防漏收）──
         'paths',
+        # ── 批106 安装体检进本体（机箱原则）：desktop_launcher --install-check
+        #    与 dashboard /api/selfcheck 消费；install_gate 只读门禁 stdlib
+        #    依赖（argparse/struct/winreg），函数内 import 静态可见性差，显式列
+        'install_selfcheck',
+        'install_gate',
         'xiaoju3',
         'xiaoju3_launcher',                 # spawn-self launcher 角色入口
         'xiaoju3_dashboard',
