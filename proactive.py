@@ -22,6 +22,7 @@ _dev/plan_271c_phase0.md（拍板：存储=A 独立 proactive.db；tick=60s 随�
   （对外口径=提醒与问候的调度器）。
 """
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta
 
@@ -45,6 +46,15 @@ STALE_DAYS = 7   # 久未做阈值（天）——todos 表无 due_date 列，用
 ENABLE_ENV = "XIAOJU3_PROACTIVE_ENABLED"
 DB_ENV = "XIAOJU3_PROACTIVE_DB_PATH"
 
+# ---- Standing Orders（架构 3.3b，批111 落地：行为单一事实源）----
+# agent_state/standing_orders.md 四段结构（缺任一段=文件无效→保守回落）；
+# 读取带缓存 + mtime 失效（老板改完下一次判定立即生效，不要求重启）。
+STANDING_ORDERS_FILE = "standing_orders.md"
+SO_REQUIRED_SECTIONS = ("可以自己干", "必须先问", "什么时候不打扰", "什么算例外")
+SO_FALLBACK_HINT = "规则没读懂，先按最保守的来：凡事先问你"
+
+_SO_CACHE = {"mtime": None, "parsed": None, "valid": False}
+
 # ---- Phase 1（2026-10-13 拍板：频率面板+event 明细+审计可见）----
 DAILY_LIMIT_DEFAULT = 5   # 每天最多主动 N 次（design_271c_phase1.md §2.2）
 DAILY_LIMIT_MIN = 1
@@ -55,6 +65,121 @@ DAILY_LIMIT_KEY = "daily_limit"   # proactive_meta KV 键（面板改完即生�
 def proactive_enabled():
     """开关（缺省关——Phase 0 生命线：现有测试与生产行为零影响）。"""
     return str(os.environ.get(ENABLE_ENV, "0")).strip().lower() in ("1", "true", "on")
+
+
+def _standing_orders_path():
+    """standing_orders.md 路径（xiaoju3.AGENT_STATE_DIR 锚，frozen 铁律）。"""
+    try:
+        from xiaoju3 import AGENT_STATE_DIR as state_dir
+        if state_dir:
+            return os.path.join(state_dir, STANDING_ORDERS_FILE)
+    except Exception:
+        pass
+    return os.path.join("agent_state", STANDING_ORDERS_FILE)
+
+
+def load_standing_orders(force_reload=False):
+    """读自主边界单一事实源（架构 3.3b，批111）。
+
+    返回 dict：
+      valid      — 文件有效（四段齐全且非空）
+      sections   — {段名: [条目行]}（仅条目文本，剥列表符与空白）
+      reason     — invalid 时的人话原因（UI 6.5 顶部提示用）
+    fail-safe（架构红线）：文件缺失/读取失败/解析异常/段落不全/条目空
+    → valid=False + reason=SO_FALLBACK_HINT——绝不允许按「全部自主」运行。
+
+    缓存：mtime 未变直接用缓存；变了重读（老板改完下一次判定立即生效，
+    不要求重启）。force_reload=True 供测试注入。"""
+    if not force_reload:
+        try:
+            p = _standing_orders_path()
+            mtime = os.path.getmtime(p) if os.path.isfile(p) else None
+            if _SO_CACHE["mtime"] == mtime and _SO_CACHE["parsed"] is not None:
+                return _SO_CACHE["parsed"]
+        except OSError:
+            pass
+    result = _parse_standing_orders()
+    try:
+        p = _standing_orders_path()
+        _SO_CACHE["mtime"] = os.path.getmtime(p) if os.path.isfile(p) else None
+    except OSError:
+        _SO_CACHE["mtime"] = None
+    _SO_CACHE["parsed"] = result
+    _SO_CACHE["valid"] = result["valid"]
+    return result
+
+
+def _parse_standing_orders():
+    """解析四段结构（唯一解析口；任何异常都走保守回落）。"""
+    out = {"valid": False, "sections": {}, "reason": SO_FALLBACK_HINT}
+    try:
+        p = _standing_orders_path()
+        if not os.path.isfile(p):
+            return out   # 缺席=兜底默认值语义（架构 L100），保守回落
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        sections = {}
+        current = None
+        for line in text.splitlines():
+            s = line.strip()
+            m = re.match(r"^#{1,6}\s+(.+)$", s)
+            if m:
+                title = m.group(1).strip()
+                current = title if title in SO_REQUIRED_SECTIONS else None
+                if current:
+                    sections.setdefault(current, [])
+                continue
+            if current and s and not s.startswith(">"):
+                item = re.sub(r"^[-*·]\s*", "", s).strip()
+                if item:
+                    sections[current].append(item)
+        missing = [s for s in SO_REQUIRED_SECTIONS
+                   if not sections.get(s)]
+        if missing:
+            out["reason"] = ("自主边界文件缺段落（%s）——%s"
+                             % ("、".join(missing), SO_FALLBACK_HINT))
+            return out
+        out["valid"] = True
+        out["sections"] = sections
+        out["reason"] = ""
+        return out
+    except Exception:
+        return out   # 解析异常=保守回落（fail-safe 红线）
+
+
+def _so_rule_hits(rule, item):
+    """条目命中判定（批111）：规则是老板写的整句（顿号列举多个动作），
+    不能要求整句包含——按「、」「：」「（」切出动作关键词，任一关键词
+    在 item 中出现即命中（保守方向：宁多拦不漏拦）。tool_name 亦单独
+    参与比对（"system_manage" 这类英文工具名不是中文关键词的子串）。"""
+    item = str(item or "").strip()
+    for kw in re.split(r"[、：;；()（）\n]", rule):
+        kw = kw.strip()
+        if len(kw) >= 2 and kw in item:
+            return True
+    # 工具名直配：规则里若显式写了工具名（如 "adb_tap"），直接命中
+    first = item.split(" ", 1)[0].strip()
+    return bool(first) and first in rule
+
+
+def standing_orders_allow(item_text):
+    """「可以自己干」段判定（批111）：条目文本命中段内任一动作关键词
+    即免审批。文件无效/段缺失 → False（保守回落，凡事先问）。"""
+    so = load_standing_orders()
+    if not so["valid"]:
+        return False
+    return any(_so_rule_hits(rule, item_text)
+               for rule in so["sections"].get("可以自己干", []))
+
+
+def standing_orders_require_ask(item_text):
+    """「必须先问」段判定（HITL 门禁消费口，架构 L109 实现落点）：
+    命中任一动作关键词=需老板确认。文件无效 → True（保守回落：凡事先问）。"""
+    so = load_standing_orders()
+    if not so["valid"]:
+        return True
+    return any(_so_rule_hits(rule, item_text)
+               for rule in so["sections"].get("必须先问", []))
 
 
 def _db_path():

@@ -102,7 +102,40 @@ def _deny_high_risk(tool_name, args):
     """风险分级拍板门（第一期 P1-2）：risk_class=high 且无 confirmed
     凭据时发协作台请示卡（@老板 → 前端 HITL 卡片渲染）并返回待拍板
     文案。测试态（XIAOJU3_TEST_MODE=1）只返回文案不推卡（零副作用）。
-    返回 ⏸️ 前缀（非 ❌）——不算拒绝，不进防死循环熔断计数。"""
+    返回 ⏸️ 前缀（非 ❌）——不算拒绝，不进防死循环熔断计数。
+
+    [批111 架构 3.3b 接线] 门禁清单来源升级：先读 standing_orders.md
+    「必须先问」段——命中该段（如「动钱」「覆盖生产文件」）的高危工具
+    走 HITL 密码学两阶段（hitl_token 预留票据），其余高危工具维持协作台
+    请示卡（UI 拍板链）；standing_orders 无效 → 保守回落全走旧链（凡事先问）。"""
+    so_item = "%s %s" % (tool_name, _summarize_action(tool_name, args))
+    try:
+        import proactive
+        so = proactive.load_standing_orders()
+        so_valid = so.get("valid")
+        require_ask = proactive.standing_orders_require_ask(so_item)
+    except Exception:
+        so_valid, require_ask = False, True   # 读不到=保守回落
+    if so_valid and require_ask:
+        # 架构 6.4：高危物理熔断走 HITL 密码学票据（两阶段+非对称验签），
+        # 「用租约/请示卡代替票据」视为破坏熔断——预留即上锁不执行。
+        try:
+            import hitl_token  # noqa: F401  预留经 _hitl_manager() 单例消费
+            mgr = _hitl_manager()
+            sess = mgr.reserve(tool_name, args or {}, "console")
+            if sess is not None:
+                _HITL_PENDING[sess.nonce] = {"tool": tool_name,
+                                             "args": args or {},
+                                             "sess": sess}
+                return (
+                    "⏸️ 高危操作已按自主边界（standing_orders「必须先问」）"
+                    "挂起，等待老板在手机端确认：\n"
+                    "· 工具：%s\n· 摘要：%s\n"
+                    "· 挑战 nonce 已签发（10 分钟内有效，超时自动取消）\n"
+                    "· 确认后此任务自动继续；无需重发指令。"
+                    % (tool_name, _summarize_action(tool_name, args)))
+        except Exception as e:
+            print(f"⚠️ [hitl] 票据预留失败，回落协作台请示卡: {e}")
     if not os.environ.get("XIAOJU3_TEST_MODE"):
         try:
             import collab_hub
@@ -114,6 +147,21 @@ def _deny_high_risk(tool_name, args):
             print(f"⚠️ [risk_class] 请示卡推送失败: {e}")
     return (f"⏸️ 高危操作需老板拍板：{tool_name}。已在协作台发请示卡，"
             f"老板批准后请重发指令（或携带二次确认凭据 confirmed）。")
+
+
+# HITL 预留会话簿（批111）：nonce -> {tool, args, sess}——确认后由
+# dashboard /api/hitl/confirm → execute 续链（本次只建预留不执行）。
+_HITL_PENDING = {}
+_HITL_MGR = None
+
+
+def _hitl_manager():
+    """HITL 会话簿单例（pubkeys 走 agent_state/hitl_pubkeys.json）。"""
+    global _HITL_MGR
+    if _HITL_MGR is None:
+        import hitl_token
+        _HITL_MGR = hitl_token.HitlManager()
+    return _HITL_MGR
 
 # 权限门禁拒绝文案（统一口径：❌ 开头 + 原因 + 升级引导）
 _DENY_LV2 = ("❌ 安全拒绝：当前权限不足，该操作需要 Lv.2（普通用户）权限。"

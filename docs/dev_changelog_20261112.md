@@ -217,3 +217,19 @@ Hindsight recall **不遵守 `limit`**：请求 3 条，实际返回 45/58/68 �
 **上产实抓**（2026-11-13 01:4x）：2.5.3.23 批108 包 rc=0/19s，install_gate [PASS] 全机唯一，3 进程（26560/26692/36188），/api/status=2.5.3.23，生产 PYZ 八符号：akshare+stock_assistant 双 MISSING、faster_whisper/sounddevice/pandas/lxml/bs4/agent_state.lease_manager 全 IN。
 
 **ABCD 差距表**：见群战报（护城河目标条目由子代理从三文档 v1 全量提取，代码现状由包工头逐条实抓对照）。盘点完停，等老板拍板排期。
+
+## 批111 · Standing Orders 引擎侧 + HITL 密码学接线（2026-11-13 01:5x，zcode-包工头（免费）夜班）
+
+**P0-1 Standing Orders 引擎**（UI 6.5 按铁律一拆给秘书 UI 文档节后另批实施，本批只做引擎侧）：
+- 新建 agent_state/standing_orders.md（四段结构：可以自己干/必须先问/什么时候不打扰/什么算例外；「必须先问」段含工具名直配条款 system_manage/adb_tap/desktop_run_skill/restart_service）。
+- proactive.py 加读取器：_standing_orders_path（xiaoju3 锚）+ load_standing_orders（mtime 缓存失效——老板改完下一次判定立即生效不重启）+ _parse_standing_orders（四段缺任一=文件无效）+ 保守回落（缺失/解析异常/段落不全 → reason=「规则没读懂，先按最保守的来：凡事先问你」，绝不允许按全部自主运行）。
+- 判定口：_so_rule_hits（规则整句按「、：；」切动作关键词，任一≥2 字命中即中；工具名单独直配）+ standing_orders_allow（免审批）/ standing_orders_require_ask（HITL 门）。
+- 语义矩阵实测：删库/动钱/覆盖生产文件/卸载程序/改注册表/ADB 全 True；查天气 False；后台信息整理/传感器采样 allow True；文件破坏后 require_ask 恒 True、allow 恒 False。
+- 秘书 UI v5 落点口径采纳：页面不自己解析只消费引擎结果——load_standing_orders 返回 valid/sections/reason 即她的字段需求（条目列表+生效状态+是否回落），「原文行号」引擎侧后续按 UI 实施批补。
+
+**P0-2 HITL 密码学票据接 tools.py**（答辩不能演头号）：
+- tools._deny_high_risk 接线：standing_orders 有效且命中「必须先问」→ hitl_token.HitlManager.reserve 预留票据（上锁不执行）+ _HITL_PENDING 会话簿，返回挑战等待老板手机端确认；文件无效/未命中 → 维持协作台请示卡旧链（保守回落）；预留异常也回落旧链不阻断。
+- 红线锚：未确认预留 execute 必拒（确认权只认私钥签名，同意文本不是凭据）。
+- 秘书落点口径对齐：确认链后续走 dashboard /api/hitl/confirm→execute（下一批接线，预留会话簿本批已建）。
+
+**证据**：新锚 tests/test_standing_orders.py 7 passed（四段解析/缺失回落/段落不全回落/mtime 即时生效/HITL 预留/回落旧卡/未确认不可执行）；定向回归 proactive+tools+hitl 169 passed；全仓回归后台跑（结果补记）。备份 proactive.py/tools.py.bak-20261113-015753。
