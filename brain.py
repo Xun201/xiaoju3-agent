@@ -2059,6 +2059,55 @@ def _hindsight_rag_enabled():
         in ("1", "true", "on")
 
 
+_FACT_META_SPLIT = " | When:"
+
+
+def _fact_key(text):
+    """事实级归一化键（批106-R3）：按「 | 」字段解析，丢弃元数据字段
+    （When:/Involving:/裸日期），余下字段拼成正文，再剥「标签：」前缀。
+
+    真实数据两种形态都覆盖（验收集 idx10/11/19 实锤竖线形后才补）：
+    - 冒号形：「项目状态变化：正文 | When: ... | Involving: x | 正文」
+    - 竖线形：「项目状态变化 | When: 2026-10-27 | Involving: x | 正文」
+      （正文在尾字段——只切 When: 前段会把正文一起切掉，第一版漏判根因）
+    同一条事实换 fact_type 标签重复入库（5 变体同正文同日期）→ 键一致。
+    """
+    t = str(text or "")
+    parts = [p.strip() for p in t.split(" | ")]
+    body = []
+    for p in parts:
+        if not p:
+            continue
+        low = p.lower()
+        if low.startswith("when:") or low.startswith("involving:"):
+            continue
+        if re.match(r"^\d{4}-\d{2}-\d{2}", p):
+            continue
+        body.append(p)
+    # 竖线形：首段是裸短标签（无冒号、≤12 字）→ 剥掉，只留正文段
+    if len(body) > 1 and "：" not in body[0] and len(body[0]) <= 12:
+        body = body[1:]
+    key = " ".join(body)
+    if "：" in key:
+        head, rest = key.split("：", 1)
+        if len(head) <= 12:
+            key = rest   # 短标签前缀剥掉（长句子的冒号不动）
+    return " ".join(key.split())
+
+
+def _fact_dedupe(texts):
+    """按 _fact_key 保序去重：同事实只保留首个（= semantic 最高分变体）。"""
+    seen = set()
+    out = []
+    for t in texts or []:
+        k = _fact_key(t)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(t)
+    return out
+
+
 def _semantic_rerank_texts(items, limit):
     """服务端排序不可信时的本地重排（批106-R2，2026-11-12 秘书三方实验定案）。
 
@@ -2082,7 +2131,7 @@ def _semantic_rerank_texts(items, limit):
         t = str(r.get("text") or "").strip()
         if t:
             out.append(t)
-        if len(out) >= limit:
+        if limit is not None and len(out) >= limit:
             break
     return out
 
@@ -2127,8 +2176,11 @@ def _hindsight_recall(query, limit=3):
             return []
         items = (resp.json() or {}).get("results") or []
         # 批106-R2：服务端排序不可信（双死臂）+ 不遵守 limit——本地按
-        # scores.semantic 重排后截 limit（_semantic_rerank_texts docstring 有案）。
-        return _semantic_rerank_texts(items, limit)
+        # scores.semantic 重排；批106-R3：截 limit 前按事实归一化去重
+        # （同 fact_type 标签变体重复入库只算一件事，防 3 条预算被同事实
+        # 副本占满）。语义见 _semantic_rerank_texts/_fact_dedupe docstring。
+        ranked = _semantic_rerank_texts(items, None)
+        return _fact_dedupe(ranked)[:limit]
     except Exception:
         with _HINDSIGHT_LOCK:
             _hindsight_health_until = now + 300
