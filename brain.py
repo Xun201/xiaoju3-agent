@@ -2059,6 +2059,34 @@ def _hindsight_rag_enabled():
         in ("1", "true", "on")
 
 
+def _semantic_rerank_texts(items, limit):
+    """服务端排序不可信时的本地重排（批106-R2，2026-11-12 秘书三方实验定案）。
+
+    实锤：Hindsight recall 的 bm25 臂全 None、cross_encoder 臂全 0.0
+    （双死臂），final 挤在恒定 activation/recency 值附近——按返回顺序截
+    前 3 命中仅 15%，按 scores.semantic 降序重排 85%。且服务端**不遵守
+    limit**（请求 3 返回 45 条），本地截断是唯一可靠口径。
+
+    规则：scores.semantic 降序；缺分/非数值的条目排最后（稳定排序，不
+    打乱同分段原有相对顺序）；返回去空后的前 limit 条 [text]。
+    """
+    def _key(r):
+        s = (r.get("scores") or {}).get("semantic")
+        try:
+            return (0, -float(s))
+        except (TypeError, ValueError):
+            return (1, 0)
+    ordered = sorted(items or [], key=_key)   # 稳定：Python sort 保序
+    out = []
+    for r in ordered:
+        t = str(r.get("text") or "").strip()
+        if t:
+            out.append(t)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _hindsight_recall(query, limit=3):
     """查 Hindsight 工程记忆：返回 [text]（强相关条目，已过质量地板）。
 
@@ -2098,12 +2126,9 @@ def _hindsight_recall(query, limit=3):
                 _hindsight_health_until = now + 300
             return []
         items = (resp.json() or {}).get("results") or []
-        texts = []
-        for r in items:
-            t = (r.get("text") or "").strip()
-            if t:
-                texts.append(t)
-        return texts
+        # 批106-R2：服务端排序不可信（双死臂）+ 不遵守 limit——本地按
+        # scores.semantic 重排后截 limit（_semantic_rerank_texts docstring 有案）。
+        return _semantic_rerank_texts(items, limit)
     except Exception:
         with _HINDSIGHT_LOCK:
             _hindsight_health_until = now + 300

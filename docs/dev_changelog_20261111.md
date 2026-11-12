@@ -259,3 +259,14 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 - **实测证据**：27+11 离线锚绿；PYZ 验包 install_selfcheck/install_gate 在包；剥 PATH+陌生 cwd 跑冻结 exe 出完整中文报告 exit 码正确；clean-sim 还抓到自排除 bug（体检进程把自己计成运行实例会假报多开）当场修+补锚。
 - **诚实边界（未验证）**：真·干净虚拟机未做（秘书口径近似：剥 PATH/陌生 cwd/无仓库文件）；装机完成页复选的真机点击待 2.5.3.23 上产后老板验；Hindsight 召回 20/20 命中（改写提问口径）但开关未开，等老板人工复核命中质量。
 - **回滚**：desktop_launcher/xiaoju3_dashboard/xiaoju3.iss/xiaoju3.py .bak-20261112 备份在仓库根；版本位回 2.5.3.22 即回批100 形态。
+
+**批106 复验（2026-11-12 13:0x，秘书）**：①**PASS**——干净环境（PATH 收窄到 System32+Windows，`where python` 为空；cwd=`F:\Temp\clean_probe_20261112`）跑装机版 `xiaoju3.exe --install-check`：exit=0、报告落 `F:\XUNandxiaoju3\xiaoju3_data\install_selfcheck.txt`（mtime 13:04:27→13:04:56）、无窗口拉起（进程 4304 为探测前已存在的生产控制台）；拦截点在 `desktop_launcher.py` L1337-1341，**在 GUI/webview 初始化之前** `sys.exit(install_selfcheck.main())`，设计正确。②**PASS**——`install_selfcheck.bat/.ps1` 已从仓库删除、`xiaoju3.iss` 中 `install_selfcheck` 命中 0、`tests/test_install_selfcheck.py` 含断链锚。③待补充（真 VM 不可得，近似口径已声明）。④**FAIL（开关不得打开）**——独立重放证据文件 3 条：目标记忆在返回列表排第 **13 / 26 / 17**，top1 全部无关；**自报 20 条里 top1 与目标一致 0/20**，却标 `hit=True`。生产注入 `_inject_hindsight_block` 只取前 3 条（brain.py L2206 `[:3]`），故真实注入级命中率抽验 **0/3**，不是 100%。另实锤：Hindsight recall **不遵守 limit**（请求 limit=3 实际返回 45 条），本地 `[:3]` 截断兜住了上下文，但判据必须按 top-3 重算。impact 门槛：Hindsight 记忆 schema 无 impact 字段（我的门槛假设不成立，认错），不作为判定依据。
+
+## 批106-R2（2026-11-12 13:2x）Hindsight 注入排序修复（semantic 本地重排）
+
+- **背景**：秘书三方实验定案——候选池对、服务端排序坏（bm25 全 None / cross_encoder 全 0.0 双死臂，final 挤在恒定值）；按返回顺序截 3 仅 15% 命中，按 scores.semantic 本地重排 85%。
+- **落法**：brain.py 新增 _semantic_rerank_texts（semantic 降序、缺分排最后、稳定排序），_hindsight_recall 返回前重排截 limit——parallel 链同走此函数，单点修复双链；tests/test_hindsight_rerank.py 6 锚（含假服务器 60 条乱序→只返 3 条=semantic top3，把「API 不遵守 limit 必须本地截断」钉进锚）。
+- **验收集**（与调参集分离，错位抽样 20 条零重叠、全新改写提问）：**17/20 = 85% ≥ 70% 门槛**，证据 .scratch/recall_validation_results.json。
+- **插曲两条如实记**：①我判据初版错（判全列表而非 top-3），自报 20/20 虚高，秘书重放抓出，已记 user_correction 并按真实口径重跑；②改 iss 时剥掉 UTF-8 BOM，既有锚⑦/B3 双保险逮住，已补回（字节级验证 BOM+纯 CRLF）。
+- **上线**：2.5.3.23 终版静默上产，/api/status=2.5.3.23，install_gate [PASS] 全机唯一。XIAOJU3_HINDSIGHT_RAG 仍关——等秘书按验收集独立复验+老板拍板再开。
+- **回滚**：brain.py.bak-20261112；重排逻辑在开关关闭时零执行，回退零风险。
