@@ -154,7 +154,13 @@ class IntentTableMetaTest(unittest.TestCase):
             for key in ("name", "patterns", "extractor", "handler_name"):
                 self.assertIn(key, entry, msg=entry.get("name"))
             self.assertTrue(callable(entry["extractor"]))
-            self.assertGreater(len(entry["patterns"]), 0)
+            # 批108 挂起豁免：选股意图 patterns 清空是老板拍板行为（结构
+            # 仍在、只停匹配）——空 patterns 仅允许挂起条目
+            if entry["name"] == "stock_screen":
+                self.assertEqual(entry["patterns"], [],
+                                 msg="挂起条目 patterns 必须为空（防回流）")
+            else:
+                self.assertGreater(len(entry["patterns"]), 0)
             self.assertIn(":", entry["handler_name"])
             for pattern in entry["patterns"]:
                 re.compile(pattern)  # 全部可编译

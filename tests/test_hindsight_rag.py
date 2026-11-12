@@ -57,8 +57,13 @@ class HindsightRecallTests(unittest.TestCase):
         brain._hindsight_health_until = self._orig
 
     def test_normal_recall_filters_and_passes_floor(self):
-        m = _mk_resp([{"text": "S1-1 TTL 落地"}, {"text": "  "},
-                      {"text": "并发拍板"}])
+        # 批106-R5 相对门槛后，mock 条目须带 scores.semantic（缺分=进不了
+        # 门槛宁少勿凑）——本锚语义不变：TTL 落地/并发拍板过门槛，空白被滤
+        m = _mk_resp([
+            {"text": "S1-1 TTL 落地", "scores": {"semantic": 0.82}},
+            {"text": "  ", "scores": {"semantic": 0.80}},
+            {"text": "并发拍板", "scores": {"semantic": 0.75}},
+        ])
         with mock.patch.object(brain.requests, "post", return_value=m) as mp:
             r = brain._hindsight_recall("TTL")
         self.assertEqual(r, ["S1-1 TTL 落地", "并发拍板"])
@@ -66,6 +71,17 @@ class HindsightRecallTests(unittest.TestCase):
         body = mp.call_args.kwargs["json"]
         self.assertEqual(body["min_scores"], {"semantic": 0.35})
         self.assertEqual(body["limit"], 3)
+
+    def test_relative_floor_drops_laggards(self):
+        """批106-R5 门槛锚：池底凑数项（semantic < 头名×0.85）必须被拒。"""
+        m = _mk_resp([
+            {"text": "头名事实", "scores": {"semantic": 0.66}},
+            {"text": "凑数噪声", "scores": {"semantic": 0.55}},
+        ])
+        with mock.patch.object(brain.requests, "post", return_value=m):
+            r = brain._hindsight_recall("头名")
+        self.assertEqual(r, ["头名事实"],
+                         msg="0.55 < max(0.66×0.85, 0.5)=0.561，凑数项必须出局")
 
     def test_timeout_sets_health_cache(self):
         with mock.patch.object(brain.requests, "post",
@@ -100,7 +116,8 @@ class HindsightInjectTests(unittest.TestCase):
         brain._hindsight_health_until = 0.0
 
     def test_inject_shape_and_fence(self):
-        m = _mk_resp([{"text": "坑库 #41 静态服务器 404"}])
+        m = _mk_resp([{"text": "坑库 #41 静态服务器 404",
+                       "scores": {"semantic": 0.80}}])
         with mock.patch.object(brain.requests, "post", return_value=m):
             msgs = [{"role": "system", "content": "置顶"},
                     {"role": "user", "content": "烟雾测试"}]
@@ -125,8 +142,8 @@ class HindsightInjectTests(unittest.TestCase):
         self.assertEqual(len(msgs), n, "重复注入必须零副作用")
 
     def test_dedupe_against_existing_system(self):
-        m = _mk_resp([{"text": "置顶"},   # 与既有 system 撞车（前 60 字）
-                      {"text": "不撞车的条目"}])
+        m = _mk_resp([{"text": "置顶", "scores": {"semantic": 0.80}},
+                      {"text": "不撞车的条目", "scores": {"semantic": 0.72}}])
         with mock.patch.object(brain.requests, "post", return_value=m):
             msgs = [{"role": "system", "content": "置顶"},
                     {"role": "user", "content": "q"}]
