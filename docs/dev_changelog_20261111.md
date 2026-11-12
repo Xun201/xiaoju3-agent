@@ -270,3 +270,12 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 - **插曲两条如实记**：①我判据初版错（判全列表而非 top-3），自报 20/20 虚高，秘书重放抓出，已记 user_correction 并按真实口径重跑；②改 iss 时剥掉 UTF-8 BOM，既有锚⑦/B3 双保险逮住，已补回（字节级验证 BOM+纯 CRLF）。
 - **上线**：2.5.3.23 终版静默上产，/api/status=2.5.3.23，install_gate [PASS] 全机唯一。XIAOJU3_HINDSIGHT_RAG 仍关——等秘书按验收集独立复验+老板拍板再开。
 - **回滚**：brain.py.bak-20261112；重排逻辑在开关关闭时零执行，回退零风险。
+
+## 批106-R3（2026-11-12 13:5x）注入端事实级去重（秘书复验拍板的开关前置件）
+
+- **背景**：秘书复验 ④ PASS 且指出 17/20 的 3 条"未中"全是同事实 5 标签变体（事实级实为 20/20）——但注入 top-3 会被同事实副本占满，开启开关前必须去重。
+- **落法**：brain.py `_fact_key`（按「 | 」字段解析：丢 When:/Involving:/裸日期字段，剥 ≤12 字裸短标签与冒号短标签）+ `_fact_dedupe`（保序去重，同事实留 semantic 最高分变体）；`_hindsight_recall` 重排后去重再截 limit。锚增至 11 条（新增竖线形变体锚 test_pipe_form_variants_dedup_to_one）。
+- **两版踩坑如实记**：第一版只剥冒号形标签→竖线形（真实数据大量存在）漏判；第二版切「 | When:」前段→把尾字段正文一起切掉。第三版字段解析才对——教训：数据形态先实抓再写归一化。
+- **验证**：锚 11 绿；验收集事实级 20/20 = 100%（.scratch/recall_validation_results.json，brain._fact_key 同款口径零漂移）；全仓 4077 passed / 0 failed；2.5.3.23 终版上产 install_gate [PASS]。
+- **状态**：去重已进生产包（开关关时不执行，零风险）；XIAOJU3_HINDSIGHT_RAG 仍关，等秘书抓活链路注入+老板拍板。
+- **回滚**：brain.py.bak-20261112-R2。
