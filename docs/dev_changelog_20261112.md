@@ -233,3 +233,5 @@ Hindsight recall **不遵守 `limit`**：请求 3 条，实际返回 45/58/68 �
 - 秘书落点口径对齐：确认链后续走 dashboard /api/hitl/confirm→execute（下一批接线，预留会话簿本批已建）。
 
 **证据**：新锚 tests/test_standing_orders.py 7 passed（四段解析/缺失回落/段落不全回落/mtime 即时生效/HITL 预留/回落旧卡/未确认不可执行）；定向回归 proactive+tools+hitl 169 passed；全仓回归后台跑（结果补记）。备份 proactive.py/tools.py.bak-20261113-015753。
+
+**批110-续2 全仓终态**：4071 passed / 41 skipped / 0 failed / exit 0（202s）。CRLF 根治=.gitattributes（LF 入库）；HITL 测试改差量断言。批111 两条 P0 全落地。
