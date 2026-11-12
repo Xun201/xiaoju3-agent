@@ -2477,6 +2477,11 @@ def console_cloud_chat(message, history=None, on_event=None):
     if lite:
         user_content = f"[小脑速记] {lite}；主人说：{user_content}"
     msgs = msgs + [{"role": "user", "content": user_content}]
+    # 批106-R4 接线（秘书点火实抓：控制台闲聊快路原本绕过注入链）。
+    # 必须在 user 消息入列【之后】调用——_inject_hindsight_block 取末条
+    # 用户消息当召回 query，放在入列前会拿到空 query 静默跳过（实锤：
+    # 第一版放在上面，生产 chat 冒烟回复仍称无记忆）。
+    brain._inject_hindsight_block(msgs)
     headers = {"Authorization": f"Bearer {key}",
                "Content-Type": "application/json"}
     chunks = []

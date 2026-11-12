@@ -2304,7 +2304,7 @@ def _inject_hindsight_block(messages):
                         _SUMMARY_PREFIX)):
                 insert_at = 2
             messages.insert(insert_at, block)
-        print(f"🧠 [Hindsight] 工程记忆注入 {len(lines)} 条")
+        print("[Hindsight] 工程记忆注入 %d 条" % len(lines))  # 纯 ASCII：GBK stdout 下 emoji 会静默丢证据
     except Exception:
         pass   # 记忆注入永不阻断对话
 

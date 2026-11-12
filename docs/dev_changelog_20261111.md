@@ -279,3 +279,11 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 - **验证**：锚 11 绿；验收集事实级 20/20 = 100%（.scratch/recall_validation_results.json，brain._fact_key 同款口径零漂移）；全仓 4077 passed / 0 failed；2.5.3.23 终版上产 install_gate [PASS]。
 - **状态**：去重已进生产包（开关关时不执行，零风险）；XIAOJU3_HINDSIGHT_RAG 仍关，等秘书抓活链路注入+老板拍板。
 - **回滚**：brain.py.bak-20261112-R2。
+
+## 批106-R4（2026-11-12 14:5x）控制台快路接通 Hindsight 注入链（点火最后一块）
+
+- **背景**：秘书生产实抓实锤——开关开了但控制台闲聊走 console_cloud_chat 云端快路绕过 brain.smart_ask，注入链一次没跑；brain.py 注入日志带 emoji 在 GBK stdout 下静默丢证据。
+- **落法**：①console_cloud_chat 组装 msgs 后调 brain._inject_hindsight_block(msgs)（自带开关判断，单点两路生效）②注入日志改纯 ASCII [Hindsight] 前缀③锚 5 条（接线位置双保险/功能双态/幂等/GBK 可编码）。
+- **第二版踩坑如实记**：首版把注入调用插在 user 消息入列之前——_inject_hindsight_block 取末条用户消息当 query，拿到空串静默 return，生产冒烟仍回复无记忆。排查路径：psutil 读运行进程 env（开关已生效）→ CArchive 验包（符号在）→ 日志零命中 → 定位调用点位置。教训：静默 return 的函数，调用点位置也是行为的一部分。
+- **生产实测**：POST /api/chat 问「历史污染根治哪天记的」→ 云端回复直接给出 2026-10-27（来自注入块）；dashboard_live 日志出现 [Hindsight] 工程记忆注入 3 条；install_gate [PASS]。
+- **回滚**：main.py.bak-20261112-rag；生产 .env.bak-20261112-hindsight-on。
