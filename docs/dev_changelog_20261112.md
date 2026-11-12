@@ -209,3 +209,11 @@ Hindsight recall **不遵守 `limit`**：请求 3 条，实际返回 45/58/68 �
 **老板拍板三项**：①语音维持 edge-tts 晓晓，B 方案（本地开源 TTS）放弃——包体积代价过大（模型 2-4GB vs 安装包 165MB），语音非重点；后续重心转主体软件与各系统软件。**永久禁止克隆老板音色——老板隐私红线，任何 AI 不得提议或实施。**②ABCD 四方向全要。③大盘点主题=三大结构文档（架构/功能/UI 重制版 v1，交付中心/汇报资料/）的目标=三大护城河。
 
 **批110 上产实抓**（2026-11-13 01:4x）：2.5.3.23（批108 产物 165,476,963 B）停生产→/VERYSILENT /DIR=F:\XUNandxiaoju3 rc=0/19s→install_gate --check --expect 2.5.3.23 [PASS] 全机唯一→任务计划拉起 3 进程（PID 26560/26692/36188）→/api/status version=2.5.3.23→生产 PYZ 实抓八符号：akshare=MISSING/stock_assistant=MISSING（批108 挂起双 MISSING 达标）+faster_whisper/sounddevice/pandas/lxml/bs4/agent_state.lease_manager 全 IN。事件库 deploy 条目同录。
+
+## 批110 续 · ABCD 大盘点完成（2026-11-13 01:5x，zcode-包工头（免费））
+
+**语音漏点一结论**：B 方案正式关门（TTS 子代理三路查证：①<500MB 模型最接近真人者 Kokoro int8 140MB，但无证据超过 edge-tts premium 音色；②免费云无更优非按量选项，gTTS 更差、百度/讯飞/阿里全是额度型转收费；③按需下载只是物流手段不改变音质上限）。唯一相邻发现（另一目标非"更像真人"）：按需下载 Kokoro int8 做「断网本地兜底+联网走 edge-tts」双模引擎可消灭断供风险（edge-tts 2026 年已 3 次 403 断供实锤），是否做取决于老板要"更像真人"（关门）还是"更稳"（有路），待拍板。
+
+**上产实抓**（2026-11-13 01:4x）：2.5.3.23 批108 包 rc=0/19s，install_gate [PASS] 全机唯一，3 进程（26560/26692/36188），/api/status=2.5.3.23，生产 PYZ 八符号：akshare+stock_assistant 双 MISSING、faster_whisper/sounddevice/pandas/lxml/bs4/agent_state.lease_manager 全 IN。
+
+**ABCD 差距表**：见群战报（护城河目标条目由子代理从三文档 v1 全量提取，代码现状由包工头逐条实抓对照）。盘点完停，等老板拍板排期。
