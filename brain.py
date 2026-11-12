@@ -2108,6 +2108,25 @@ def _fact_dedupe(texts):
     return out
 
 
+def _relative_floor(items):
+    """相对门槛（批106-R5，秘书点火复验 P1 定案）：注入是上限不是配额——
+    semantic ≥ max(头名×0.85, 绝对地板 0.5) 才收，宁少勿凑。
+    实锤：去重腾出的名额被池底 0.55~0.56 的无关项凑数（头名 0.66），
+    模型拿噪声当素材答错日期。返回 (cutoff, 头名 semantic)。无有效分数
+    时返回 (0.5, None)——沿用绝对地板。"""
+    scores = []
+    for r in items or []:
+        s = (r.get("scores") or {}).get("semantic")
+        try:
+            scores.append(float(s))
+        except (TypeError, ValueError):
+            continue
+    if not scores:
+        return 0.5, None
+    top = max(scores)
+    return max(top * 0.85, 0.5), top
+
+
 def _semantic_rerank_texts(items, limit):
     """服务端排序不可信时的本地重排（批106-R2，2026-11-12 秘书三方实验定案）。
 
@@ -2176,10 +2195,18 @@ def _hindsight_recall(query, limit=3):
             return []
         items = (resp.json() or {}).get("results") or []
         # 批106-R2：服务端排序不可信（双死臂）+ 不遵守 limit——本地按
-        # scores.semantic 重排；批106-R3：截 limit 前按事实归一化去重
-        # （同 fact_type 标签变体重复入库只算一件事，防 3 条预算被同事实
-        # 副本占满）。语义见 _semantic_rerank_texts/_fact_dedupe docstring。
-        ranked = _semantic_rerank_texts(items, None)
+        # scores.semantic 重排；批106-R3：截 limit 前按事实归一化去重；
+        # 批106-R5：相对门槛宁少勿凑——先按 cutoff 筛掉陪跑项再重排去重。
+        cutoff, _top = _relative_floor(items)
+
+        def _above(r):
+            s = (r.get("scores") or {}).get("semantic")
+            try:
+                return float(s) >= cutoff
+            except (TypeError, ValueError):
+                return False   # 缺分=进不了门槛，宁少勿凑
+
+        ranked = _semantic_rerank_texts([r for r in items if _above(r)], None)
         return _fact_dedupe(ranked)[:limit]
     except Exception:
         with _HINDSIGHT_LOCK:

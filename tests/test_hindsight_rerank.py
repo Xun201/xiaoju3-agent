@@ -92,11 +92,16 @@ class TestFactDedupe(unittest.TestCase):
         def mk(tag, sem):
             return {"text": "%s：历史污染根治 | When: 2026-10-27" % tag,
                     "scores": {"semantic": sem}}
-        items = [mk("关键决策", 0.9), mk("环境事实", 0.8), mk("工程规矩", 0.7),
+        items = [mk("关键决策", 0.9), mk("环境事实", 0.85), mk("工程规矩", 0.80),
                  {"text": "另一个独立事实 | When: 2026-11-01",
-                  "scores": {"semantic": 0.6}},
+                  "scores": {"semantic": 0.76}},   # ≥0.9*0.85=0.765，可入席
                  {"text": "第三个独立事实 | When: 2026-11-02",
-                  "scores": {"semantic": 0.5}}]
+                  "scores": {"semantic": 0.5}}]    # 陪跑项，被相对门槛拦下
+        # 注：mk() 三条是同事实变体——同分带下天花板挤不进时，靠不同事实补位
+        items[1] = {"text": "部署竞速坑三现：部署后必验 md5+插件清单 | When: 2026-10-25",
+                    "scores": {"semantic": 0.85}}
+        items[2] = {"text": "ui_pref.json 移出 SOUL_CORE 归 NOT_SOUL | When: 2026-10-16",
+                    "scores": {"semantic": 0.80}}
         with mock.patch.object(brain.requests, "post",
                                return_value=_fake_resp({"results": items})):
             with mock.patch.object(brain, "_hindsight_rag_enabled",
@@ -105,6 +110,52 @@ class TestFactDedupe(unittest.TestCase):
         self.assertEqual(len(out), 3)                      # 满预算
         self.assertEqual(len({brain._fact_key(t) for t in out}), 3)  # 3 件不同事实
         self.assertNotIn("环境事实", "".join(out))         # 同事实变体不二次出现
+
+
+class TestRelativeFloor(unittest.TestCase):
+    """批106-R5：注入是上限不是配额——相对门槛宁少勿凑（秘书点火 P1 三锚）。"""
+
+    def _recall(self, items):
+        with mock.patch.object(brain.requests, "post",
+                               return_value=_fake_resp({"results": items})):
+            with mock.patch.object(brain, "_hindsight_rag_enabled",
+                                   return_value=True):
+                return brain._hindsight_recall("q", limit=3)
+
+    def test_head_066_runners_055_inject_only_one(self):
+        """锚①：头名 0.66、陪跑 0.55 → 只注入 1 条（0.55 < 0.66*0.85=0.561）。"""
+        items = [{"text": "正确事实 | When: 2026-10-13", "scores": {"semantic": 0.66}},
+                 {"text": "无关凑数A | When: 2026-11-10", "scores": {"semantic": 0.55}},
+                 {"text": "无关凑数B | When: 2026-10-25", "scores": {"semantic": 0.55}}]
+        self.assertEqual(len(self._recall(items)), 1)
+        self.assertTrue(self._recall(items)[0].startswith("正确事实"))
+
+    def test_all_above_06_injects_three(self):
+        """锚②：三条都 0.60+ → 注满 3 条。"""
+        items = [{"text": "事实%d | When: 2026-11-%02d" % (i, i + 1),
+                  "scores": {"semantic": 0.60 + i * 0.05}} for i in range(3)]
+        self.assertEqual(len(self._recall(items)), 3)
+
+    def test_dedupe_shortfall_does_not_backfill(self):
+        """锚③：去重后不足 3 条时用同事实变体补位也不许拉无关项凑数。"""
+        items = [{"text": "项目状态变化：同一件事 | When: 2026-10-27",
+                  "scores": {"semantic": 0.9}},
+                 {"text": "环境事实：同一件事 | When: 2026-10-27",
+                  "scores": {"semantic": 0.85}},
+                 {"text": "工程规矩：同一件事 | When: 2026-10-27",
+                  "scores": {"semantic": 0.80}},
+                 {"text": "无关陪跑 | When: 2026-11-01",
+                  "scores": {"semantic": 0.60}}]   # 0.60 < 0.9*0.85=0.765
+        out = self._recall(items)
+        self.assertEqual(len(out), 1)   # 三变体并成 1 条，陪跑进不来
+        self.assertIn("同一件事", out[0])
+
+    def test_floor_never_below_absolute(self):
+        """相对门槛有 0.5 绝对地板：头名 0.5 时 cutoff=0.5 而非 0.425。"""
+        self.assertEqual(brain._relative_floor(
+            [{"scores": {"semantic": 0.5}}])[0], 0.5)
+        cutoff, top = brain._relative_floor([])
+        self.assertEqual((cutoff, top), (0.5, None))
 
 
 class TestRecallEndpointRerank(unittest.TestCase):
