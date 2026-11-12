@@ -1,4 +1,4 @@
-﻿; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
+; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
 ; 铁律：
 ;   用户数据目录（xiaoju3_data / agent_state）由程序首启生成、绝不整体打包；
 ;   唯一例外=#373 隧道三件套随包分发：中继信任锚 relay_cert.pem（纯公钥
@@ -37,6 +37,8 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Source: "dist\xiaoju3\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: ".env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "QUICKSTART.md"; DestDir: "{app}"; Flags: ignoreversion
+; 批105 产品化 P0：安装完成页「体检」复选的执行体（门禁结论翻成人话）
+Source: "xiaoju3_data\install_selfcheck.bat"; DestDir: "{app}\xiaoju3_data"; Flags: ignoreversion
 ; #373 机箱原则：隧道三件套随包分发——信任锚公钥证书落 xiaoju3_data/relay/
 ;   （tunnel_client.resolve_cafile_path 三级解析缺省命中）；secret 不随包、
 ;   identity 首启自动生成（relay_crypto.load_or_create_identity）
@@ -55,6 +57,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\xiaoju3.exe"; Description: "立即启动小橘3号"; Flags: nowait postinstall skipifsilent
+Filename: "{cmd}"; Parameters: "/C ""{app}\xiaoju3_data\install_selfcheck.bat"""; Description: "生成安装体检报告（门禁结论，翻成人话）"; Flags: postinstall skipifsilent runhidden
 
 [Dirs]
 Name: "{app}\xiaoju3_data"
