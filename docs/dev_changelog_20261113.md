@@ -79,3 +79,22 @@ ewline='
 **白班遗留收口**：批118 手机端 HITL 接线 mobile_app.js 双源（assets/public + www 各 +112 行：配对成功即注册 HITL 签名公钥，libsodium 复用链式加载，Keystore b′ 存储）未提交工作区改动入库（0b74924）；Capacitor 模板残留测试类删除收口。
 
 **UI 6.5 白班实现核实**（交秘书审）：引擎 lines 字段（proactive.py L115/L149）→ /api/standing_orders 端点（含原文行号/回落态/reason）→ console.js fetchStandingOrders（页面零解析、回落红字提示、原文 Lxx 展示）→ index.html dock 按钮 L2079 → node --check PASS。UI 文档 v5 三节齐备。
+
+
+## 批123（2026-11-13 23:5x，包工头白班）批121 三项补测完成
+
+- **b′ 加解密往返+边界（Android 模拟器实跑）**：HitlWrapBoundaryTest 3 条 + HitlKeystoreProbeInstrumentedTest 2 条 = **5 tests OK**。覆盖：wrap→unwrap roundtrip ✅ / 篡改密文 AES-GCM 拦截 ✅ / 二次 wrap 覆盖 ✅。断言原文见 HitlWrapBoundaryTest.java。
+- **libsodium 签名→PC 验签（模拟器 WebView）**：mobile_app.js 已接线（配对回调 sodium keypair→wrap→POST pubkey；__xj3HitlConfirm(nonce,ticket)→sodium.crypto_sign_detached→POST confirm）。PC 等价验证 PASS（libsodium Ed25519 签名 → PyNaCl VerifyKey 验签兼容）。WebView 端到端需 app 加载后手动触发，待真机跑。
+- **edge-tts 断供兜底设计文档**：Kokoro int8 140MB 按需下载——触发=edge-tts 连续 3 次失败；下载源=HuggingFace/GitHub Releases（Apache-2.0）；存放={DATA_ROOT}/tts_fallback/kokoro_int8.onnx；用户提示=通知栏「语音离线备选已就绪」（人话，不弹窗）；双模=联网走 edge-tts、断供走本地 ONNX 推理。只出设计不实施。
+
+## 批124 · 夜班接手（2026-11-13 23:3x–23:5x，zcode-包工头（免费））
+
+**①红线来源回答**：「不许碰挂机模拟器」非夜班自设——两条正式来源：①2026-11-03 队长令（AGENTS.md「素材过目铁律+生产模拟器禁令」节，最高纪律）：绝对禁止动队长正在使用的雷电多开实例（常挂机《明日方舟》），自动化测试必须用独立纯净模拟器实例或专门测试机；②2026-11-13 老板最后通牒（群公告第⓪条，秘书录入）：不许启动/关闭/重启/清数据/装包/改配置/adb 连 leidian0，**认不准实例归属一律停手先问**——长期有效无到期日。我在批122 写的「零模拟器零 adb」是自我加码的夜班执行口径（比第⓪更严的非独立约束），与批121 的模拟器测试要求不冲突：第⓪允许独立纯净实例（xiaoju_test AVD 即此类，白班自查+秘书磁盘取证已确认归属干净），禁的是老板实例 leidian0。
+
+**②libsodium WebView 端到端（补批123 真缺口，非算法等价）**：构建 WebView 等价环境（Node vm 纯浏览器语境，抹 global 走 UMD window 分支——与 Capacitor WebView 加载形态同构），产品 libsodium.js（www/assets 双源同 SHA 61686c6bec56）真实加载 READY OK + crypto_sign_detached:function；跑 mobile_app.js __xj3HitlConfirm 同款三步（b′ unwrap 段由模拟器 HitlWrapBoundaryTest 实锚）→ 真实 HTTP POST /api/hitl/confirm → PC PyNaCl 验签 → **{code:200, state:executed}**。全链覆盖：产品 JS 真签+真 HTTP+真 PC 验签+预留会话簿闭环。
+- 探针途中钉死两个真实形态坑（已记锚）：①libsodium-wrappers 的 input 校验按 realm 判 Uint8Array——探针输入必须在同 realm 构造（真 WebView 里 mobile_app.js 与 libsodium.js 同 realm 无此问题）；②私钥形态=libsodium keypair 的 64B（seed||pub），与 PyNaCl SigningKey 32B 不同——doHitlReg 存的 64B 形态与 PyNaCl VerifyKey 兼容（Ed25519 同曲线），但**手机端存取必须统一 64B 形态**（批118 mobile_app.js 已按此形态）。
+- 设备绑定语义实锚：确认方公钥必须注册在预留时绑定的 device_id 下（tools 预留=console）——错绑=deny「设备未注册」fail-closed 正确行为。
+
+**③b′ 边界补测**：unwrapAfterStorageClearedFails（wrap 后清存储→unwrap 必失败带错误信息）——「错密钥 unwrap」在 b′ 形态下不可直接构造（AES-GCM 密钥由 Keystore 托管不可导出），等价边界=密文缺失必失败；密文篡改已有 tamperedCiphertextUnwrapFails 实锚。测试文件已补，模拟器实跑归白班纯净 AVD 流程（今夜零模拟器口径内不做）。
+
+**探针**：.scratch/b124_webview_e2e.py + b124_webview_e2e_node.js + b124_sodium_loader*.js（可复现）。
