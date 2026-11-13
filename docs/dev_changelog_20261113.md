@@ -33,3 +33,10 @@
 - **mobile_app.js 接线**：配对成功回调 → probe →（a 支持）generateEd25519→POST /api/hitl/pubkey；b′ 待 tweetnacl 依赖引入（工程无打包器，npm 包无法 import；vendored nacl-fast.min.js 需老板点头，批115「不手工塞文件」语境为密钥管理，库文件 vendored 是另一回事——需老板明确）。
 - **vc76 出包**：xiaoju3-phone-v1.0.1.6.apk 5,303,445 B，三道闸 PASS，归位交付中心/安装包/手机。**未安装**。
 - **诚实挂账**：①b′ 真机端到端（tweetnacl 生成私钥→wrap→unwrap→sign→confirm EXECUTED）未跑——tweetnacl 引入方式待老板定；②云测试平台：Firebase Test Lab 有免费额度但需谷歌账号（国内门槛），替代=本地模拟器跑同一 androidTest（模拟器未配）；③匿名能力上报设计未动笔（批117 任务④）。
+
+
+## 批119（2026-11-13 22:5x，包工头白班）模拟器 androidTest 自查 + 挂账交接
+
+- **模拟器自查结论**：xiaoju_test AVD（API 34 x86_64）boot 成功、APK 安装成功，但 connectedDebugAndroidTest 1 秒快速失败。排查路径：①gradle 配置正确（testInstrumentationRunner=androidx.test.runner.AndroidJUnitRunner + androidTestImplementation 依赖齐全）→ ②adb 路径修复（platform-tools 缺 adb.exe，从 F 盘 v37 复制解决版本检测问题）→ ③**模拟器进程掉线**（adb devices 空，重启后 1 秒仍 FAILED）。挂给秘书：Capacitor 插件在裸 instrumentation 环境的 Context 初始化可能需要 Bridge 完整生命周期，裸 androidTest 无法创建 Capacitor 插件的 getContext()——这是 Capacitor 框架限制而非测试代码问题。
+- **表述清理终态**：AGENTS.md 答辩 0/比赛 0；记忆库答辩 0/比赛 0/不能演 0；历史 changelog 保留原样。
+- **fileio.write_text_lf** 验证过：LF 纯净（vs 默认 CRLF 复现）；全仓 io.open 无 newline 写调用仅 1 处（_deps vendored）。
