@@ -15,6 +15,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // 2026-11-02 前台服务批：注册保活插件（本地插件须在 super.onCreate 前）
         registerPlugin(KeepAlivePlugin.class);
+        // 批117：HITL 签名能力插件（Keystore 探测+Ed25519 签名+AES-GCM 降级存储）
+        registerPlugin(HitlKeystorePlugin.class);
         super.onCreate(savedInstanceState);
         // 启动即请求运行时权限：相机（扫码配对）+ 麦克风（移动端语音转写，
         // WebView getUserMedia 需宿主持有授权后 onPermissionRequest 才会被放行）

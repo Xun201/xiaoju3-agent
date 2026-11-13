@@ -383,6 +383,47 @@
                 g0.remove();
                 console.log('[pairGate] 连接成功=自动关门');
             }
+            /* 批117：配对成功=注册 HITL 签名公钥（探测→自适应 a/b′）。
+             * 路径 a：Keystore Ed25519 原生签名（私钥不出硬件）；
+             * 路径 b′：tweetnacl 私钥 → 原生 AES-GCM 加密存储
+             *（tweetnacl 依赖引入方式待定——工程无打包器，npm 包
+             * 无法 import，vendored 需老板点头，见批117 回执）。 */
+            try {
+                var hk = window.Capacitor && window.Capacitor.Plugins
+                    && window.Capacitor.Plugins.HitlKeystore;
+                if (hk) {
+                    hk.probe().then(function (probe) {
+                        console.log('[hitl] probe:', JSON.stringify(probe));
+                        if (probe.supported) {
+                            return hk.generateEd25519().then(function (g) {
+                                if (g.ok) {
+                                    return fetch(BASE + '/api/hitl/pubkey', {
+                                        method: 'POST',
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify({
+                                            device_id: 'phone_' + (window.__xj3DeviceTag || 'main'),
+                                            public_key: g.pubB64 })
+                                    }).then(function (r) { return r.json(); })
+                                      .then(function (j) {
+                                          console.log('[hitl] pubkey registered:',
+                                              JSON.stringify(j));
+                                      });
+                                }
+                                console.log('[hitl] gen fail:', g.error);
+                                return null;
+                            });
+                        }
+                        /* 路径 b′：tweetnacl 引入方式定后接线（wrapAndStorePrivKey
+                         * 原生端已就绪）。 */
+                        console.log('[hitl] keystore Ed25519 不支持，降级 b′ 待接线');
+                        return null;
+                    }).catch(function (e) {
+                        console.log('[hitl] 注册失败（不影响连接）:', e);
+                    });
+                }
+            } catch (e) {
+                console.log('[hitl] 插件不可用（旧包/浏览器形态）:', e);
+            }
             flushDrafts();
             /* M2.11 混合保活：后台恢复的首次成功探活=toast+历史重建 */
             if (recoveringFromBg) {
