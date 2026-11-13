@@ -71,3 +71,11 @@ ewline='
 **批112 遗留核实**：HITL PC 侧闭环确认齐备——tools.hitl_confirm_and_execute/hitl_register_pubkey + dashboard 两端点 + test_hitl_confirm_endpoint 6 锚（端到端/未确认拒/错签拒/端点 200/bad nonce 400/pubkey 注册）全绿。
 
 回滚锚：VERSIONS.md.bak-20261113-231706、验收清单.bak-20261113-231706。
+
+## 批122-续 · 全仓终态 + 白班遗留收口（2026-11-13 23:2x，zcode-包工头（免费））
+
+**全仓 4081 passed / 41 skipped / 0 failed / exit 0**（197.7s）——基线 4071→4081（白班批117-121 期间新增锚随提交入基线）。
+
+**白班遗留收口**：批118 手机端 HITL 接线 mobile_app.js 双源（assets/public + www 各 +112 行：配对成功即注册 HITL 签名公钥，libsodium 复用链式加载，Keystore b′ 存储）未提交工作区改动入库（0b74924）；Capacitor 模板残留测试类删除收口。
+
+**UI 6.5 白班实现核实**（交秘书审）：引擎 lines 字段（proactive.py L115/L149）→ /api/standing_orders 端点（含原文行号/回落态/reason）→ console.js fetchStandingOrders（页面零解析、回落红字提示、原文 Lxx 展示）→ index.html dock 按钮 L2079 → node --check PASS。UI 文档 v5 三节齐备。
