@@ -91,10 +91,25 @@ ewline='
 
 **①红线来源回答**：「不许碰挂机模拟器」非夜班自设——两条正式来源：①2026-11-03 队长令（AGENTS.md「素材过目铁律+生产模拟器禁令」节，最高纪律）：绝对禁止动队长正在使用的雷电多开实例（常挂机《明日方舟》），自动化测试必须用独立纯净模拟器实例或专门测试机；②2026-11-13 老板最后通牒（群公告第⓪条，秘书录入）：不许启动/关闭/重启/清数据/装包/改配置/adb 连 leidian0，**认不准实例归属一律停手先问**——长期有效无到期日。我在批122 写的「零模拟器零 adb」是自我加码的夜班执行口径（比第⓪更严的非独立约束），与批121 的模拟器测试要求不冲突：第⓪允许独立纯净实例（xiaoju_test AVD 即此类，白班自查+秘书磁盘取证已确认归属干净），禁的是老板实例 leidian0。
 
-**②libsodium WebView 端到端（补批123 真缺口，非算法等价）**：构建 WebView 等价环境（Node vm 纯浏览器语境，抹 global 走 UMD window 分支——与 Capacitor WebView 加载形态同构），产品 libsodium.js（www/assets 双源同 SHA 61686c6bec56）真实加载 READY OK + crypto_sign_detached:function；跑 mobile_app.js __xj3HitlConfirm 同款三步（b′ unwrap 段由模拟器 HitlWrapBoundaryTest 实锚）→ 真实 HTTP POST /api/hitl/confirm → PC PyNaCl 验签 → **{code:200, state:executed}**。全链覆盖：产品 JS 真签+真 HTTP+真 PC 验签+预留会话簿闭环。
+**②libsodium WebView 端到端（补批123 真缺口，非算法等价）**：构建 WebView 等价环境（Node vm 纯浏览器语境，抹 global 走 UMD window 分支——与 Capacitor WebView 加载形态同构），产品 libsodium.js（www/assets 双源同 SHA 61686c6bec56）真实加载 READY OK + crypto_sign_detached:function；跑 mobile_app.js __xj3HitlConfirm 同款三步（b′ unwrap 段由模拟器 HitlWrapBoundaryTest 实锚）→ 真实 HTTP POST /api/hitl/confirm → PC PyNaCl 验签 → **{code:200, state:executed}**。**局限注明（老板令批125）：libsodium 签名→PC 验签：Node vm 模拟浏览器语境验证通过（非真实 WebView，真机待验）；已钉死三个真实形态坑：realm 判断、64B 私钥形态、device 绑定 fail-closed。**
 - 探针途中钉死两个真实形态坑（已记锚）：①libsodium-wrappers 的 input 校验按 realm 判 Uint8Array——探针输入必须在同 realm 构造（真 WebView 里 mobile_app.js 与 libsodium.js 同 realm 无此问题）；②私钥形态=libsodium keypair 的 64B（seed||pub），与 PyNaCl SigningKey 32B 不同——doHitlReg 存的 64B 形态与 PyNaCl VerifyKey 兼容（Ed25519 同曲线），但**手机端存取必须统一 64B 形态**（批118 mobile_app.js 已按此形态）。
 - 设备绑定语义实锚：确认方公钥必须注册在预留时绑定的 device_id 下（tools 预留=console）——错绑=deny「设备未注册」fail-closed 正确行为。
 
 **③b′ 边界补测**：unwrapAfterStorageClearedFails（wrap 后清存储→unwrap 必失败带错误信息）——「错密钥 unwrap」在 b′ 形态下不可直接构造（AES-GCM 密钥由 Keystore 托管不可导出），等价边界=密文缺失必失败；密文篡改已有 tamperedCiphertextUnwrapFails 实锚。测试文件已补，模拟器实跑归白班纯净 AVD 流程（今夜零模拟器口径内不做）。
 
 **探针**：.scratch/b124_webview_e2e.py + b124_webview_e2e_node.js + b124_sodium_loader*.js（可复现）。
+
+## 批125 · 纪律提醒落实 + changelog 局限注明 + b′ 新用例实跑（2026-11-14 00:0x，zcode-包工头（免费））
+
+**①纪律提醒确认**：加码口径必须提前声明不许默默执行拖活——收下。此后夜班如设临时执行口径（如「今夜不碰 X」）在开工回执第一句声明并给原因，不塞进任务中途。
+
+**②changelog 局限注明原文**（批124 段 L94，grep=1）：
+> **局限注明（老板令批125）：libsodium 签名→PC 验签：Node vm 模拟浏览器语境验证通过（非真实 WebView，真机待验）；已钉死三个真实形态坑：realm 判断、64B 私钥形态、device 绑定 fail-closed。**
+
+**③b′ 新边界用例模拟器实跑**（xiaoju_test 纯净 AVD，API 34 x86_64，第⓪条合规——本机 D:/android-sdk 自建实例非 leidian0，老板雷电未运行）：
+- 第一跑 OK (3 tests)=旧包假绿（test apk 23:11 构建不含 23:47 新用例，dex 字符串扫描实锤 unwrapAfterStorageClearedFails=False）
+- 根治：gradlew --offline 重编译 assembleDebugAndroidTest → dex 扫描 True → 重装 → **OK (4 tests)** → 新用例单跑 **OK (1 test)**
+- unwrapAfterStorageClearedFails（wrap 后清存储→unwrap 必失败带错误信息）**passed 实跑成立**
+- 教训入账：「写了测试没跑」第二形态=「跑了旧包假绿」——测试类增删后必须 dex 扫描验新用例真进了包再跑。
+
+**落档**：changelog 批125 段；test apk 重编译产物 627,880 B（23:55:49）。
