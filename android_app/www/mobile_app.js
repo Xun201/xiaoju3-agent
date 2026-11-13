@@ -383,6 +383,89 @@
                 g0.remove();
                 console.log('[pairGate] 连接成功=自动关门');
             }
+            /* 批118：配对成功=注册 HITL 签名公钥。签名能力=libsodium.js
+     *         （链式加载第一位，window.sodium，Ed25519 crypto_sign 全功能）
+     *         ——批117 引入 tweetnacl 的决定改为复用 libsodium：体积已付
+     *         （1.3MB 在 assets）、先于 mobile_app 加载、同一 Ed25519。
+     * 私钥存储=b′：原生 Keystore AES-256-GCM 加密后落 SharedPreferences
+     *         （密钥不出硬件），签名时 unwrap 回 JS。 */
+            try {
+                var hk = window.Capacitor && window.Capacitor.Plugins
+                    && window.Capacitor.Plugins.HitlKeystore;
+                var doHitlReg = function () {
+                    if (!hk || !window.sodium) {
+                        console.log('[hitl] 插件或 sodium 未就绪，跳过注册');
+                        return Promise.resolve(null);
+                    }
+                    return window.sodium.ready.then(function () {
+                        var kp = window.sodium.crypto_sign_keypair();
+                        var privB64 = window.btoa(String.fromCharCode.apply(
+                            null, kp.privateKey));
+                        var pubB64 = window.btoa(String.fromCharCode.apply(
+                            null, kp.publicKey));
+                        window.__xj3HitlPriv = kp.privateKey;
+                        return hk.wrapAndStorePrivKey(
+                            {privB64: privB64}).then(function (w) {
+                            console.log('[hitl] wrap:', JSON.stringify(w));
+                            return fetch(BASE + '/api/hitl/pubkey', {
+                                method: 'POST',
+                                headers: {'Content-Type': 'application/json'},
+                                body: JSON.stringify({
+                                    device_id: 'console',
+                                    public_key: pubB64 })
+                            }).then(function (r) { return r.json(); })
+                              .then(function (j) {
+                                  console.log('[hitl] pubkey registered:',
+                                      JSON.stringify(j));
+                              });
+                        });
+                    });
+                };
+                doHitlReg();
+            } catch (e) {
+                console.log('[hitl] 插件不可用（旧包/浏览器形态）:', e);
+            }
+            /* 批117：配对成功=注册 HITL 签名公钥（探测→自适应 a/b′）。
+             * 路径 a：Keystore Ed25519 原生签名（私钥不出硬件）；
+             * 路径 b′：tweetnacl 私钥 → 原生 AES-GCM 加密存储
+             *（tweetnacl 依赖引入方式待定——工程无打包器，npm 包
+             * 无法 import，vendored 需老板点头，见批117 回执）。 */
+            try {
+                var hk = window.Capacitor && window.Capacitor.Plugins
+                    && window.Capacitor.Plugins.HitlKeystore;
+                if (hk) {
+                    hk.probe().then(function (probe) {
+                        console.log('[hitl] probe:', JSON.stringify(probe));
+                        if (probe.supported) {
+                            return hk.generateEd25519().then(function (g) {
+                                if (g.ok) {
+                                    return fetch(BASE + '/api/hitl/pubkey', {
+                                        method: 'POST',
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify({
+                                            device_id: 'phone_' + (window.__xj3DeviceTag || 'main'),
+                                            public_key: g.pubB64 })
+                                    }).then(function (r) { return r.json(); })
+                                      .then(function (j) {
+                                          console.log('[hitl] pubkey registered:',
+                                              JSON.stringify(j));
+                                      });
+                                }
+                                console.log('[hitl] gen fail:', g.error);
+                                return null;
+                            });
+                        }
+                        /* 路径 b′：tweetnacl 引入方式定后接线（wrapAndStorePrivKey
+                         * 原生端已就绪）。 */
+                        console.log('[hitl] keystore Ed25519 不支持，降级 b′ 待接线');
+                        return null;
+                    }).catch(function (e) {
+                        console.log('[hitl] 注册失败（不影响连接）:', e);
+                    });
+                }
+            } catch (e) {
+                console.log('[hitl] 插件不可用（旧包/浏览器形态）:', e);
+            }
             flushDrafts();
             /* M2.11 混合保活：后台恢复的首次成功探活=toast+历史重建 */
             if (recoveringFromBg) {
@@ -4147,3 +4230,32 @@
  * 脚手架不得留在正式版（队长令：正式版绝不把底层报错糊用户脸上）。
  * 诊断入口回归产品形态：关于页版本号连点 7 次（上方暗门，localStorage
  * xj3_dev_mode='1' 持久化，下次启动自动加载）。 */
+
+/* 批118：HITL 挑战签名确认（挂全局，HITL 卡按钮/控制台均可调）。
+ * 入参取请示卡文本里的 [HITL:nonce=hex] 与 [HITL:ticket=b64]，
+ * 签名=libsodium crypto_sign_detached（与 PC PyNaCl 验签同曲线）。
+ * b′ 私钥=原生 unwrap（AES-GCM 解密），不落 JS 明文存储。 */
+window.__xj3HitlConfirm = function (nonceHex, ticketB64) {
+    var hk = window.Capacitor && window.Capacitor.Plugins
+        && window.Capacitor.Plugins.HitlKeystore;
+    if (!hk || !window.sodium || !window.__xj3HitlPriv) {
+        return Promise.resolve({ok: false,
+            error: '签名能力未就绪（插件/sodium/私钥）'});
+    }
+    return hk.unwrapPrivKey({}).then(function (u) {
+        if (!u.ok) return {ok: false, error: u.error || 'unwrap 失败'};
+        var priv = new Uint8Array(atob(u.privB64).split('')
+            .map(function (c) { return c.charCodeAt(0); }));
+        var ticket = atob(ticketB64).split('')
+            .map(function (c) { return c.charCodeAt(0); });
+        var sig = window.sodium.crypto_sign_detached(
+            new Uint8Array(ticket), priv);
+        var sigB64 = btoa(String.fromCharCode.apply(null,
+            new Uint8Array(sig)));
+        return fetch(BASE + '/api/hitl/confirm', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({nonce: nonceHex, signature: sigB64})
+        }).then(function (r) { return r.json(); });
+    });
+};
