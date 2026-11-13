@@ -127,13 +127,21 @@ def _deny_high_risk(tool_name, args):
                 _HITL_PENDING[sess.nonce] = {"tool": tool_name,
                                              "args": args or {},
                                              "sess": sess}
+                # 批118：挑战材料随请示卡下发（手机端 libsodium 签名需要
+                # nonce+票据字节，不然手机想签也没原料）——ticket_b64 是
+                # 验签原文的五元组规范序列化，手机照字节签即可。
+                import base64 as _b64
+                ticket_b64 = _b64.b64encode(sess._ticket_bytes()).decode("ascii")
+                nonce_hex = sess.nonce.hex()
                 return (
                     "⏸️ 高危操作已按自主边界（standing_orders「必须先问」）"
                     "挂起，等待老板在手机端确认：\n"
                     "· 工具：%s\n· 摘要：%s\n"
                     "· 挑战 nonce 已签发（10 分钟内有效，超时自动取消）\n"
+                    "· [HITL:nonce=%s]\n· [HITL:ticket=%s]\n"
                     "· 确认后此任务自动继续；无需重发指令。"
-                    % (tool_name, _summarize_action(tool_name, args)))
+                    % (tool_name, _summarize_action(tool_name, args),
+                       nonce_hex, ticket_b64))
         except Exception as e:
             print(f"⚠️ [hitl] 票据预留失败，回落协作台请示卡: {e}")
     if not os.environ.get("XIAOJU3_TEST_MODE"):
