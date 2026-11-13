@@ -110,8 +110,10 @@ def load_standing_orders(force_reload=False):
 
 
 def _parse_standing_orders():
-    """解析四段结构（唯一解析口；任何异常都走保守回落）。"""
-    out = {"valid": False, "sections": {}, "reason": SO_FALLBACK_HINT}
+    """解析四段结构（唯一解析口；任何异常都走保守回落）。
+    批112 UI 6.5：每条目记录原文行号（lines 字段，"看原文"回传用）。"""
+    out = {"valid": False, "sections": {}, "lines": {},
+           "reason": SO_FALLBACK_HINT}
     try:
         p = _standing_orders_path()
         if not os.path.isfile(p):
@@ -119,8 +121,9 @@ def _parse_standing_orders():
         with open(p, encoding="utf-8") as f:
             text = f.read()
         sections = {}
+        item_lines = {}
         current = None
-        for line in text.splitlines():
+        for lineno, line in enumerate(text.splitlines(), 1):
             s = line.strip()
             m = re.match(r"^#{1,6}\s+(.+)$", s)
             if m:
@@ -128,11 +131,13 @@ def _parse_standing_orders():
                 current = title if title in SO_REQUIRED_SECTIONS else None
                 if current:
                     sections.setdefault(current, [])
+                    item_lines.setdefault(current, [])
                 continue
             if current and s and not s.startswith(">"):
                 item = re.sub(r"^[-*·]\s*", "", s).strip()
                 if item:
                     sections[current].append(item)
+                    item_lines[current].append(lineno)
         missing = [s for s in SO_REQUIRED_SECTIONS
                    if not sections.get(s)]
         if missing:
@@ -141,6 +146,7 @@ def _parse_standing_orders():
             return out
         out["valid"] = True
         out["sections"] = sections
+        out["lines"] = item_lines
         out["reason"] = ""
         return out
     except Exception:
@@ -164,7 +170,11 @@ def _so_rule_hits(rule, item):
 
 def standing_orders_allow(item_text):
     """「可以自己干」段判定（批111）：条目文本命中段内任一动作关键词
-    即免审批。文件无效/段缺失 → False（保守回落，凡事先问）。"""
+    即免审批。文件无效/段缺失 → False（保守回落，凡事先问）。
+    批112 矛盾兜底：同一工具同时命中「必须先问」时以先问优先——
+    allow 一票不抵 require_ask 一票（老板安全方向单一裁决）。"""
+    if standing_orders_require_ask(item_text):
+        return False
     so = load_standing_orders()
     if not so["valid"]:
         return False

@@ -163,6 +163,34 @@ def _hitl_manager():
         _HITL_MGR = hitl_token.HitlManager()
     return _HITL_MGR
 
+
+def hitl_confirm_and_execute(nonce, signature_b64, device_id=None):
+    """批112 HITL 闭环续链：验签确认 → 单向门执行。
+
+    返回 (state, msg, tool, args)。state 取 hitl_token 常量
+    （CONFIRMED/EXECUTED/DENY/TAMPER/REPLAY/EXPIRED）。只有 EXECUTED
+    才代表"老板确认且票据已消费"，调用方据此放行真正的高危动作。"""
+    import hitl_token
+    mgr = _hitl_manager()
+    st, msg = mgr.confirm(nonce, signature_b64, device_id)
+    entry = _HITL_PENDING.get(nonce) or {}
+    tool, args = entry.get("tool"), entry.get("args")
+    if st != hitl_token.CONFIRMED:
+        return st, msg, tool, args
+    st2, msg2 = mgr.execute(nonce)
+    if st2 != hitl_token.EXECUTED:
+        return st2, msg2, tool, args
+    _HITL_PENDING.pop(nonce, None)   # 已消费，出簿
+    return st2, msg2, tool, args
+
+
+def hitl_register_pubkey(device_id, public_key_b64):
+    """批112 手机配对注册公钥（老板端确认凭据的信任锚）。
+    落表=当前管理器同一 pubkeys 文件，保证 confirm 端可读。"""
+    import hitl_token
+    path = _hitl_manager()._pubkeys_path
+    return hitl_token.register_pubkey(device_id, public_key_b64, path=path)
+
 # 权限门禁拒绝文案（统一口径：❌ 开头 + 原因 + 升级引导）
 _DENY_LV2 = ("❌ 安全拒绝：当前权限不足，该操作需要 Lv.2（普通用户）权限。"
              "请先 /register <密码> 注册升级。")

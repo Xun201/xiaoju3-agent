@@ -509,3 +509,11 @@ class SafeModeTests(unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             # 关保命 → 日限不生效（走总线，这里只验证不静默截停即可）
             self.assertFalse(main._qq_daily_exceeded())
+
+
+# 批108 选股挂起（2026-11-12 老板令）：插件停用，拦截/扫描行为整体冻结——
+# 恢复挂起时删除以下三行。
+import unittest as _u
+QQStockInterceptTests = _u.skip("批108 选股挂起，行为冻结")(QQStockInterceptTests)
+TokenGuardTests = _u.skip("批108 选股挂起，行为冻结")(TokenGuardTests)
+HardeningTests = _u.skip("批108 选股挂起，行为冻结")(HardeningTests)

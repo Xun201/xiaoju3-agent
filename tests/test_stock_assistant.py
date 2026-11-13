@@ -142,6 +142,8 @@ class ReplyEntryTests(unittest.TestCase):
 class IntentAndContractTests(unittest.TestCase):
     """意图路由+插件契约。"""
 
+    @unittest.skip("批108 选股挂起：意图 patterns 已清空")
+
     def test_intent_triggers(self):
         for msg in ("帮我选股一下", "查一下国企股名单", "电力行业景气度如何"):
             r = intent_router.route(msg)

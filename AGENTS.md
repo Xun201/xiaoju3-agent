@@ -80,13 +80,14 @@
 - 先侦察、先设计稿、后动代码
 - 不留尾巴，要修就一次性修完
 - 每步跑全仓测试，只增不减
+- **隐性运维习惯（2026-11-12 批106 系列沉淀）**：bash 输出含中文一律 `python -X utf8`；PowerShell 管道 `Select-Object -First` 会杀上游进程致 exit=-1 假象；`git push` 的 stderr 红字不是失败，看 `main -> main` 才算数；PowerShell 5.1 here-string 中文引号常炸，长中文段落用 Python io 写；注入类"静默 return"函数的调用点位置也是行为的一部分（排查"接了没效果"先查调用点是否在提前 return 之后）
 - **APK 打包三道铁闸（2026-11-01 假打包事故立宪，build_apk.py 强制执行）**：①入口唯一化——mobile.html 物理覆盖 assets/public/index.html+www/index.html，三源 SHA256 必须一致才许进 gradle；②解包倒查——打包后必须 unzip 提取 APK 内入口件 grep 最新特征码，缺一即中断禁止交付，**绝不 grep 仓库源码自证**；③真实产物渲染——解包件上临时服务器跑 Chrome headless，DOM 命中特征码+截图落盘才许发版。移动端交付验收必须走 build_apk.py，禁止手工 gradlew 直接交包。
 - **文件写入安全**：改动任何既有文件前先备份 .bak（含时间戳），尤其 open('w') 类截断写——先 cp 备份再写（2026-10-09 实锤：交接包被竞态截空 0 字节靠记忆重建）。本条适用一切写文件行为，不限工具
 - 静态锚编写规范（2026-10-15 两误触定规矩）：锚必须锚**语句形态**（正则行首
   ^import main 形态/特定语法结构/函数体提取），**不锚普通文本子串**——docstring
   与注释里的同形词会误触（批 4"心理"、C.1"零 import main"两实锤）；误触即收窄
   锚形态而非删锚，重复出现按待验证假设升级定工具（扫描器跳过注释/docstring）
-- 解决 bug 与问题须在通用层面可行：方案要对所有用户/环境生效，禁止依赖本机特调（如手动加杀软白名单、改本机注册表绕过、特定目录名硬编码等）。本机特调只能作为临时缓解且须标注，正解必须产品级。先例 1：火绒白名单方案被否，改走 onedir 通用改造。先例 2：运维脚本（ps1/bat）一律纯 ASCII 或确保 UTF-8 带 BOM——Windows PowerShell 5.1 对无 BOM 文件按 ANSI/GBK 读，含中文注释即语法解析失败、变量赋值被吞（2026-10-07 autostart_watch.ps1 开机自启真机报错实锤）。
+- 解决 bug 与问题须在通用层面可行：方案要对所有用户/环境生效，禁止依赖本机特调（如手动加杀软白名单、改本机注册表绕过、特定目录名硬编码等）。本机特调只能作为临时缓解且须标注，正解必须产品级。先例 1：火绒白名单方案被否，改走 onedir 通用改造。先例 2：运维脚本（ps1/bat）一律纯 ASCII 或确保 UTF-8 带 BOM——Windows PowerShell 5.1 对无 BOM 文件按 ANSI/GBK 读，含中文注释即语法解析失败、变量赋值被吞（2026-10-07 autostart_watch.ps1 开机自启真机报错实锤）。 Python 脚本 print 输出禁 emoji——GBK 控制台 UnicodeEncodeError（2026-11-12 一日两踩：brain.py + install_offline.py）。
 - 动态引用插件必须同步补 spec hiddenimports：字符串动态引用的模块（如 intent_router 的 "plugins.xxx:handler"）对 PyInstaller 静态分析不可见——本地跑正常、冻结包才暴露，且 ModuleNotFoundError 被上层静默吞掉落回 brain；每加一个动态引用插件，必须同步补 xiaoju3.spec 的 hiddenimports（先例：plugins.accounting / plugins.ebook_export / plugins.todo_text）
 ## 决策纪律（重大决策三步对抗论证）
 - 重大技术决策前先做三步对抗论证：①全力反驳（列遗漏信息/不可逆成本/最坏风险）②切换支持视角（列核心理由）③中立对比（哪边占优/最大未知/反转条件，拒绝五五开）。
@@ -143,6 +144,10 @@
 - **记忆总线**：Hindsight 127.0.0.1:9077（bank=xiaoju3-project）——
   DeepSeek 可经 HTTP 直读：GET /v1/default/banks/xiaoju3-project/memories/list?limit=N
   （GET 列条目；写入 POST 同路径。注意：列条目用 GET，POST 会 405）。
+  recall 端点（2026-11-12 批106 系列补录）：`POST /v1/default/banks/xiaoju3-project/memories/recall`
+  （返回 results[] 含 scores.semantic 等）——**API 不遵守 limit，必须本地截断**。
+  现行注入链（相对门槛 max(头名×0.85, 0.5) → semantic 本地重排 → 事实级去重 → 截前 3，
+  brain.py `_relative_floor`/`_semantic_rerank_texts`/`_fact_dedupe`）全线依赖此端点。
 
 ## AI 辅助开发两法则（2026-10-25 队长口述固化，最高准则）
 

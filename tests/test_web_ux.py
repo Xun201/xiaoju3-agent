@@ -682,7 +682,8 @@ class PluginQuickActionsTests(unittest.TestCase):
         """三插件触发词映射（填输入框用）；doc_ingest=null=文件选择语义。"""
         js = self.js
         self.assertIn("const PLUGIN_QUICK_ACTIONS = {", js)
-        self.assertIn("stock_assistant: '帮我选股',", js)
+        # 批108 挂起：选股入口已摘除，反向锚防回流
+        self.assertNotIn("stock_assistant:", js)
         self.assertIn("dice:            '掷骰子',", js)
         self.assertIn("video_ingest:    '提取视频内容',", js)
         self.assertIn("doc_ingest:      null,", js)

@@ -187,3 +187,93 @@ class StandingOrdersHitlWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSemanticMatrixAndConflict(unittest.TestCase):
+    """批112 追问1：语义矩阵逐格 + 生产文件逐条 + 矛盾兜底（先问优先）。"""
+
+    MATRIX_SO = """# 自主边界
+
+## 可以自己干
+
+- read_file 查资料
+- system_manage 后台整理
+
+## 必须先问
+
+- system_manage 删除数据库、清空历史（删库类）
+- pay 支付转账（动钱）
+- file_write 覆盖生产文件
+- uninstall 卸载程序
+- registry_write 注册表写入
+- adb_tap ADB 操作手机
+- contract_push 推送通知
+- tts 朗读消息
+
+## 什么时候不打扰
+
+- 23:00 到早上 7:00 深夜时段
+
+## 什么算例外
+
+- 契约式提醒到时：最高优先级
+"""
+
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp(prefix="xj3_so_mx_")
+        self._orig = proactive._standing_orders_path
+        self.so_path = os.path.join(self._tmp, "standing_orders.md")
+        proactive._standing_orders_path = lambda: self.so_path
+        self.addCleanup(setattr, proactive, "_standing_orders_path",
+                        self._orig)
+        self.addCleanup(proactive._SO_CACHE.update,
+                        {"mtime": None, "parsed": None, "valid": False})
+        with open(self.so_path, "w", encoding="utf-8") as f:
+            f.write(self.MATRIX_SO)
+        proactive.load_standing_orders(force_reload=True)
+
+    def test_matrix_require_ask_hits_all(self):
+        """「必须先问」8 条逐格 require_ask=True（工具名直配+关键词双形态）。"""
+        for item in ["system_manage 删除数据库", "pay 支付 100 元",
+                     "file_write 覆盖生产配置", "uninstall 卸载某软件",
+                     "registry_write 改注册表", "adb_tap 点手机屏幕",
+                     "contract_push 推送通知", "tts 朗读消息"]:
+            self.assertTrue(proactive.standing_orders_require_ask(item),
+                            "必须先问漏判: %s" % item)
+
+    def test_matrix_readonly_not_hit(self):
+        """只读查询不命中「必须先问」。"""
+        self.assertFalse(proactive.standing_orders_require_ask(
+            "read_file 查资料"))
+
+    def test_production_standing_orders_all_require_ask(self):
+        """生产 agent_state/standing_orders.md 的「必须先问」段逐条
+        require_ask=True（文件是活真源，老板可改——本锚防改坏）。"""
+        import proactive as p2
+        real = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "agent_state",
+            "standing_orders.md")
+        if not os.path.isfile(real):
+            self.skipTest("生产 standing_orders.md 缺席")
+        orig = proactive._standing_orders_path
+        proactive._standing_orders_path = lambda: real
+        try:
+            so = proactive.load_standing_orders(force_reload=True)
+            self.assertTrue(so["valid"])
+            for item in so["sections"].get("必须先问", []):
+                self.assertTrue(
+                    p2.standing_orders_require_ask(item),
+                    "生产条目 require_ask 漏判: %s" % item)
+        finally:
+            proactive._standing_orders_path = orig
+            proactive.load_standing_orders(force_reload=True)
+
+    def test_conflict_require_ask_wins(self):
+        """矛盾兜底：同一工具同写两段 → 先问优先，allow=False。"""
+        so = proactive.load_standing_orders()
+        so["sections"]["可以自己干"].append(
+            "system_manage 删除数据库、清空历史（删库类）")
+        self.assertTrue(proactive.standing_orders_require_ask(
+            "system_manage 删除数据库"))
+        self.assertFalse(proactive.standing_orders_allow(
+            "system_manage 删除数据库"))

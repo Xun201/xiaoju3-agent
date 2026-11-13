@@ -1,0 +1,26 @@
+# 构建 / 测试 / 离线运维脚本专用依赖——不进运行时 requirements.txt
+#
+# 用途：在构建机（C:\Python314）复原打包链与验收工具链。运行时清单见 requirements.txt。
+# 版本口径：全部取自 2026-11-12 生产构建环境实抓 pip freeze（.scratch/prod_freeze_2036.txt）。
+# 维护：新增构建/测试工具时在此钉版；运行时依赖改动请改 requirements.txt，勿混放。
+
+# ---- 打包链 ----
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.8
+altgraph==0.17.5
+pefile==2024.8.26
+packaging==26.3
+colorama==0.4.6
+
+# ---- 测试与静态检查 ----
+pytest==8.4.2
+iniconfig==2.3.0
+pluggy==1.6.0
+ruff==0.17.3
+py-spy==0.4.2
+
+# ---- 部署 / 运维脚本（_dev/ 下，非 exe 运行时） ----
+paramiko==5.0.0
+reportlab==5.0.1
+pymupdf==1.28.2
+pywin32==312

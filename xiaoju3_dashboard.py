@@ -2522,6 +2522,71 @@ def api_first_run_installer_report():
     })
 
 
+@app.route("/api/standing_orders")
+def api_standing_orders():
+    """批112 UI 6.5 数据源（引擎出数据、前端零解析——UI 文档 v5 落点口径）：
+    返回自主边界四段条目（含原文行号）+ 生效状态 + 保守回落标志。"""
+    import proactive
+    so = proactive.load_standing_orders()
+    sections = []
+    lines = so.get("lines") or {}
+    for name, items in (so.get("sections") or {}).items():
+        nos = (lines.get(name) or [])
+        sections.append({
+            "name": name,
+            "items": [{"text": t, "line": nos[i] if i < len(nos) else None}
+                      for i, t in enumerate(items)],
+        })
+    return jsonify({
+        "code": 200,
+        "data": {"valid": bool(so.get("valid")),
+                 "fallback": not bool(so.get("valid")),
+                 "reason": so.get("reason") or "",
+                 "sections": sections},
+    })
+
+
+@app.route("/api/hitl/confirm", methods=["POST"])
+def api_hitl_confirm():
+    """批112 HITL 闭环确认端点：手机签名回传 → 验签 → 单向执行。
+
+    入参 JSON：{nonce(hex str), signature(base64), device_id?(可选)}。
+    验签失败/未预留/重放一律 fail-closed；只有票据真正 EXECUTED 才
+    code=200，调用方据此放行高危动作本体。"""
+    data = request.get_json(silent=True) or {}
+    nonce_hex = str(data.get("nonce") or "").strip()
+    signature = str(data.get("signature") or "").strip()
+    device_id = data.get("device_id")
+    if not nonce_hex or not signature:
+        return jsonify({"code": 400, "error": "缺 nonce 或 signature"}), 400
+    try:
+        nonce = bytes.fromhex(nonce_hex)
+    except ValueError:
+        return jsonify({"code": 400, "error": "nonce 不是合法 hex"}), 400
+    import tools
+    st, msg, tool, args = tools.hitl_confirm_and_execute(
+        nonce, signature, device_id)
+    import hitl_token
+    code = 200 if st == hitl_token.EXECUTED else 403
+    return jsonify({"code": code, "data": {"state": st, "message": msg,
+                                           "tool": tool}}), code
+
+
+@app.route("/api/hitl/pubkey", methods=["POST"])
+def api_hitl_pubkey():
+    """批112 手机配对注册公钥：{device_id, public_key(base64)}。"""
+    data = request.get_json(silent=True) or {}
+    device_id = str(data.get("device_id") or "").strip()
+    public_key = str(data.get("public_key") or "").strip()
+    if not device_id or not public_key:
+        return jsonify({"code": 400, "error": "缺 device_id 或 public_key"}), 400
+    import tools
+    ok = tools.hitl_register_pubkey(device_id, public_key)
+    if not ok:
+        return jsonify({"code": 500, "error": "公钥注册失败"}), 500
+    return jsonify({"code": 200, "data": {"registered": device_id}})
+
+
 @app.route("/api/selfcheck")
 def api_selfcheck():
     """安装体检（批106，机箱原则）：只读复用 install_gate scan+judge，

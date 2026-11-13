@@ -142,7 +142,7 @@ try {
   };
   global.window = { addEventListener(){}, location: { reload() { results.reloads += 1; } } };
   global.navigator = { language: 'zh-CN' };
-  const segStart = src.indexOf("(function () {\n    'use strict';\n    var STATE_KEY");
+  const segStart = src.search(/\(function \(\) \{\r?\n    'use strict';\r?\n    var STATE_KEY/);
   if (segStart < 0) throw new Error('F5 module segment not found');
   const segEnd = src.indexOf('})();', segStart) + 5;
   eval(src.slice(segStart, segEnd));
@@ -190,7 +190,7 @@ try {
   };
   global.navigator = { language: 'zh-CN' };
   // 只执行 F5 模块段（全文件需要更全 DOM 桩——该段自包含无外部依赖）
-  const segStart = src.indexOf("(function () {\n    'use strict';\n    var STATE_KEY");
+  const segStart = src.search(/\(function \(\) \{\r?\n    'use strict';\r?\n    var STATE_KEY/);
   if (segStart < 0) throw new Error('F5 module segment not found');
   const segEnd = src.indexOf('})();', segStart) + 5;
   eval(src.slice(segStart, segEnd));
@@ -254,7 +254,7 @@ try {
     __xiaoju3Console: { switchTab(t) { results.switched = t; } },
   };
   global.navigator = { language: 'zh-CN' };
-  const segStart = src.indexOf("(function () {\n    'use strict';\n    var STATE_KEY");
+  const segStart = src.search(/\(function \(\) \{\r?\n    'use strict';\r?\n    var STATE_KEY/);
   if (segStart < 0) throw new Error('F5 module segment not found');
   const segEnd = src.indexOf('})();', segStart) + 5;
   eval(src.slice(segStart, segEnd));
@@ -302,7 +302,7 @@ try {
   global.window = { addEventListener(){}, location: { href: '', reload() {} },
     __xiaoju3Console: { switchTab(t) { results.switched = t; } } };
   global.navigator = { language: 'zh-CN' };
-  const segStart = src.indexOf("(function () {\n    'use strict';\n    var STATE_KEY");
+  const segStart = src.search(/\(function \(\) \{\r?\n    'use strict';\r?\n    var STATE_KEY/);
   if (segStart < 0) throw new Error('F5 module segment not found');
   const segEnd = src.indexOf('})();', segStart) + 5;
   eval(src.slice(segStart, segEnd));
@@ -369,7 +369,7 @@ try {
       results.switched = t; } },
   };
   global.navigator = { language: 'zh-CN' };
-  const segStart = src.indexOf("(function () {\n    'use strict';\n    var STATE_KEY");
+  const segStart = src.search(/\(function \(\) \{\r?\n    'use strict';\r?\n    var STATE_KEY/);
   if (segStart < 0) throw new Error('F5 module segment not found');
   const segEnd = src.indexOf('})();', segStart) + 5;
   eval(src.slice(segStart, segEnd));

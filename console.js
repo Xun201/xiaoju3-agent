@@ -4687,6 +4687,28 @@ var qrcode = function() {
         }
         document.getElementById('dock-skills').addEventListener('click', function () { fetchPlugins('skills'); });
         document.getElementById('dock-plugins').addEventListener('click', function () { fetchPlugins('plugins'); });
+        // 批112 UI 6.5：自主边界可视化（小橘能自己干什么）——页面零解析，
+        // 只消费 /api/standing_orders 引擎结果（UI 文档 v5 落点口径）。
+        function fetchStandingOrders() {
+            fetch('/api/standing_orders')
+                .then(res => res.json())
+                .then(res => {
+                    const d = res.data || {};
+                    const rows = [];
+                    if (d.fallback) {
+                        rows.push('<div class="dp-row" style="color:#b3261e">⚠️ 自主边界文件未生效，已按保守模式运行（凡事先问）。' + escapeHtml(d.reason || '') + '</div>');
+                    }
+                    (d.sections || []).forEach(function (sec) {
+                        rows.push('<div class="dp-sub" style="margin:6px 0 2px;font-weight:600">' + escapeHtml(sec.name) + '</div>');
+                        (sec.items || []).forEach(function (it) {
+                            rows.push('<div class="dp-row"><span style="color:#2fa24c">✔</span> ' + escapeHtml(it.text) + ' <span class="dp-sub">(原文 L' + it.line + ')</span></div>');
+                        });
+                    });
+                    showPopover('小橘能自己干什么（自主边界）', rows.join('') || '<div class="dp-sub">暂无条目</div>');
+                })
+                .catch(() => showToast('自主边界获取失败'));
+        }
+        document.getElementById('dock-standing-orders').addEventListener('click', function () { fetchStandingOrders(); });
         // 插件行点击（事件委托绑 popover，重渲染不丢监听；2026-10-29 二次
         // 拍板：不直发——触发词填入输入框+聚焦，用户可编辑后回车/点发送；
         // doc_ingest 无指令语义=转发 ＋ 菜单 upload 项弹文件选择）。

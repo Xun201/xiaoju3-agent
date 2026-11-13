@@ -2398,9 +2398,10 @@ CommandBus.register(_math_matcher, _math_responder)
 
 def _stock_screen_reply_qq():
     """插件 QQ 纯文本入口（插件总线模块名；生产启动时装载后可达）。"""
-    import importlib
-    mod = importlib.import_module("agent_state_plugins_stock_assistant")
-    return mod.stock_screen_text()
+
+    # 批107 挂起（2026-11-12 老板令）：选股项目挂起，不再加载插件模块。
+    return "🚧 选股插件已挂起（升级维护中），恢复时间另行通知。"
+
 
 
 def console_cloud_chat(message, history=None, on_event=None):
@@ -2535,11 +2536,10 @@ def console_cloud_chat(message, history=None, on_event=None):
 def _stock_screen_result_for(channel):
     """按通道取选股结果形态：QQ=纯文本（不渲染表格）；控制台=Markdown
     表格（前端 renderRichTables 渲染成真表）。"""
-    import importlib
-    mod = importlib.import_module("agent_state_plugins_stock_assistant")
-    if (channel or "") == "qq":
-        return mod.stock_screen_text()
-    return mod.stock_screen_reply()
+
+    # 批107 挂起（2026-11-12 老板令）：选股项目挂起，不再加载插件模块。
+    return "🚧 选股插件已挂起（升级维护中），恢复时间另行通知。"
+
 
 
 def _stock_intercept_respond(reply, meta=None):
