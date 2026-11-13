@@ -113,3 +113,16 @@ ewline='
 - 教训入账：「写了测试没跑」第二形态=「跑了旧包假绿」——测试类增删后必须 dex 扫描验新用例真进了包再跑。
 
 **落档**：changelog 批125 段；test apk 重编译产物 627,880 B（23:55:49）。
+
+## 批126 · dex 假绿教训固化成流程（2026-11-14 00:0x，zcode-包工头（免费））
+
+**方案 c（两条都做）**：
+1. **工具强制（方案 a）**：android_app/android/app/build.gradle 新增 verifyAndroidTestDex 任务，assembleDebugAndroidTest 自动 finalizedBy——androidTest 源码全部 @Test 方法名（逐行状态机收集，注释行打断挂起态）与 test apk dex 字符串逐一比对，缺任一=构建 FAIL「旧包假绿」。纯 java.util.zip 标准库，零新依赖，跨机可用。
+2. **文档兜底（方案 b）**：AGENTS.md 开发纪律新增「APK 测试 dex 闸」条（L86）——测试类增删后跑绿不算数，必须看 [dex闸][PASS] 行。
+
+**负向验证两轮**（闸可信性实证）：
+- 第一轮教训：正则 [^;]*? 跨行懒惰匹配会吃注释行——注释里的 @Test 被错误归集到下一个方法（负向实验注掉一条 @Test 闸仍 PASS 暴露）→ 改逐行三态状态机（注释/注解/方法）。
+- 第二轮实锚：clean 全量编后注掉方法名不进 dex（期望 5=dex 5 全 PASS 正确）；恢复 @Test 后 package 任务重编 dex 真含 6（此场景无假绿可抓）；**FAIL 分支=注入假方法名 __fake_missing_test__ → [dex闸][FAIL] 未编译进 test apk（旧包假绿）→ BUILD FAILED 实锚**，注入已移除回归 [PASS]。
+- 插曲：AGENTS.md 追加段 \a \v 被 Python 转义吃成控制字符（ndroid/erify 炸字），控制字符替换修复——又一次印证「长文本走文件写入通道」纪律。
+
+**证据**：gradle 实跑 [dex闸] 期望 6/dex 实含 6 [PASS]（F:/Temp/b126_build2.log）；负向 FAIL 原文（b126_v7_err.log）；AGENTS.md L86 grep OK。备份 build.gradle.bak-20261114-000222。

@@ -83,6 +83,7 @@
 - **隐性运维习惯（2026-11-12 批106 系列沉淀）**：bash 输出含中文一律 `python -X utf8`；PowerShell 管道 `Select-Object -First` 会杀上游进程致 exit=-1 假象；`git push` 的 stderr 红字不是失败，看 `main -> main` 才算数；PowerShell 5.1 here-string 中文引号常炸，长中文段落用 Python io 写；注入类"静默 return"函数的调用点位置也是行为的一部分（排查"接了没效果"先查调用点是否在提前 return 之后）
 - **APK 打包三道铁闸（2026-11-01 假打包事故立宪，build_apk.py 强制执行）**：①入口唯一化——mobile.html 物理覆盖 assets/public/index.html+www/index.html，三源 SHA256 必须一致才许进 gradle；②解包倒查——打包后必须 unzip 提取 APK 内入口件 grep 最新特征码，缺一即中断禁止交付，**绝不 grep 仓库源码自证**；③真实产物渲染——解包件上临时服务器跑 Chrome headless，DOM 命中特征码+截图落盘才许发版。移动端交付验收必须走 build_apk.py，禁止手工 gradlew 直接交包。
 - **文件写入安全**：改动任何既有文件前先备份 .bak（含时间戳），尤其 open('w') 类截断写——先 cp 备份再写（2026-10-09 实锤：交接包被竞态截空 0 字节靠记忆重建）。本条适用一切写文件行为，不限工具
+- **APK 测试 dex 闸（批126 固化，工具强制）**：android_app/android/app/build.gradle 内置 verifyAndroidTestDex 任务（assembleDebugAndroidTest 自动 finalizedBy）——androidTest 源码全部 @Test 方法名必须真编译进 test apk 的 dex，缺任一=构建 FAIL「旧包假绿」。**测试类增删后跑绿不算数，必须看 [dex闸][PASS] 行**。教训链：批125 第一跑 OK(3)=旧包假绿（dex 扫描实锤后重编译才真绿）；负向实验两教训——正则 [^;]*? 跨行会吃注释行（改逐行状态机），clean 全量编后注掉的方法名不进 dex（负向注入假方法名实证 FAIL 分支）。
 - 静态锚编写规范（2026-10-15 两误触定规矩）：锚必须锚**语句形态**（正则行首
   ^import main 形态/特定语法结构/函数体提取），**不锚普通文本子串**——docstring
   与注释里的同形词会误触（批 4"心理"、C.1"零 import main"两实锤）；误触即收窄

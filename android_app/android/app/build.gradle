@@ -54,3 +54,65 @@ try {
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }
+
+// ============================================================
+// 批126 dex 扫描闸（假绿第二形态根治：跑了旧包=test apk 不含新用例）
+// assembleDebugAndroidTest 后自动扫描 dex，断言 androidTest 源码里全部
+// @Test 方法名真编译进包；缺任一=构建失败中断。纯 Java 标准库
+// （ZipFile），走 gradle task，跨机可用无本机特调。
+// 教训链：批125 第一跑 OK(3 tests)=旧包假绿（新用例 23:47 落盘、
+// test apk 23:11 构建），dex 扫描实锤后重编译才真绿。
+// ============================================================
+tasks.register('verifyAndroidTestDex') {
+    doLast {
+        def apk = file('build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')
+        if (!apk.exists()) throw new GradleException('[dex闸] test apk 不存在: ' + apk)
+        // 收集 androidTest 源码全部 @Test 方法名（语句形态锚：@Test 注解后随 void 方法）
+        // 逐行解析（批126 负向实验教训：正则 [^;]*? 跨行会吃注释行——
+        // 注释里的 @Test 会错误归集到下一个方法。三态状态机：注释/注解/方法）
+        def srcDir = file('src/androidTest')
+        def expected = []
+        srcDir.eachFileRecurse { f ->
+            if (!f.name.endsWith('.java')) return
+            boolean pending = false
+            f.text.eachLine { raw ->
+                def l = raw.trim()
+                if (l.startsWith('//') || l.startsWith('*') || l.startsWith('/*')) {
+                    pending = false   // 注释行打断挂起态
+                    return
+                }
+                if (l == '@Test' || l.startsWith('@Test(') || l.startsWith('@Test ')) {
+                    pending = true
+                    return
+                }
+                def m = (l =~ /void\s+(\w+)\s*\(/)
+                if (pending && m) {
+                    expected << m[0][1]
+                    pending = false
+                } else if (l.endsWith('{') || l.endsWith('}') || l.endsWith(';')) {
+                    if (!l.startsWith('@')) pending = false
+                }
+            }
+        }
+        if (expected.isEmpty()) throw new GradleException('[dex闸] androidTest 源码无 @Test 方法——扫描器或源码异常')
+        // dex 字符串扫描：zip 逐条目解压查字节（java.util.zip 标准库）
+        def found = new HashSet<String>()
+        new java.util.zip.ZipFile(apk).withCloseable { zf ->
+            zf.entries().each { e ->
+                if (e.name.endsWith('.dex')) {
+                    def s = new String(zf.getInputStream(e).bytes, 'ISO-8859-1')
+                    expected.each { n -> if (s.contains(n)) found << n }
+                }
+            }
+        }
+        def missing = expected.findAll { !(it in found) }
+        println '[dex闸] 期望 @Test 方法 ' + expected.size() + ' 个，dex 实含 ' + found.size() + ' 个'
+        if (!missing.isEmpty()) {
+            throw new GradleException('[dex闸][FAIL] 以下 @Test 方法未编译进 test apk（旧包假绿）：' + missing)
+        }
+        println '[dex闸][PASS] 全部 @Test 方法已进 test apk'
+    }
+}
+tasks.matching { it.name == 'assembleDebugAndroidTest' }.configureEach {
+    finalizedBy 'verifyAndroidTestDex'
+}
