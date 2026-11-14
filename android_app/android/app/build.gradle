@@ -73,6 +73,7 @@ tasks.register('verifyAndroidTestDex') {
         def srcDir = file('src/androidTest')
         def expected = []
         srcDir.eachFileRecurse { f ->
+            if (f.name.endsWith('.kt')) throw new GradleException('[dex闸] androidTest 发现 Kotlin 文件 ' + f.name + '——当前闸只扫 .java，需扩展扫描器')
             if (!f.name.endsWith('.java')) return
             boolean pending = false
             f.text.eachLine { raw ->
