@@ -826,6 +826,17 @@
         /* 完成后收起保留折叠行（2026-10-25 队长验收反馈）：直出流式全程
            可见，done 后 1s 收起（Cherry Studio 最小停留口径，丝滑过渡） */
         .think-live.think-live-collapsed .think-live-line { visibility: hidden; }
+        /* ===== 批137 per-line accordion（流式逐段折叠）===== */
+        .think-seg { margin: 2px 0; border-left: 2px solid rgba(107,114,128,.25); padding-left: 8px; }
+        .think-seg-summary { cursor: pointer; font-size: 12px; color: #9ca3af; list-style: none; min-height: 16px; }
+        .think-seg-summary::-webkit-details-marker { display: none; }
+        .think-seg-summary::before { content: '▸ '; color: #9ca3af; }
+        .think-seg[open] .think-seg-summary::before { content: '▾ '; }
+        .think-seg[open] .think-seg-summary { color: #6b7280; }
+        .think-inline-code { background: rgba(107,114,128,.12); border-radius: 4px; padding: 0 4px; font-family: Consolas, monospace; font-size: 11px; }
+
+        .think-seg-body { padding: 2px 0 4px 2px; }
+
         .think-live.think-live-collapsed .think-live-label::after {
             content: " ▸ 点击展开";
             font-size: 11px;

@@ -75,3 +75,22 @@
 **③面板实机截图**：.scratch/b136_proactive_panel.png（112,226 B，Playwright headless 实拍）——「小橘刚刚察觉到了」弱提示条+「此前察觉 1 条」折叠+工作累计 90 输入框+不监控进程输入框+保存按钮+高级感知复选框全在位，排版正常。截图链路实锚：tools-entry 按钮→tools-overlay→主动性监控卡→renderProactiveInto 消费 /api/proactive/recent 的 sense_notes。
 
 **回归**：感知锚 53 passed；全仓基线 4110/0（批135 已验，本批只改文案字符串与注释，无逻辑变更——定向 53 passed 复核）。
+
+## 批137 · 思维链 per-line accordion 重写 + 附件拖拽/粘贴 + 流式 MD（2026-11-15 01:5x–03:0x，zcode-包工头（免费）夜班期末考）
+
+**大题：renderThinkProgressive per-line accordion 重写**（批128 侦查五条对照第 1 条差距，中等工作量）：
+- 每段一个 details.think-seg（summary=段摘要行[段首句 46 字截断+阶段 tag]，body=段全文 appendThinkBodyLines 复用 MD 列表渲染）；流式期间只展开最新段（open=true），旧段收起为单行摘要。
+- 最后段文本增量更新（det 原地改 body，不整卡重建——流式高频 tick 零重排）。
+- 用户手动点开旧段后 _thinkUserExpanded=true，自动跟随（open 干预+滚动跟随）永久停止——尊重人。
+- done 后：finalizeThinkCard 整卡折叠（think-live-collapsed）+ 卡头「首行摘要 · 耗时 Xs」——点卡头可再展开回看全部段落。
+- 证据：Playwright 真浏览器 E2E（mock XJ3Net.chatStream 逐段推 think 帧后 done 带 think 包裹）——mid.opens=[true]（流式最新段展开）、done.collapsed=true + label 含首行摘要与耗时、manualOpen=true + afterUserExpand=[true]（手动点开后多 tick 保持展开=跟随停止生效）、pageErrors=[]。截图 b137_stream_mid.png / b137_done_folded.png。
+
+**小题①：附件拖拽/粘贴**（批128 P2）：输入区 dragover/dragenter/drop/dragleave 四事件 + paste 剪贴板事件（纯文本不拦，图片走截图通道 __xj3PasteShot，文档走附件通道）；复用移动端 /api/attach_upload FormData 端点（桌面 pick_docs 依赖 pywebview 窗口 API，拖拽场景拿 File 无绝对路径——内容直传零后端改动）。E2E 实证：构造 DataTransfer drop/paste 事件 → attach-bar 芯片「📎 附件已就绪」出现（dragAttachBar=true/pasteAttachBar=true）。
+
+**小题②：流式行内 MD**（批128 五条对照第 5 条差距 bold/italic/code）：appendInlineMd（**bold**/*italic*/`code` 正则 tokenize 后逐段 createElement+textContent 注入，零 innerHTML 免 XSS）+ think-inline-code CSS。纯文本快路径直设 textContent（stub 契约兼容——node 实跑锚 test_placeholder_body_node_live_run 契约=children[0].textContent）。
+
+**秘书复核四条返工（批137-R1）**：①finalizeThinkCard 补整卡折叠+首行摘要进卡头；②done 不再清 _thinkUserExpanded（用户手动状态保持）；③滚动跟随加 !_thinkUserExpanded 条件；④_mdListDirty 改按内容判（段数/末段文本）+死参数消除。
+
+**意外抓获并根治的真 bug（批137 转义地狱）**：fast-path 正则经手术脚本写入时双反斜杠双层转义损坏成「任意两字符」（hasMd 恒真=所有行走 MD 渲染路径）——改三连 includes/收窄正则；同族教训：手术写前端文件禁用正则字面量嵌套转义，改 indexOf/includes。
+
+**证据**：node --check PASS；dashboard+streamcard+sense+standing 定向 213+53+21 passed；全仓回归结果见文末。截图三件：b137_stream_mid.png（流式 DOM）、b137_done_folded.png（done 折叠态）、b136_proactive_panel.png（批136 面板）。

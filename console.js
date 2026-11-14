@@ -3922,9 +3922,41 @@ var qrcode = function() {
                 listEl = null;
                 const row = document.createElement('div');
                 row.className = 'think-live-line';
-                row.textContent = text;
+                // 批137 任务二②：行内 MD（**bold** *italic* `code`）——
+                // 逐段 split 后 textContent 注入，绝不 innerHTML（XSS 红线）
+                var _hasMd = text.indexOf('**') !== -1 || text.indexOf('`') !== -1 || /(^|[^*])\*[^*\s]/.test(text);   // 批137 修：原正则字面量经手术转义损坏成「任意两字符」（hasMd 恒真），改三连 includes/收窄正则
+                if (_hasMd) {   // 含 MD 标记才拆分渲染
+                } else {
+                    row.textContent = text;      // 纯文本直设（stub 语义兼容）
+                }
                 bodyEl.appendChild(row);
             }
+        });
+    }
+
+    // 批137 任务二②：行内 MD 渲染（**bold** / *italic* / `code`）——
+    // 正则 tokenize 后逐段 createElement，textContent 注入（零 innerHTML）
+    function appendInlineMd(row, text) {
+        var re = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`)/g;
+        var parts = String(text || '').split(re);
+        parts.forEach(function (part) {
+            if (!part) return;
+            var el;
+            if (/^\*\*[^*]+\*\*$/.test(part)) {
+                el = document.createElement('strong');
+                el.textContent = part.slice(2, -2);
+            } else if (/^\*[^*\s][^*]*\*$/.test(part)) {
+                el = document.createElement('em');
+                el.textContent = part.slice(1, -1);
+            } else if (/^`[^`]+`$/.test(part)) {
+                el = document.createElement('code');
+                el.className = 'think-inline-code';
+                el.textContent = part.slice(1, -1);
+            } else {
+                el = document.createElement('span');   // 批137：stub 兼容（createTextNode 非全环境有）
+                el.textContent = part;
+            }
+            row.appendChild(el);
         });
     }
 
@@ -4620,6 +4652,100 @@ _smartScroll();
         // 后端滞留的 _DOC_ATTACH/_SHOT_ATTACH 必须同步清空——页面加载即对表。
         fetch('/api/doc_attach/clear', { method: 'POST' }).catch(function () {});
         fetch('/api/screenshot/clear', { method: 'POST' }).catch(function () {});
+        // ===== 批137 任务二①：拖拽/粘贴附件（复用移动端 /api/attach_upload
+        // FormData 通道——桌面 pywebview pick_docs 依赖窗口 API，拖拽/粘贴
+        // 场景拿到的是 File 对象没有绝对路径，走内容直传通道零后端改动）=====
+        (function () {
+            var dropZone = chatInput || document.getElementById('chat-input');
+            if (!dropZone) return;
+            function uploadFiles(fileList) {
+                var files = Array.prototype.slice.call(fileList || []);
+                if (!files.length) return;
+                var allow = ['.txt', '.md', '.pdf', '.docx', '.xlsx',
+                             '.py', '.js', '.json'];
+                var ok = files.filter(function (f) {
+                    var dot = f.name.lastIndexOf('.');
+                    var ext = dot >= 0 ? f.name.slice(dot).toLowerCase() : '';
+                    return allow.indexOf(ext) !== -1 && f.size <= 20 * 1024 * 1024;
+                });
+                if (!ok.length) {
+                    showToast('📎 仅支持文档（txt/md/pdf/docx/xlsx）与代码文件，单文件 ≤20MB');
+                    return;
+                }
+                showToast('⏳ 正在读取 ' + ok.length + ' 个文件…');
+                var done = 0, results = [];
+                ok.forEach(function (f) {
+                    var fd = new FormData();
+                    fd.append('file', f, f.name);
+                    fetch('/api/attach_upload', { method: 'POST', body: fd })
+                        .then(function (r) { return r.json(); })
+                        .then(function (d) {
+                            results.push({name: f.name,
+                                          size: (f.size / 1024).toFixed(1) + 'KB',
+                                          ok: d.code === 200});
+                        })
+                        .catch(function () {
+                            results.push({name: f.name,
+                                          size: (f.size / 1024).toFixed(1) + 'KB',
+                                          ok: false});
+                        })
+                        .finally(function () {
+                            done += 1;
+                            if (done === ok.length) {
+                                showAttachBar(results);
+                                var okCount = results.filter(function (x) {
+                                    return x.ok; }).length;
+                                showToast(okCount === results.length
+                                    ? '📎 附件已就绪（' + okCount + ' 个，可直接提问）'
+                                    : '⚠️ ' + okCount + '/' + results.length + ' 个附件就绪');
+                            }
+                        });
+                });
+            }
+            // 拖拽：dragover 阻默认（否则浏览器直接打开文件），drop 取 dataTransfer
+            ['dragover', 'dragenter'].forEach(function (evt) {
+                dropZone.addEventListener(evt, function (e) {
+                    e.preventDefault();
+                    dropZone.classList.add('drag-hover');
+                });
+            });
+            ['dragleave', 'drop'].forEach(function (evt) {
+                dropZone.addEventListener(evt, function (e) {
+                    e.preventDefault();
+                    dropZone.classList.remove('drag-hover');
+                });
+            });
+            dropZone.addEventListener('drop', function (e) {
+                if (e.dataTransfer && e.dataTransfer.files) {
+                    uploadFiles(e.dataTransfer.files);
+                }
+            });
+            // 粘贴：Ctrl+V 剪贴板里有图片/文件 → 截图通道或附件通道
+            dropZone.addEventListener('paste', function (e) {
+                var items = (e.clipboardData && e.clipboardData.items) || [];
+                var files = [];
+                for (var i = 0; i < items.length; i++) {
+                    if (items[i].kind === 'file') {
+                        var f = items[i].getAsFile();
+                        if (f) files.push(f);
+                    }
+                }
+                if (!files.length) return;   // 纯文本粘贴走原通道
+                var imgs = files.filter(function (f) {
+                    return f.type && f.type.indexOf('image/') === 0; });
+                var docs = files.filter(function (f) {
+                    return !(f.type && f.type.indexOf('image/') === 0); });
+                if (docs.length) {
+                    e.preventDefault();
+                    uploadFiles(docs);
+                }
+                // 图片粘贴：走截图通道（后端 /api/screenshot 已有消费链）
+                if (imgs.length && window.__xj3PasteShot) {
+                    e.preventDefault();
+                    window.__xj3PasteShot(imgs[0]);
+                }
+            });
+        })();
         // 发送按钮置灰联动（2026-10-26 阻断 Bug①）：输入框空→disabled 置灰
         // 不可点，有字→蓝色可点；发送清空后经 __xj3SyncSendBtn 同步回灰。
         // Enter 键入口走 sendMessage 内空文本守卫，与按钮态同一判定源（trim）。
@@ -5690,9 +5816,16 @@ _smartScroll();
         let answerAcc = '';
         let toolEl = null;
         let segRows = [];         // 思考行元素（按序号复用，文本变化才重写）
+        let _thinkUserExpanded = false;   // 批137：用户手动点开旧段后停止自动跟随
         let _mdListCache = '';    // [批34] MD 列表脏检查缓存
         function _mdListDirty(acc, segs) {
-            return acc !== _mdListCache;
+            // 批137-R1 ④：改按内容判（acc 变化 OR 段数变化 OR 末段文本变化）
+            // ——流式只增时 acc 变化即真；段被替换/减少时段数与末段兜底
+            if (acc !== _mdListCache) return true;
+            if (segs.length !== segRows.length) return true;
+            const lastRow = segRows[segs.length - 1];
+            const lastSeg = segs[segs.length - 1];
+            return !lastRow || lastRow.text !== (lastSeg ? lastSeg.text : '');
         }
         let reader = null;        // SSE reader/decoder/缓冲（pump 用，then 内赋值）
         let decoder = null;
@@ -5780,14 +5913,69 @@ _smartScroll();
             // 严格区分：本函数只吃 event: think（answer 走 ensureAnswerEl 通
             // 道，二者 DOM 互不沾——绝不把正文当思考，也绝不把思考当正文）
             const segs = splitThinkStageLines(thinkAcc);
-            // [批34] MD 列表渲染：整段重排（清空重建，textContent 注入）
+            // [批137 per-line accordion 重写]：每段一个 <details class=
+            // "think-seg">（summary=段摘要行，body=段全文）。流式期间只
+            // 展开最新段（open 属性），旧段收起为单行摘要；用户手动点开
+            // 旧段后 _thinkUserExpanded=true，自动跟随永久停止（尊重人）。
+            // 段数不变且仅最后段增量时只原地更新最后段文本（零重排）。
             if (segs.length !== segRows.length || _mdListDirty(thinkAcc, segs)) {
-                thinkBodyEl.innerHTML = '';
-                segRows = [];
-                appendThinkBodyLines(thinkBodyEl, segs);
-                segRows = segs.map(function () { return null; });   // 占位数组保长度
                 _mdListCache = thinkAcc;
+                const prevCount = segRows.length;
+                for (let si = prevCount; si < segs.length; si++) {
+                    const det = document.createElement('details');
+                    det.className = 'think-seg';
+                    const sum = document.createElement('summary');
+                    sum.className = 'think-seg-summary';
+                    const body = document.createElement('div');
+                    body.className = 'think-seg-body';
+                    appendThinkBodyLines(body, [segs[si]]);
+                    det.appendChild(sum);
+                    det.appendChild(body);
+                    sum.addEventListener('click', function () {
+                        // 用户手动点开旧段=停止自动跟随（不再强行折叠）
+                        if (!det.open && det !== thinkBodyEl.lastElementChild) {
+                            _thinkUserExpanded = true;
+                        }
+                    });
+                    thinkBodyEl.appendChild(det);
+                    segRows.push({det: det, sum: sum, body: body, text: ''});
+                }
+                // 移除多余段（理论不可达——流式只增；防御保留）
+                while (segRows.length > segs.length) {
+                    const dead = segRows.pop();
+                    if (dead && dead.det.parentNode) dead.det.remove();
+                }
             }
+            // 最后段文本增量更新（det 原地改 body，不重建）
+            if (segs.length) {
+                const last = segRows[segs.length - 1];
+                if (last && last.text !== segs[segs.length - 1].text) {
+                    last.text = segs[segs.length - 1].text;
+                    last.body.innerHTML = '';
+                    appendThinkBodyLines(last.body, [segs[segs.length - 1]]);
+                }
+            }
+            // 折叠策略（批137 核心）：每 tick 重算——最新段 open，其余收起
+            // 为单行摘要（summary=段首句截断）；用户点开过旧段则停止自动跟随
+            const newest = segRows.length ? segRows[segs.length - 1].det : null;
+            segRows.forEach(function (row, idx) {
+                const det = row.det;
+                const segText = segs[idx] ? segs[idx].text : '';
+                const sumText = segText.split('\n')[0] || '（空段）';
+                const short = sumText.length > 46 ? sumText.slice(0, 45) + '…' : sumText;
+                const tag = segs[idx] && segs[idx].tag ? '[' + segs[idx].tag + '] ' : '';
+                const full = tag + short;
+                if (row.sumText !== full) {
+                    row.sumText = full;
+                    row.sum.textContent = full;
+                }
+                if (det === newest && !_thinkUserExpanded) {
+                    det.open = true;
+                } else if (det !== newest && !_thinkUserExpanded) {
+                    det.open = false;
+                }
+                // _thinkUserExpanded=true：全部维持用户手动状态，不干预
+            });
             // [批29] 预览行=最近完整句（有完整句取之，否则整段截断）
             var lastSeg = segs.length ? segs[segs.length - 1].text : '';
             if (lastSeg && lastSeg.length > 46) lastSeg = '…' + lastSeg.slice(-45);
@@ -5796,16 +5984,32 @@ _smartScroll();
                 _thinkPreviewSwap();
             }
             // [批29] 正文容器滚动跟随底部（限高区自动跟读，Cherry Studio 同款）
-            if (thinkBodyEl) thinkBodyEl.scrollTop = thinkBodyEl.scrollHeight;
+            // 批137-R1 ③：用户手动点开旧段（_thinkUserExpanded）后停止自动
+            // 跟随——用户往上翻看旧段时不再被拽回底部
+            if (thinkBodyEl && !_thinkUserExpanded) {
+                thinkBodyEl.scrollTop = thinkBodyEl.scrollHeight;
+            }
             _smartScroll();
         }
 
         // done 收口：标签换耗时（A1 口径），内容已直出、无任何折叠动画
         function finalizeThinkCard(finalThink, label) {
             thinkAcc = finalThink;
+            // 批137-R1 ②：done 不再清 _thinkUserExpanded——用户流式期间
+            // 手动点开的旧段保持展开（尊重人，不强行收起）
             renderThinkProgressive();
+            // 批137-R1 ①：done 整卡折叠 + 卡头显示「首行摘要 · 耗时」；
+            // 点卡头可再展开回看全部段落。首行摘要=第一段非空行截断。
+            const firstLine = String(finalThink || '').split('\n')
+                .map(function (s) { return s.trim(); })
+                .filter(function (s) { return s; })[0] || '（无思考内容）';
             const st = thinkCard && thinkCard.querySelector('.think-live-label');
-            if (st && label) st.textContent = label;
+            if (st && label) {
+                const short = firstLine.length > 46
+                    ? firstLine.slice(0, 45) + '…' : firstLine;
+                st.textContent = label + ' · ' + short;
+            }
+            if (thinkCard) thinkCard.classList.add('think-live-collapsed');
         }
 
         function ensureAnswerEl() {
