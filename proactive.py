@@ -40,8 +40,18 @@ EVENT_DELTAS = {
     "todo_stale": 0.3,      # ② 久未做某事（created_at 老化 >STALE_DAYS）
     "user_idle": 0.2,       # ⑥ 久未理
     "task_done": 0.2,       # ⑪ 完成汇报（Phase 0 占位）
+    # 批134 单端多维感知（数据不出域，见 collect_* 红线注释）
+    "active_window": 0.25,  # ⑫ 同一非小橘窗口久驻（进程名级，仅本地比对）
+    "system_idle": 0.15,    # ⑬ 键鼠真实闲置（GetLastInputInfo 毫秒数）
+    "env_change": 0.2,      # ⑭ HA 环境变化（实体 id 级，本地 diff）
 }
 STALE_DAYS = 7   # 久未做阈值（天）——todos 表无 due_date 列，用 created_at 老化
+
+# 批134 感知参数
+ACTIVE_WINDOW_MIN = 30    # 同一前台窗口久驻阈值（分钟）
+SYSTEM_IDLE_MIN = 30      # 键鼠闲置阈值（分钟）
+SELF_PROC_HINT = "xiaoju3"   # 自身窗口进程名包含即视为自己（不计事件）
+SENSE_META_KEY = "sense_enabled"   # 高级感知总开关（proactive_meta 本地存储）
 
 ENABLE_ENV = "XIAOJU3_PROACTIVE_ENABLED"
 DB_ENV = "XIAOJU3_PROACTIVE_DB_PATH"
@@ -429,6 +439,150 @@ def told_not_to_bother(now=None):
     return False
 
 
+# ==================== 高级感知（批134，五条红线硬编码） ====================
+# ┌──────────────────────────────────────────────────────────────────┐
+# │ 安全红线（老板令批134补充，违反即事故）：                          │
+# │ ① 本地闭环——以下探测与判定全部在本机完成，绝不把窗口标题/键盘    │
+# │    事件/屏幕数据发给任何云端 API；引擎只把"事件名+张力增量"记本地 │
+# │    账，大模型收到的最多是"该提醒休息了"级抽象指令。              │
+# │ ② 物理脱敏——活跃窗口只取进程名（如 code.exe），窗口完整标题      │
+# │    连读都不读，更不落日志/agent_state 库；键鼠只调 GetLastInput  │
+# │    Info 拿闲置毫秒数，严禁键盘钩子。                             │
+# │ ③ 黑名单静默——敏感进程（desktop_tools 现成黑名单）连"用户在用    │
+# │    敏感软件"这个判断本身都不产生：返回空事件+清零驻留计时，零痕迹。│
+# │ ④ 开关审计——sense_enabled 总开关（proactive_meta 本地配置），    │
+# │    关闭时所有 collect 函数立即返回空数组。                        │
+# └──────────────────────────────────────────────────────────────────┘
+
+_aw_state = {"proc": "", "since": None, "fired": False}   # 窗口驻留计时（仅进程名，无标题）
+
+
+def get_sense_enabled():
+    """高级感知总开关（红线④）：proactive_meta 本地读，缺省开
+    （引擎本体 PROACTIVE_ENABLED 仍缺省关，双层开关）。异常回退关（保守）。"""
+    try:
+        con = _connect()
+        row = con.execute("SELECT value FROM proactive_meta WHERE key = ?",
+                          (SENSE_META_KEY,)).fetchone()
+        con.close()
+        if row is not None:
+            return str(row[0]).strip().lower() in ("1", "true", "on")
+    except Exception:
+        return False
+    return True
+
+
+def set_sense_enabled(v):
+    """写总开关（dashboard 调用）；成功返回 True，失败 False（调用方提示）。"""
+    try:
+        con = _connect()
+        con.execute("INSERT INTO proactive_meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (SENSE_META_KEY, "1" if bool(v) else "0"))
+        con.commit()
+        con.close()
+        return True
+    except Exception:
+        return False
+
+
+def reset_aw_state():
+    """窗口驻留状态清零（测试钩子/窗口切换用；只存进程名与时刻）。"""
+    _aw_state["proc"] = ""
+    _aw_state["since"] = None
+    _aw_state["fired"] = False
+
+
+def _get_foreground_proc():
+    """前台进程名（红线②：仅进程名，标题不读）。desktop_tools 现成
+    ctypes 实现（GetForegroundWindow→pid→psutil），失败返回空串。"""
+    try:
+        from desktop_tools import _foreground_proc as _fg
+        return _fg() or ""
+    except Exception:
+        return ""
+
+
+def collect_active_window_event(now):
+    """活跃窗口久驻事件（红线①②③注释见区块头）。
+    同一非自身、非敏感前台进程驻留 >=ACTIVE_WINDOW_MIN 分钟 →
+    一次性 active_window 事件；窗口切换重置计时；敏感/自身进程=零痕迹。"""
+    if not get_sense_enabled():
+        return []
+    proc = _get_foreground_proc()
+    if not proc:
+        return []
+    if SELF_PROC_HINT in proc:
+        reset_aw_state()   # 自己的窗口：不计事件也不累计时
+        return []
+    from desktop_tools import is_sensitive_proc
+    if is_sensitive_proc(proc):
+        reset_aw_state()   # 红线③：敏感软件零痕迹（连驻留计时都不留）
+        return []
+    if proc != _aw_state["proc"]:
+        reset_aw_state()
+        _aw_state["proc"] = proc
+        _aw_state["since"] = now
+        return []
+    if not _aw_state["fired"] and _aw_state["since"] is not None:
+        dwell_min = (now - _aw_state["since"]).total_seconds() / 60.0
+        if dwell_min >= ACTIVE_WINDOW_MIN:
+            _aw_state["fired"] = True   # 同一窗口会话只报一次
+            return [("active_window", EVENT_DELTAS["active_window"])]
+    return []
+
+
+def collect_system_idle_event(now):
+    """键鼠真实闲置事件（红线②：毫秒数级，无钩子）。>=SYSTEM_IDLE_MIN
+    分钟 → system_idle 事件（持续闲置每 tick 续报，由引擎冷却/配额闸防打扰）。"""
+    if not get_sense_enabled():
+        return []
+    secs = _get_idle_seconds_real()
+    if secs is None:
+        return []
+    if secs >= SYSTEM_IDLE_MIN * 60:
+        return [("system_idle", EVENT_DELTAS["system_idle"])]
+    return []
+
+
+def _get_idle_seconds_real():
+    """GetLastInputInfo 真实实现（与 _get_idle_seconds 合并；测试直接
+    monkeypatch 本函数或 collect_system_idle_event 的入口）。"""
+    try:
+        import ctypes
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint),
+                        ("dwTime", ctypes.c_uint)]
+        lii = LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+            return None
+        import ctypes.wintypes as _wt  # noqa: F401
+        tick = ctypes.windll.kernel32.GetTickCount()
+        idle_ms = (tick - lii.dwTime) & 0xFFFFFFFF
+        return idle_ms / 1000.0
+    except Exception:
+        return None
+
+
+def collect_env_change_event(now):
+    """HA 环境变化事件（红线①：heartbeat 本地 diff 只产实体 id 级描述，
+    引擎只记事件名；文本永不进日志/模型）。有积压 → 一次性 env_change
+    事件并清空积压；总开关关 → 静默丢弃积压。"""
+    try:
+        from heartbeat import recent_env_changes
+    except Exception:
+        return []
+    if not get_sense_enabled():
+        if recent_env_changes:
+            del recent_env_changes[:]   # 红线④：关=立即清空不记
+        return []
+    if recent_env_changes:
+        del recent_env_changes[:]
+        return [("env_change", EVENT_DELTAS["env_change"])]
+    return []
+
+
 def _collect_events(now):
     """Phase 0 事件源（2026-10-12 修复哑火——原 SQL 查 todos 表不存在的
     due_date 列，OperationalError 被裸 except 吞掉 880 分钟，坑库 #21）：
@@ -470,6 +624,15 @@ def _collect_events(now):
                 events.append(("user_idle", EVENT_DELTAS["user_idle"]))
     except Exception as e:
         errors.append(f"history:{type(e).__name__}:{e}")
+    # 批134 三源：探测失败同样走 #316 审计（事件源断链可见），不静默
+    for probe_name, probe_fn in (
+            ("active_window", collect_active_window_event),
+            ("system_idle", collect_system_idle_event),
+            ("env_change", collect_env_change_event)):
+        try:
+            events.extend(probe_fn(now))
+        except Exception as e:
+            errors.append(f"{probe_name}:{type(e).__name__}:{e}")
     for e in errors:   # #316 自我适用：事件源断链第一天可见（审计自身失败再兜底）
         try:
             _append_log("event_source", "error", e[:180], now)

@@ -53,6 +53,12 @@ from home_tools import get_ha_devices, get_ha_states
 # 上一轮的文本快照（无变化即跳过，不耗 token）与结构化快照（场景规则 diff 用）
 last_sensors = ""
 last_states = []
+
+# 批134 环境事件积压（proactive.collect_env_change_event 消费；实体 id 级
+# 描述，仅本地，不进模型/日志——红线①）。有界防泄漏。
+recent_env_changes = []
+ENV_CHANGES_MAX = 8
+TEMP_DROP_CELSIUS = 3.0   # 温度骤降阈值（℃）
 # 最近一次大模型决策的来源标签（"🏠 本地" / "☁️ 云端"；规则命中时为 "📋 本地规则"）
 last_decision_source = ""
 
@@ -124,6 +130,38 @@ def reset_snapshot():
     last_states = []
     last_decision_source = ""
     _no_action_rounds = 0
+    del recent_env_changes[:]   # 批134：环境事件积压一并清空（测试隔离）
+
+
+def _collect_env_changes(prev_states, curr_states):
+    """批134 环境变化提取（纯函数，本地 diff，红线①：只产实体 id 级
+    描述，绝不取窗口/屏幕/键盘类数据）。返回人话描述列表：
+    - binary_sensor.* 人形/门窗类 off→on（有上一轮参照才有边沿）
+    - 温度 sensor（实体名含 temp/温度）数值骤降 >=TEMP_DROP_CELSIUS
+    有界：调用方负责截断到 ENV_CHANGES_MAX。"""
+    out = []
+    curr = [e for e in (curr_states or []) if isinstance(e, dict)]
+    prev = {str(e.get("entity_id")): e
+            for e in (prev_states or []) if isinstance(e, dict)}
+    if not prev:
+        return out   # 首轮无参照，无"变化"可言
+    for e in curr:
+        eid = str(e.get("entity_id", ""))
+        st = str(e.get("state", ""))
+        if eid.startswith("binary_sensor.") and eid in prev:
+            old = str(prev[eid].get("state", ""))
+            if not _is_present(old) and _is_present(st):
+                out.append(f"{eid} off->on")
+        low = eid.lower()
+        if low.startswith("sensor.") and ("temp" in low or "温度" in eid):
+            try:
+                now_v = float(st)
+                old_v = float(str(prev[eid].get("state", "")))
+            except (TypeError, ValueError):
+                continue
+            if old_v - now_v >= TEMP_DROP_CELSIUS:
+                out.append(f"{eid} 骤降 {old_v - now_v:.1f}℃")
+    return out[:ENV_CHANGES_MAX]
 
 
 def _default_sense():
@@ -449,6 +487,10 @@ def heartbeat_once(sense_fn=None, ask_fn=None, execute_fn=None,
                     _no_action_rounds = 0   # 真正执行动作：复位静默计数
                     return emergency
                 actions = apply_scene_rules(last_states, states)
+                # 批134：环境变化积压（proactive 引擎消费；先记后翻快照）
+                for desc in _collect_env_changes(last_states, states):
+                    recent_env_changes.append(desc)
+                del recent_env_changes[:-ENV_CHANGES_MAX]
                 last_states = states
                 if actions:
                     _no_action_rounds = 0   # 真正执行动作：复位静默计数

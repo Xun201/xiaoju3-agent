@@ -2699,6 +2699,7 @@ def api_proactive_recent():
                         "reason": r[3], "events": r[4]} for r in rows],
             "today_fire_count": proactive._today_fire_count(con, today),
             "daily_limit": proactive._daily_limit(con),
+            "sense_enabled": proactive.get_sense_enabled(),
         }
         con.close()
         st = proactive._load_state(datetime.now())
@@ -2724,7 +2725,12 @@ def api_proactive_config():
     if n is None:
         return jsonify({"code": 400,
                         "error": "daily_limit 须为 1-50 的整数"}), 400
-    return jsonify({"code": 200, "data": {"daily_limit": n}})
+    # 批134：高级感知总开关（可选字段；缺省不动现值）
+    if "sense_enabled" in body:
+        proactive.set_sense_enabled(bool(body.get("sense_enabled")))
+    return jsonify({"code": 200, "data": {
+        "daily_limit": n,
+        "sense_enabled": proactive.get_sense_enabled()}})
 
 
 # ==================== 小工具面板只读 API（#UI 批 2，2026-10-14） ====================

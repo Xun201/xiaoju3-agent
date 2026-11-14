@@ -39,3 +39,12 @@
 - **重打包**：PC build_exe.bat 全过（bs4 PYZ 闸 PASS，Copying icon to EXE 实锚，favicon 双件入 _internal），setup 165,653,116B 归位 jiaofu/电脑/正式版/xiaoju3-2.5.3.23-setup.exe；APK vc77 v1.0.1.7 三道闸全过（5,183,494B）归位安装包/手机/xiaoju3-phone-v1.0.1.7.apk（不含 console.js/favicon，图标件未受影响，包有效）。
 - **视觉自证实抓**：exe PE 图标 ExtractAssociatedIcon 抽取=狐狸新图（_dev/shots/icon_pc_exe_32.png + 256 放大版）；手机 xiaoju_test 纯净 AVD 装 vc77 后抽屉截图=狐狸图标 Pixel 圆形裁切正常（_dev/shots/icon_phone_home_vc77.png）。
 - **未验证**：浏览器标签页 favicon 未截浏览器整窗（headless 截不到标签条），以 favicon_32.png 渲染+dist 内文件实锚代替；PC 桌面快捷方式图标未验（升级生产实例须老板同意，未装）。
+
+## 批134（2026-11-14 18:5x，包工头套餐白班）单端多维感知接入主动引擎 + 五条感知安全红线
+
+- **三事件源**：proactive.py EVENT_DELTAS 增 active_window(0.25)/system_idle(0.15)/env_change(0.2)；collect_active_window_event（desktop_tools._foreground_proc 进程名级+30min 驻留一次报）、collect_system_idle_event（GetLastInputInfo 毫秒数级+30min，无钩子）、collect_env_change_event（heartbeat.recent_env_changes 积压消费）。heartbeat.py 增 _collect_env_changes 纯函数（binary_sensor off->on 边沿+温度骤降>=3℃）+heartbeat_once 钩子+reset_snapshot 清积压。三 collect 全部挂进 _collect_events（探测异常走 #316 event_source_error 审计）。
+- **五条红线硬编码**：①本地闭环——collect 层无网络面，引擎只记事件名+张力增量；②物理脱敏——窗口只取进程名（标题连读都不读，_aw_state 仅 proc/since/fired 三键），键鼠仅毫秒数无钩子；③黑名单静默——desktop_tools.is_sensitive_proc 命中=空事件+驻留计时清零零痕迹，自身 xiaoju3 进程同口径；④开关审计——sense_enabled 总开关（proactive_meta 本地存储，get/set_sense_enabled），dashboard /api/proactive/recent 回显+/api/proactive/config 可写，console.js renderProactiveInto 增复选框（关=三 collect 立即空+积压静默清）；⑤显眼红线注释块+各函数 docstring 均在 proactive.py 感知段。
+- **防打扰**：沿用引擎既有五抑制（深夜/被拒/冷却30min/忙碌/显式停）+每日配额闸+张力夹钳，新事件零新增闸门代码（design 内建）。
+- **备份**：proactive.py.bak-20261114 / heartbeat.py.bak-20261114 / xiaoju3_dashboard.py.bak-20261114 / console.js.bak2-20261114。
+- **测试**：新增 tests/test_sense_events.py 19 锚（开关读写/关断空、驻留首见不报-31min 报一次-换窗重置、敏感零痕迹、自身窗口、无标题字段锚、闲置阈值/活动/不可用、门窗边沿/无参照/温度骤降/小幅忽略、积压消费、引擎接线/探针炸审计）。定向三件套 107 passed + test_dashboard 212 passed；全仓回归另报。
+- **未验证**：真实 GetLastInputInfo 行为未真机长测（测试用 mock 秒数）；console 复选框未跑 visual_check（底层先行，UI 视觉归后续批）；env_change 与 heartbeat_once 集成路径未在 mock 心跳全链跑（纯函数+积压消费已锚）。

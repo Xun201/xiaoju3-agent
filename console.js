@@ -8156,6 +8156,34 @@ _smartScroll();
                 });
                 tuneRow.appendChild(tuneBtn);
                 bodyEl.appendChild(tuneRow);
+                // 批134：高级感知总开关（本地 proactive_meta，红线④）
+                const senseRow = document.createElement('div');
+                senseRow.style.cssText = 'display:flex;gap:6px;align-items:center;margin:4px 0 8px;';
+                const senseChk = document.createElement('input');
+                senseChk.type = 'checkbox';
+                senseChk.id = 'proactive-sense-toggle';
+                senseChk.checked = !!d.sense_enabled;
+                senseChk.addEventListener('change', function () {
+                    fetch('/api/proactive/config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ daily_limit: parseInt(num.value, 10),
+                                               sense_enabled: senseChk.checked }),
+                    }).then(function (r) {
+                        return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+                    }).then(function (res) {
+                        showToast(res.ok && res.j.data && res.j.data.sense_enabled === senseChk.checked
+                            ? (senseChk.checked ? '高级感知已开' : '高级感知已关')
+                            : (res.j.error || '保存失败'));
+                    }).catch(function () { showToast('保存失败'); });
+                });
+                const senseLabel = document.createElement('label');
+                senseLabel.setAttribute('for', 'proactive-sense-toggle');
+                senseLabel.style.cssText = 'font-size:12px;cursor:pointer;';
+                senseLabel.textContent = '高级感知（活跃窗口/键鼠闲置/家居环境，全部本地判定，数据不出域）';
+                senseRow.appendChild(senseChk);
+                senseRow.appendChild(senseLabel);
+                bodyEl.appendChild(senseRow);
 
                 // ---- 三层聚合（recent DESC → 反转 ASC 处理）----
                 const itemsAsc = (d.recent || []).slice().reverse();
