@@ -4055,12 +4055,6 @@ var qrcode = function() {
         _lastMsgTs = ts;
     }
 
-    function appendUserMessage(text, ts) {
-        const history = document.getElementById('chat-history');
-        maybeTimeSeparator(ts || new Date().toISOString());
-        const userMsg = document.createElement('div');
-        userMsg.className = 'message user-message';
-        userMsg.textContent = text;   // textContent 注入，无 XSS 风险
 var _newMsgBtn = null;       // 下拉新回复浮动按钮
 
 function _initScrollFollow() {
@@ -4077,8 +4071,10 @@ function _initScrollFollow() {
 
 function _smartScroll() {
     try {
+        var el = document.getElementById('chat-history');
+        if (!el) return;
         if (_scrollFollow) {
-            history.scrollTop = history.scrollHeight;
+            el.scrollTop = el.scrollHeight;
         }
         _updateNewMsgBtn();
     } catch (e) { /* stub 环境 DOM 不完整时静默 */ }
@@ -4111,6 +4107,12 @@ if (document.readyState !== 'loading') _initScrollFollow();
 else document.addEventListener('DOMContentLoaded', _initScrollFollow);
 
 _smartScroll();
+    function appendUserMessage(text, ts) {
+        const history = document.getElementById('chat-history');
+        maybeTimeSeparator(ts || new Date().toISOString());
+        const userMsg = document.createElement('div');
+        userMsg.className = 'message user-message';
+        userMsg.textContent = text;   // textContent 注入，无 XSS 风险
         return userMsg;
     }
 

@@ -58,6 +58,8 @@ datas=[
     ('index.html', '.'),               # 前端三件套（dashboard 从资源根直读）
     ('xj3_network_core.js', '.'),      # 双端共享网络核心（排雷批唯一实现）
     ('console.js', '.'),
+    ('favicon_32.png', '.'),           # 控制台 favicon（批131 全端图标，index.html 引用）
+    ('favicon_192.png', '.'),          # apple-touch-icon 192（批131）
     ('desktop-pet.js', '.'),
     ('mobile.html', '.'),              # 移动端三件套（MA1 骨架，/console/mobile.html）
     ('mobile.css', '.'),

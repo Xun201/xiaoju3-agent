@@ -7,3 +7,35 @@
 - **已知局限入账**：闸只验源码→dex 方向，反向残留不告警。
 - **控制字符检查工具**：仓库根 check_control_chars.py——扫文件控制字符（\x00-\x08,\x0b,\x0c,\x0e-\x1f），有则报错 exit 1。实测正向 PASS / 反向 FAIL（\x0b+\x1f 精确定位）/ 缺失 SKIP。
 - 长中文文本写入流程追加步骤：写完跑 python check_control_chars.py <file> 确认无控制字符。
+
+
+## 批128（2026-11-14 12:2x，包工头白班）思维链 UI 侦查报告（只读，零代码改动）
+
+- **侦查范围**：console.js L3772-5845 思维链全链（解析->渲染->流式->折叠->耗时），index.html CSS L722-765。
+- **五条对照**：
+  1. 自动展开最新行 = 部分有（流式全显 / done 后整卡折叠，无 per-line accordion）
+  2. 延迟折叠+耗时 = 有（1s setTimeout + 已思考用时 N 秒）
+  3. 摘要规则 = 部分有（流式期间 preview 最新段 fade-swap，无完整句子提取）
+  4. 状态机 = 有（class toggle think-live-collapsed，等效 aria-expanded）
+  5. 流式 MD = 部分有（ol/ul 列表有，bold/italic/code 无）
+- **结论**：2/4/5 已有或差距小；1 差距最大（per-line accordion 重写，中等工作量）；3 小改（句子提取规则替换最新段）。
+- 详细对照表与融合方案见群回执。
+
+
+
+## 批128（2026-11-14 12:2x，包工头白班）七维度 UI 侦查报告（只读）
+
+- 侦查范围：console.js + index.html + mobile.html + mobile_app.js，七维度逐条实抓。
+- 完整报告落盘：交付中心/汇报资料/批128_UI七维度侦查报告_20261114.md
+- 核心发现：滚动管理是 P0 唯一项（7 处无条件硬滚底）；工具调用三层渐进披露缺失（P1）；移动端适配最完整（无差距）。
+- 参考组件评估：React 组件不可直接引入（原生 JS 无打包器），逻辑可读源码借鉴。
+
+## 批131/133（2026-11-14 15:1x，包工头套餐白班）全端图标收尾闭环 + 批130 红灯修复
+
+- **自适应图标接线核验**：mipmap-anydpi-v26/ic_launcher.xml（foreground=@mipmap/ic_launcher_foreground，background=@color/ic_launcher_background=#FFFFFF）与 AndroidManifest @mipmap/ic_launcher 引用此前已就位，本批复核无需改；五密度 ic_launcher/ic_launcher_round/ic_launcher_foreground 三件套（12:59 时间戳）全套落位。
+- **favicon 接线**：index.html L1794 原 data:, 占位 link 替换为 favicon_32.png（+apple-touch-icon 192）；备份 index.html.bak-20261114。xiaoju3.spec datas 增 favicon_32.png/favicon_192.png 两行（备份 xiaoju3.spec.bak-20261114）。
+- **批130 红灯根治（方案 b 改代码）**：_smartScroll 三件套（批129 插入）误落在 appendUserMessage（L4058）函数体内，调用点在兄弟函数（appendBotMessage/sendMessageStream/sendMessageLegacy）= 真实浏览器同样 ReferenceError，属真实缺陷非桩限制。整块 52 行搬至 IIFE 顶层作用域；备份 console.js.bak-20261114。node --check PASS，test_streamcard_runtime_smoke 1 passed。
+- **全仓回归**：4081 passed / 41 skipped / 0 failed（批130 要求达成）。
+- **重打包**：PC build_exe.bat 全过（bs4 PYZ 闸 PASS，Copying icon to EXE 实锚，favicon 双件入 _internal），setup 165,653,116B 归位 jiaofu/电脑/正式版/xiaoju3-2.5.3.23-setup.exe；APK vc77 v1.0.1.7 三道闸全过（5,183,494B）归位安装包/手机/xiaoju3-phone-v1.0.1.7.apk（不含 console.js/favicon，图标件未受影响，包有效）。
+- **视觉自证实抓**：exe PE 图标 ExtractAssociatedIcon 抽取=狐狸新图（_dev/shots/icon_pc_exe_32.png + 256 放大版）；手机 xiaoju_test 纯净 AVD 装 vc77 后抽屉截图=狐狸图标 Pixel 圆形裁切正常（_dev/shots/icon_phone_home_vc77.png）。
+- **未验证**：浏览器标签页 favicon 未截浏览器整窗（headless 截不到标签条），以 favicon_32.png 渲染+dist 内文件实锚代替；PC 桌面快捷方式图标未验（升级生产实例须老板同意，未装）。
