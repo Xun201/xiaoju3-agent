@@ -8184,6 +8184,82 @@ _smartScroll();
                 senseRow.appendChild(senseChk);
                 senseRow.appendChild(senseLabel);
                 bodyEl.appendChild(senseRow);
+                // 批135：小橘察觉（展示层③）——只显示结论级文案，绝不显示
+                // 进程名/窗口标题（脱敏红线②，引擎 add_sense_note 源头拦截）
+                const notes = d.sense_notes || [];
+                if (notes.length) {
+                    const noticeEl = document.createElement('div');
+                    noticeEl.style.cssText = 'font-size:12px;color:#8a6d1a;'
+                        + 'background:rgba(214,177,74,.08);border:1px solid '
+                        + 'rgba(214,177,74,.25);border-radius:8px;'
+                        + 'padding:6px 8px;margin:4px 0 8px;';
+                    noticeEl.textContent = '🐾 ' + notes[0].note
+                        + '（' + (notes[0].ts || '').slice(11, 16) + '）';
+                    bodyEl.appendChild(noticeEl);
+                    if (notes.length > 1) {
+                        const moreEl = document.createElement('details');
+                        moreEl.style.cssText = 'margin:0 0 8px 0;';
+                        const moreSum = document.createElement('summary');
+                        moreSum.style.cssText = 'cursor:pointer;font-size:12px;opacity:.75;';
+                        moreSum.textContent = '此前察觉 ' + (notes.length - 1) + ' 条';
+                        moreEl.appendChild(moreSum);
+                        notes.slice(1).forEach(function (n) {
+                            const row = document.createElement('div');
+                            row.style.cssText = 'font-size:12px;opacity:.8;margin:2px 0 2px 10px;';
+                            row.textContent = '· ' + n.note
+                                + '（' + (n.ts || '').slice(11, 16) + '）';
+                            moreEl.appendChild(row);
+                        });
+                        bodyEl.appendChild(moreEl);
+                    }
+                }
+                // 批135：滑动累计阈值 + 自定义不监控进程（本地配置）
+                const b135Row = document.createElement('div');
+                b135Row.style.cssText = 'display:flex;gap:6px;align-items:center;'
+                    + 'margin:4px 0 8px;flex-wrap:wrap;';
+                const budgetNum = document.createElement('input');
+                budgetNum.type = 'number'; budgetNum.min = '15'; budgetNum.max = '480';
+                budgetNum.value = d.work_budget_min || 90;
+                budgetNum.title = '滑动窗口内工作类应用累计达到该分钟数时，提醒你休息';
+                budgetNum.style.cssText = 'width:70px;';
+                const budgetLabel = document.createElement('span');
+                budgetLabel.style.cssText = 'font-size:12px;';
+                budgetLabel.textContent = '分钟内工作累计达';
+                const blInput = document.createElement('input');
+                blInput.type = 'text';
+                blInput.value = d.custom_blacklist || '';
+                blInput.placeholder = 'notepad.exe, 某私密软件.exe';
+                blInput.style.cssText = 'width:180px;font-size:12px;';
+                blInput.title = '逗号分隔进程名子串；命中即完全不监控（连计时都不留）';
+                const blLabel = document.createElement('span');
+                blLabel.style.cssText = 'font-size:12px;';
+                blLabel.textContent = '不监控进程（逗号分隔）';
+                const b135Btn = document.createElement('button');
+                b135Btn.textContent = '保存感知调优';
+                b135Btn.style.cssText = 'font-size:12px;cursor:pointer;';
+                b135Btn.addEventListener('click', function () {
+                    fetch('/api/proactive/config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            daily_limit: parseInt(num.value, 10),
+                            work_budget_min: parseInt(budgetNum.value, 10),
+                            custom_blacklist: blInput.value }),
+                    }).then(function (r) {
+                        return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+                    }).then(function (res) {
+                        showToast(res.ok ? '感知调优已保存（阈值 '
+                                          + res.j.data.work_budget_min + ' 分钟）'
+                                         : (res.j.error || '保存失败'));
+                        renderProactiveInto(bodyEl);
+                    }).catch(function () { showToast('保存失败'); });
+                });
+                b135Row.appendChild(budgetNum);
+                b135Row.appendChild(budgetLabel);
+                b135Row.appendChild(blInput);
+                b135Row.appendChild(blLabel);
+                b135Row.appendChild(b135Btn);
+                bodyEl.appendChild(b135Row);
 
                 // ---- 三层聚合（recent DESC → 反转 ASC 处理）----
                 const itemsAsc = (d.recent || []).slice().reverse();

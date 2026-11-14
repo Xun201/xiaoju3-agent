@@ -44,6 +44,7 @@ EVENT_DELTAS = {
     "active_window": 0.25,  # ⑫ 同一非小橘窗口久驻（进程名级，仅本地比对）
     "system_idle": 0.15,    # ⑬ 键鼠真实闲置（GetLastInputInfo 毫秒数）
     "env_change": 0.2,      # ⑭ HA 环境变化（实体 id 级，本地 diff）
+    "work_session": 0.25,   # 批135：滑动累计工作时长（防频繁切换误判）
 }
 STALE_DAYS = 7   # 久未做阈值（天）——todos 表无 due_date 列，用 created_at 老化
 
@@ -52,6 +53,17 @@ ACTIVE_WINDOW_MIN = 30    # 同一前台窗口久驻阈值（分钟）
 SYSTEM_IDLE_MIN = 30      # 键鼠闲置阈值（分钟）
 SELF_PROC_HINT = "xiaoju3"   # 自身窗口进程名包含即视为自己（不计事件）
 SENSE_META_KEY = "sense_enabled"   # 高级感知总开关（proactive_meta 本地存储）
+
+# ---- 批135 防蠢调优参数（全部 proactive_meta 本地配置，可调）----
+WORK_WINDOW_MIN = 120     # 滑动窗口长度（分钟）：累计判定回看时长
+WORK_BUDGET_MIN = 90      # 累计阈值（分钟）：窗内工作类进程累计≥此值触发
+WORK_SESSION_META_KEY = "work_session_budget_min"   # 累计阈值配置键
+CUSTOM_BLACKLIST_META_KEY = "sense_custom_blacklist"  # 自定义不监控进程（逗号分隔）
+# 工作类进程判定（滑动累计只计工作，浏览/娱乐切换不稀释工作时长）
+WORK_PROC_HINTS = ("code", "pycharm", "idea", "idea64", "webstorm",
+                   "devenv", "sublime", "notepad++", "typora", "obsidian",
+                   "winword", "excel", "powerpnt", "wps", "cmd", "powershell",
+                   "windowsterminal", "conhost", "git", "python")
 
 ENABLE_ENV = "XIAOJU3_PROACTIVE_ENABLED"
 DB_ENV = "XIAOJU3_PROACTIVE_DB_PATH"
@@ -455,6 +467,10 @@ def told_not_to_bother(now=None):
 # └──────────────────────────────────────────────────────────────────┘
 
 _aw_state = {"proc": "", "since": None, "fired": False}   # 窗口驻留计时（仅进程名，无标题）
+# 批135 滑动累计态（工作类进程 tick 级记录；仅进程名+时刻+间隔分钟，红线②）
+_work_log = []             # [(proc, ts, real_minutes)] 工作类 tick 记录（滚动裁剪）
+_work_fired_at = None      # 本次 work_session 已触发时刻（窗内只报一次）
+WORK_LOG_KEEP_MIN = 480    # tick 记录滚动保留（≥最大滑动窗 2 倍）
 
 
 def get_sense_enabled():
@@ -486,11 +502,138 @@ def set_sense_enabled(v):
         return False
 
 
+def _meta_get(key, default=None):
+    """proactive_meta 读单键（批135 本地配置通道；异常回退 default）。"""
+    try:
+        con = _connect()
+        row = con.execute("SELECT value FROM proactive_meta WHERE key = ?",
+                          (key,)).fetchone()
+        con.close()
+        return row[0] if row is not None else default
+    except Exception:
+        return default
+
+
+def get_custom_blacklist():
+    """自定义不监控进程名单（批135 任务①，红线③用户扩展）：逗号分隔
+    小写进程名子串。空名单/异常→()（desktop_tools 内置黑名单仍生效）。"""
+    raw = str(_meta_get(CUSTOM_BLACKLIST_META_KEY, "") or "").strip()
+    if not raw:
+        return ()
+    return tuple(x.strip().lower() for x in raw.split(",") if x.strip())
+
+
+def set_custom_blacklist(items):
+    """写自定义名单（dashboard/console 调用）：接受逗号分隔串或序列；
+    覆盖写。成功返回清洗后的元组，异常/空写回空串返回 ()。"""
+    try:
+        if isinstance(items, str):
+            cleaned = tuple(x.strip().lower() for x in items.split(",")
+                            if x.strip())
+        else:
+            cleaned = tuple(str(x).strip().lower() for x in items
+                            if str(x).strip())
+        con = _connect()
+        con.execute("INSERT INTO proactive_meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (CUSTOM_BLACKLIST_META_KEY, ",".join(cleaned)))
+        con.commit()
+        con.close()
+        return cleaned
+    except Exception:
+        return ()
+
+
+def is_user_blocked_proc(proc):
+    """自定义名单命中判定（红线③扩展面）：子串匹配，任何异常=False
+    （不误拦——desktop_tools 内置黑名单才是强制层）。"""
+    p = str(proc or "").lower()
+    if not p:
+        return False
+    return any(name and name in p for name in get_custom_blacklist())
+
+
+def get_work_budget_min():
+    """滑动累计阈值（分钟，批135 任务②）：proactive_meta 可调，
+    异常/非法回退 WORK_BUDGET_MIN。"""
+    try:
+        v = float(_meta_get(WORK_SESSION_META_KEY, WORK_BUDGET_MIN))
+        if 0 < v <= 480:
+            return v
+    except (TypeError, ValueError):
+        pass
+    return WORK_BUDGET_MIN
+
+
+def set_work_budget_min(minutes):
+    """写累计阈值（console/dashboard 调用）：15-480 分钟夹钳，越界 None。"""
+    try:
+        v = float(minutes)
+    except (TypeError, ValueError):
+        return None
+    if not 15 <= v <= 480:
+        return None
+    try:
+        con = _connect()
+        con.execute("INSERT INTO proactive_meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (WORK_SESSION_META_KEY, str(v)))
+        con.commit()
+        con.close()
+        return v
+    except Exception:
+        return None
+
+
+def is_work_proc(proc):
+    """工作类进程判定（滑动累计计入口径；子串匹配，异常=False 不计）。"""
+    p = str(proc or "").lower()
+    return any(h in p for h in WORK_PROC_HINTS)
+
+
+# ---- 批135 感知记录（展示层消费：只存结论级文案，红线②禁进程名）----
+_sense_notes = []          # [{ts, note}] 最新在后，仅内存（不落盘不外发）
+SENSE_NOTES_MAX = 30       # 容量上限（防长挂内存膨胀）
+
+
+def add_sense_note(note, now=None):
+    """记一条「小橘察觉」结论（展示层③）：只收结论文案，绝收进程名/
+    窗口标题——带进程名的调用在源头拦截。超限裁最旧。"""
+    text = str(note or "").strip()
+    if not text:
+        return
+    for name in get_custom_blacklist():
+        if name and name in text.lower():
+            return   # 结论里含自定义敏感词=拒收（防进程名经文案泄漏）
+    now = now or datetime.now()
+    _sense_notes.append({"ts": now.isoformat(timespec="seconds"),
+                         "note": text[:120]})
+    if len(_sense_notes) > SENSE_NOTES_MAX:
+        del _sense_notes[:len(_sense_notes) - SENSE_NOTES_MAX]
+
+
+def get_sense_notes(limit=10):
+    """展示层读「小橘察觉」（最新在前，只结论无原始数据）。"""
+    return list(reversed(_sense_notes[-max(1, min(limit, SENSE_NOTES_MAX)):]))
+
+
+def clear_sense_notes():
+    """清察觉记录（测试钩子/面板清空按钮）。"""
+    del _sense_notes[:]
+
+
 def reset_aw_state():
     """窗口驻留状态清零（测试钩子/窗口切换用；只存进程名与时刻）。"""
     _aw_state["proc"] = ""
     _aw_state["since"] = None
     _aw_state["fired"] = False
+
+
+def reset_work_state():
+    """滑动累计态清零（测试钩子/开关关闭用；红线③零痕迹同款）。"""
+    del _work_log[:]
+    global _work_fired_at
+    _work_fired_at = None
 
 
 def _get_foreground_proc():
@@ -504,10 +647,17 @@ def _get_foreground_proc():
 
 
 def collect_active_window_event(now):
-    """活跃窗口久驻事件（红线①②③注释见区块头）。
-    同一非自身、非敏感前台进程驻留 >=ACTIVE_WINDOW_MIN 分钟 →
-    一次性 active_window 事件；窗口切换重置计时；敏感/自身进程=零痕迹。"""
+    """活跃窗口久驻事件（红线①②③注释见区块头；批135 扩展）。
+    ① 自定义黑名单（用户在控制台配置的不监控进程）与 desktop_tools 内置
+       黑名单同权：命中=空事件+驻留计时清零+零痕迹；
+    ② 判定改滑动累计（批135 任务②）：单窗口驻留判定保留（ACTIVE_WINDOW_MIN），
+       另加「近 WORK_WINDOW_MIN 分钟内工作类进程累计≥work_budget」触发
+       work_session 事件——频繁切换不再重置计时（痛点实锚：5 分钟切一次
+       IDE/浏览器，旧逻辑永不报）。
+    红线②：全程只进程名，累计态只有 (proc, ts) 对；触发只记结论级
+    add_sense_note（「连续工作很久」），绝不落进程名。"""
     if not get_sense_enabled():
+        reset_work_state()   # 红线④：关=累计态静默清零
         return []
     proc = _get_foreground_proc()
     if not proc:
@@ -518,7 +668,41 @@ def collect_active_window_event(now):
     from desktop_tools import is_sensitive_proc
     if is_sensitive_proc(proc):
         reset_aw_state()   # 红线③：敏感软件零痕迹（连驻留计时都不留）
+        reset_work_state()
         return []
+    if is_user_blocked_proc(proc):
+        # 批135 任务①：用户自定义不监控=该进程零痕迹（不记本次 tick、
+        # 驻留计时清零）。工作累计不清零——用户视角「写码中随手开
+        # notepad」不应把工作时长清光（批135 长测实测修正）；该进程
+        # 本身不在 _work_log 里出现=零痕迹语义保住。
+        reset_aw_state()
+        return []
+    # 滑动累计判定（工作类进程 tick 级记账；真实工作分钟=相邻 tick 实际
+    # 间隔之和——5 分钟一切窗的场景每次 tick 记 5 分钟而非 1，语义对齐
+    # 「窗内真实工作时长」）
+    if is_work_proc(proc):
+        if _work_log:
+            _work_log.append((proc, now,
+                              (now - _work_log[-1][1]).total_seconds() / 60.0))
+        else:
+            _work_log.append((proc, now, 0.0))
+        cutoff = now - timedelta(minutes=WORK_LOG_KEEP_MIN)
+        while _work_log and _work_log[0][1] < cutoff:
+            del _work_log[0]
+        window_start = now - timedelta(minutes=WORK_WINDOW_MIN)
+        budget = get_work_budget_min()
+        worked_min = sum(d for _p, ts, d in _work_log if ts >= window_start)
+        global _work_fired_at
+        window_hit = (worked_min >= budget
+                      and (_work_fired_at is None
+                           or (now - _work_fired_at).total_seconds()
+                           >= WORK_WINDOW_MIN * 60))
+        if window_hit:
+            _work_fired_at = now
+            add_sense_note("小橘注意到你连续工作很久了，喝口水歇歇眼睛",
+                           now)
+            return [("work_session", EVENT_DELTAS["work_session"])]
+    # 单窗口久驻判定（批134 原语义保留）
     if proc != _aw_state["proc"]:
         reset_aw_state()
         _aw_state["proc"] = proc
@@ -528,6 +712,7 @@ def collect_active_window_event(now):
         dwell_min = (now - _aw_state["since"]).total_seconds() / 60.0
         if dwell_min >= ACTIVE_WINDOW_MIN:
             _aw_state["fired"] = True   # 同一窗口会话只报一次
+            add_sense_note("小橘注意到你在一个窗口里待了很久了", now)
             return [("active_window", EVENT_DELTAS["active_window"])]
     return []
 

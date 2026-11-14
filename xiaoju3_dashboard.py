@@ -2700,6 +2700,11 @@ def api_proactive_recent():
             "today_fire_count": proactive._today_fire_count(con, today),
             "daily_limit": proactive._daily_limit(con),
             "sense_enabled": proactive.get_sense_enabled(),
+            # 批135：滑动累计阈值/自定义黑名单/「小橘察觉」结论（脱敏红线②：
+            # 只有结论文案，无进程名/窗口标题）
+            "work_budget_min": proactive.get_work_budget_min(),
+            "custom_blacklist": ",".join(proactive.get_custom_blacklist()),
+            "sense_notes": proactive.get_sense_notes(limit=10),
         }
         con.close()
         st = proactive._load_state(datetime.now())
@@ -2728,9 +2733,20 @@ def api_proactive_config():
     # 批134：高级感知总开关（可选字段；缺省不动现值）
     if "sense_enabled" in body:
         proactive.set_sense_enabled(bool(body.get("sense_enabled")))
+    # 批135：滑动累计阈值 + 自定义黑名单（可选字段；写口统一本地配置）
+    work_budget = None
+    if "work_budget_min" in body:
+        work_budget = proactive.set_work_budget_min(body.get("work_budget_min"))
+        if work_budget is None:
+            return jsonify({"code": 400,
+                            "error": "work_budget_min 须为 15-480 的分钟数"}), 400
+    if "custom_blacklist" in body:
+        proactive.set_custom_blacklist(str(body.get("custom_blacklist") or ""))
     return jsonify({"code": 200, "data": {
         "daily_limit": n,
-        "sense_enabled": proactive.get_sense_enabled()}})
+        "sense_enabled": proactive.get_sense_enabled(),
+        "work_budget_min": proactive.get_work_budget_min(),
+        "custom_blacklist": ",".join(proactive.get_custom_blacklist())}})
 
 
 # ==================== 小工具面板只读 API（#UI 批 2，2026-10-14） ====================
