@@ -671,10 +671,11 @@ def collect_active_window_event(now):
         reset_work_state()
         return []
     if is_user_blocked_proc(proc):
-        # 批135 任务①：用户自定义不监控=该进程零痕迹（不记本次 tick、
-        # 驻留计时清零）。工作累计不清零——用户视角「写码中随手开
-        # notepad」不应把工作时长清光（批135 长测实测修正）；该进程
-        # 本身不在 _work_log 里出现=零痕迹语义保住。
+        # 批135 任务① / 批136 口径定死（老板确认的双轨语义，注释写死防漂移）：
+        # 注意：自定义黑名单不清零工作累计，防误伤长任务——写码中随手开
+        # notepad 不应把工作时长清光；该进程本身不进 _work_log（零痕迹）。
+        # 对比：敏感进程（desktop_tools 内置密码管理器黑名单）=保守清零
+        # （reset_work_state 一起调，凭据类宁可错杀）。
         reset_aw_state()
         return []
     # 滑动累计判定（工作类进程 tick 级记账；真实工作分钟=相邻 tick 实际
@@ -712,7 +713,7 @@ def collect_active_window_event(now):
         dwell_min = (now - _aw_state["since"]).total_seconds() / 60.0
         if dwell_min >= ACTIVE_WINDOW_MIN:
             _aw_state["fired"] = True   # 同一窗口会话只报一次
-            add_sense_note("小橘注意到你在一个窗口里待了很久了", now)
+            add_sense_note("小橘注意到你在一个应用里待了很久了", now)
             return [("active_window", EVENT_DELTAS["active_window"])]
     return []
 

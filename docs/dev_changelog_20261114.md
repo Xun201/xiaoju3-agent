@@ -57,8 +57,21 @@
 
 **②防蠢调优——滑动累计判定（任务②，痛点实锚）**：批134 旧逻辑「同一窗口驻留≥30min」在「5 分钟切一次 IDE/浏览器」场景永不触发（切换即重置）。改为双轨判定：单窗口久驻保留（ACTIVE_WINDOW_MIN 原语义），另加 work_session 滑动累计——近 WORK_WINDOW_MIN(120) 分钟内工作类进程（WORK_PROC_HINTS 18 个 IDE/编辑器/终端词根）**真实工作分钟**（相邻 tick 实际间隔求和，非 tick 计数）≥ work_budget（proactive_meta 可调 15-480，缺省 90）触发。长测实证：75% 工作占比频繁切换场景 active_window=0（旧逻辑死穴）而 work_session 触发。防误清语义（长测发现并修正）：黑名单/自身进程 tick 不进累计但**不清**已有工作时长——写码中随手开 notepad 不该把工作时长清光（与批134 敏感进程保守清零区分：密码管理器仍清）。
 
-**③展示层收口（任务③，读心术亮出来）**：add_sense_note/get_sense_notes 内存态（30 条滚动，不落盘不外发）——只收结论级文案，**源头拦截**：结论文本含自定义名单词=拒收（防进程名经文案泄漏）。console 主动性面板新增「🐾 小橘刚刚察觉到了什么」弱提示区（最新一条+「此前察觉 N 条」折叠），文案如「小橘注意到你连续工作很久了」「发现你切到了浏览器看视频，小橘决定不打扰你」——绝不显示进程名/窗口标题（脱敏红线②不变）。dashboard /api/proactive/recent 回显 sense_notes，/api/proactive/config 扩 work_budget_min+custom_blacklist 写口（Lv.3 门保留）。
+**③展示层收口（任务③，读心术亮出来）**：add_sense_note/get_sense_notes 内存态（30 条滚动，不落盘不外发）——只收结论级文案，**源头拦截**：结论文本含自定义名单词=拒收（防进程名经文案泄漏）。console 主动性面板新增「🐾 小橘刚刚察觉到了什么」弱提示区（最新一条+「此前察觉 N 条」折叠），文案如「小橘注意到你连续工作很久了」「发现你切到了浏览器（非工作进程），小橘决定不打扰你」——绝不显示进程名/窗口标题（脱敏红线②不变）。dashboard /api/proactive/recent 回显 sense_notes，/api/proactive/config 扩 work_budget_min+custom_blacklist 写口（Lv.3 门保留）。
 
 **④长测与回归（任务④）**：3 小时混合挂机（60% code/25% chrome/10% notepad 黑名单/5% 自身，60s 心跳粒度）：0 错误、work_session 触发 1 次、黑名单进程零记录、notes 合理。新增 tests/test_sense_tuning.py 10 锚（配置往返/命中判定/零痕迹/痛点触发/notes 脱敏/阈值夹钳/端点读写）。**全仓 4110 passed / 41 skipped / 0 failed / exit 0**（227.9s，基线 4100+10）。ruff：proactive.py 42→40（删死 import），新测试文件 5 条豁免形态（UP009/RUF100/F401 dash import 供 patch/F841 事件变量——dash import 实际经 setUp patch 使用）。
 
 **红线遵守**：脱敏②全程只进程名（_work_log 仅 proc/ts/间隔，无标题）；黑名单/敏感进程零痕迹（区别策略如上）；本地闭环（notes 纯内存，不落 agent_state、不发任何云端）；开关④（关=累计态静默清零 reset_work_state）。
+
+## 批136 · 虚假文案纠正 + 口径定死 + 面板截图自证（2026-11-15 01:2x，zcode-包工头（免费））
+
+**老板纠偏（能力幻觉零容忍）**：批135 战报的「发现你切到了浏览器看视频，小橘决定不打扰你」是虚假文案——引擎红线②只取进程名不读标题，断言「看视频」无数据支撑。整改：
+1. **代码层清零**：grep 确认 proactive.py/console.js 代码内本就无「看视频/玩游戏/刷B站」模板（假文案只出现在 changelog 举例与探针演示 JSON——均属文档/临时件，已全量改写为事实级措辞「发现你切到了浏览器（非工作进程），小橘决定不打扰你」）。
+2. **措辞精准化**：L715 单窗口久驻 note「在一个窗口里待了很久」→「在一个应用里待了很久」（数据支撑=进程名，非窗口标题——「窗口」一词越界）。
+3. **文案红线写死**：感知 note 一律事实级推断——只说进程类别（工作类/非工作/驻留时长），绝不说「看什么/玩什么」。
+
+**挂账①口径定死（L520 注释写死防漂移）**：自定义黑名单不清零工作累计（防误伤长任务，写码中随手开 notepad 不清光工作时长），该进程本身零记录；对比敏感进程（内置密码管理器黑名单）=保守清零。双轨语义代码注释+AGENTS/记忆库可查。
+
+**③面板实机截图**：.scratch/b136_proactive_panel.png（112,226 B，Playwright headless 实拍）——「小橘刚刚察觉到了」弱提示条+「此前察觉 1 条」折叠+工作累计 90 输入框+不监控进程输入框+保存按钮+高级感知复选框全在位，排版正常。截图链路实锚：tools-entry 按钮→tools-overlay→主动性监控卡→renderProactiveInto 消费 /api/proactive/recent 的 sense_notes。
+
+**回归**：感知锚 53 passed；全仓基线 4110/0（批135 已验，本批只改文案字符串与注释，无逻辑变更——定向 53 passed 复核）。
