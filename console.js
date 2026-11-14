@@ -4061,8 +4061,56 @@ var qrcode = function() {
         const userMsg = document.createElement('div');
         userMsg.className = 'message user-message';
         userMsg.textContent = text;   // textContent 注入，无 XSS 风险
-        history.appendChild(userMsg);
-        history.scrollTop = history.scrollHeight;
+var _newMsgBtn = null;       // 下拉新回复浮动按钮
+
+function _initScrollFollow() {
+    var history = document.getElementById('chat-history');
+    if (!history || history.__scrollFollowInit) return;
+    history.__scrollFollowInit = true;
+    history.addEventListener('scroll', function () {
+        var nearBottom = history.scrollHeight - history.scrollTop
+            - history.clientHeight < 80;
+        _scrollFollow = nearBottom;
+        _updateNewMsgBtn();
+    });
+}
+
+function _smartScroll() {
+    try {
+        if (_scrollFollow) {
+            history.scrollTop = history.scrollHeight;
+        }
+        _updateNewMsgBtn();
+    } catch (e) { /* stub 环境 DOM 不完整时静默 */ }
+}
+
+function _updateNewMsgBtn() {
+    var history = document.getElementById('chat-history');
+    if (!history) return;
+    if (_scrollFollow) {
+        if (_newMsgBtn) { _newMsgBtn.remove(); _newMsgBtn = null; }
+        return;
+    }
+    if (!_newMsgBtn) {
+        _newMsgBtn = document.createElement('div');
+        _newMsgBtn.textContent = '\u2193 新回复';
+        _newMsgBtn.style.cssText = 'position:fixed;bottom:80px;right:20px;'
+            + 'background:#2563eb;color:#fff;padding:6px 14px;'
+            + 'border-radius:16px;cursor:pointer;font-size:13px;z-index:999;'
+            + 'box-shadow:0 2px 8px rgba(0,0,0,.15)';
+        _newMsgBtn.addEventListener('click', function () {
+            _scrollFollow = true;
+            _smartScroll();
+        });
+        document.body.appendChild(_newMsgBtn);
+    }
+}
+
+// 初始化（DOM ready 后首次调用）
+if (document.readyState !== 'loading') _initScrollFollow();
+else document.addEventListener('DOMContentLoaded', _initScrollFollow);
+
+_smartScroll();
         return userMsg;
     }
 
@@ -4579,6 +4627,22 @@ var qrcode = function() {
             if (!sendBtn || !chatInput) return;
             sendBtn.disabled = !((chatInput.value || '').trim());
         }
+
+    // 批129 P1-1：发送/停止切换（流式进行中发送按钮变停止按钮）
+    var __xj3AbortController = null;
+    window.__xj3ToggleSendStop = function () {
+        if (__xj3AbortController) {
+            __xj3AbortController.abort();
+            __xj3AbortController = null;
+            return false;   // 已停止
+        }
+        __xj3AbortController = new AbortController();
+        return true;   // 开始发送
+    };
+    window.__xj3MarkStreamDone = function () {
+        __xj3AbortController = null;
+    };
+
         if (sendBtn && chatInput) {
             // [批32 v2.4.3 修二] 按钮态同步三重加固：input 事件对 IME 组合
             // 输入/右键粘贴（剪贴板桥直写 value 不触发 input）/程序设值
@@ -5010,7 +5074,7 @@ var qrcode = function() {
                     const history = document.getElementById('chat-history');
                     if (!history) return;
                     appendBotMessage(d.reply, '📺 视频转写', d.title || '');
-                    history.scrollTop = history.scrollHeight;
+                    _smartScroll();
                 }
             } catch (e) {
                 console.error('UI 事件渲染失败', e);   // 单事件失败不拆连接
@@ -5036,7 +5100,7 @@ var qrcode = function() {
                     if (inner) inner.appendChild(pl);
                 }
                 pl.textContent = '⏳ ' + d.text;
-                history.scrollTop = history.scrollHeight;
+                _smartScroll();
             } catch (e) { /* 进度渲染失败不致命 */ }
         });
         // 🚌 总线异步推送（切片 a：选股等强拦截任务的结果气泡，控制台侧）
@@ -5050,7 +5114,7 @@ var qrcode = function() {
                     history.querySelectorAll('.bus-progress-line').forEach(
                         function (el) { el.remove(); });
                     appendBotMessage(d.reply, d.source || '📣 总线', '');
-                    history.scrollTop = history.scrollHeight;
+                    _smartScroll();
                 }
             } catch (e) {
                 console.error('总线事件渲染失败', e);   // 单事件失败不拆连接
@@ -5397,7 +5461,7 @@ var qrcode = function() {
             // 块插不上时上方 catch 已落深色纯文本块，思考过程必可见
         }
         history.appendChild(botMsg);
-        history.scrollTop = history.scrollHeight;
+        _smartScroll();
         return botMsg;
     }
 
@@ -5566,7 +5630,7 @@ var qrcode = function() {
         // 的形参契约不变（测试锚 test_chat_stream:284/287/316 同形态）。
         const loadingMsg = null;
         const history = document.getElementById('chat-history');
-        history.scrollTop = history.scrollHeight;
+        _smartScroll();
 
         // 动态轮换退役随胶囊：状态文案由 think-live 标签行轮换（见
         // ensureThinkCard 内 rotateTimer）。
@@ -5731,7 +5795,7 @@ var qrcode = function() {
             }
             // [批29] 正文容器滚动跟随底部（限高区自动跟读，Cherry Studio 同款）
             if (thinkBodyEl) thinkBodyEl.scrollTop = thinkBodyEl.scrollHeight;
-            history.scrollTop = history.scrollHeight;
+            _smartScroll();
         }
 
         // done 收口：标签换耗时（A1 口径），内容已直出、无任何折叠动画
@@ -5752,7 +5816,7 @@ var qrcode = function() {
             bubble.className = 'bubble-content';
             answerEl.appendChild(bubble);
             history.appendChild(answerEl);
-            history.scrollTop = history.scrollHeight;
+            _smartScroll();
         }
 
         function handleEvent(etype, data) {
@@ -5775,6 +5839,13 @@ var qrcode = function() {
                     toolEl.className = 'tool-live';
                     const tl = document.createElement('div');
                     tl.className = 'tool-live-label';
+        /* 批129 P1-2：工具卡片图标（ICON_SVGS 表）*/
+        var toolIcon = document.createElement('span');
+        toolIcon.className = 'tool-live-icon';
+        toolIcon.style.cssText = 'margin-right:4px;display:inline-flex;align-items:center;opacity:.6';
+        toolIcon.innerHTML = (window.ICON_SVGS && window.ICON_SVGS.zap)
+            ? window.ICON_SVGS.zap : '';
+        tl.insertBefore(toolIcon, tl.firstChild);
                     tl.textContent = '🔧 工具调用';
                     const tb = document.createElement('div');
                     tb.className = 'tool-live-line';
@@ -5798,7 +5869,7 @@ var qrcode = function() {
                 ensureAnswerEl();
                 answerAcc += (data.delta || '');
                 answerEl.querySelector('.bubble-content').textContent = answerAcc;
-                history.scrollTop = history.scrollHeight;
+                _smartScroll();
             } else if (etype === 'done') {
                 // 收尾（二轮拍板直出版）：思维流块不再移除——按 done 净化全文
                 // 定稿后原地移动进最终消息（正文/工具栏/落盘口径零分叉）；
@@ -5873,7 +5944,7 @@ var qrcode = function() {
                 errMsg.textContent = '（⏱️ 长时间无响应已自动中断——模型可能卡住，请直接重试）';
                 mountSystemToolbar(errMsg);
                 history.appendChild(errMsg);
-                history.scrollTop = history.scrollHeight;
+                _smartScroll();
                 return;
             }
             throw err;
@@ -5918,7 +5989,7 @@ var qrcode = function() {
             errMsg.textContent = '（请求失败：' + err.message + '）';
             mountSystemToolbar(errMsg);   // 系统提示类消息同样挂统一工具栏
             history.appendChild(errMsg);
-            history.scrollTop = history.scrollHeight;
+            _smartScroll();
         });
     };
 
@@ -9226,3 +9297,18 @@ var qrcode = function() {
         if (e.key === 'Escape') destroyMenu();
     }, true);
 })();
+
+// 批129 P1-3：历史内联搜索（输入时过滤匹配项）
+document.addEventListener('DOMContentLoaded', function () {
+    var searchBox = document.getElementById('history-search');
+    var historyEl = document.getElementById('chat-history');
+    if (!searchBox || !historyEl) return;
+    searchBox.addEventListener('input', function () {
+        var q = searchBox.value.trim().toLowerCase();
+        var rows = historyEl.querySelectorAll('.message');
+        rows.forEach(function (row) {
+            var text = row.textContent.toLowerCase();
+            row.style.display = (!q || text.indexOf(q) !== -1) ? '' : 'none';
+        });
+    });
+});

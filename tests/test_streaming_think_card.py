@@ -81,7 +81,7 @@ class DirectOutStructureTests(unittest.TestCase):
         self.assertLess(body.index("classList.remove('think-live-waiting')"),
                         body.index("const segs = splitThinkStageLines(thinkAcc);"))
         self.assertIn("querySelectorAll('.think-skeleton-line')", body)
-        self.assertIn("history.scrollTop = history.scrollHeight;", body)
+        self.assertIn("_smartScroll();", body)
 
     def test_retired_family_gone(self):
         """折叠**卡**家族退役（反锚）：旧构建器/打字机/徽章全不存在；
