@@ -85,6 +85,10 @@ datas=[
         #    兜底（ctypes 系统库零收录负担），图标 assets/xiaoju3.ico 已在 datas）──
         'tray_icon',
         'pystray',
+        # ── 批145 自动更新器（dashboard 函数内懒 import updater；显式双保险
+        #    防 onedir 静态分析漏收）+ nacl（updater ed25519 验签依赖）──
+        'updater',
+        'nacl',
         # ── OCR 预热（v2.3.0 发版批）：launcher 冻结态经 importlib 挂载
         #    warmup——脚本与 ocr_local 模块以 data 形态随包（_dev/ocr_*.py），
         #    spec datas 段已含（见 datas 清单 _dev 条目）──

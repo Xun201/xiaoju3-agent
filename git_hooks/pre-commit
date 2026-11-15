@@ -1,0 +1,3 @@
+#!/bin/sh
+# 批148：pre-commit 真实生效入口（core.hooksPath=git_hooks）
+python "git_hooks/pre_commit.py"

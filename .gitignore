@@ -63,7 +63,7 @@ dist/
 version_info.txt
 
 # _dev 整体永不入库（2026-11-03 红线灾后重建，队长令）
-_dev/
+_dev/*
 # Android 构建产物解追踪（2026-11-04 队长令：根级 build/ 规则对子目录不生效，须显式路径）
 android_app/android/app/build/
 android_app/android/.gradle/
@@ -84,7 +84,7 @@ BOOT_交接.md
 .env.*
 !.env.example
 交付中心/
-_dev/
+_dev/*
 # _dev/handover/ 交接单目录（2026-11-05 队长令）：被上方 _dev/ 整体忽略覆盖，
 # 本地留存（LATEST_HANDOVER.md 每次覆盖重建），永不入库——显式注释防误删
 OldBackups/
@@ -95,3 +95,22 @@ xiaoju3_data/
 # collab_desktop 打包产物
 collab_desktop/dist*/
 collab_desktop/build/
+
+# ==================== 批148 推送白名单/黑名单重构（老板拍板） ====================
+# 黑名单补强：agent_state 整目录默认忽略（除 *.example）；soul 私钥/导出包；
+# .scratch 工作区。
+agent_state/
+!agent_state/*.example
+agent_state/update_signing_key.json
+soul_pack_export/
+*.soul
+.scratch/
+
+# 批148 白名单：_dev/ 内强制入库文件。git 语法约束：目录整体忽略（_dev/）
+# 无法被文件级 ! 穿透，须改 `_dev/*`（内容级忽略）+ 逐层白名单父目录。
+!_dev/relay/
+_dev/relay/*
+!_dev/relay/deploy_cloud.py
+!_dev/m4_cloud_probe.py
+!_dev/AGENTS.md
+!_dev/Idea_Vault.md

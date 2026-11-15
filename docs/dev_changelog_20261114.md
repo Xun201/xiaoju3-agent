@@ -167,3 +167,12 @@
 
 - **SOP 落档**：AGENTS.md 末尾增「灵感漏斗与金矿探测器」节（三道筛子：查重→主线关联度（金矿画像/废塑料红线：按量扣费/纯 Web SaaS/炫技大跨度）→ROI（≤1 天进主线，大动干戈挂 _dev/Idea_Vault.md）+固定格式回执纪律）。备份 AGENTS.md.bak-20261115。Idea_Vault.md 建档（_dev 本地不入库）。
 - **首轮捞瓶子 3 个**：①huggingface/speech-to-speech（本地语音对话流水线 VAD/STT/LLM/TTS 全开源）→ 判强关联（语音即主动感知入口）；②openWakeWord（本地轻量唤醒词引擎，零训练可用自带模型+Verifier 降误触）→ 判强关联（「小橘」叫名唤醒，接感知引擎）；③CLI-Anything（HKUDS，任意软件转 Agent 可控 CLI）→ 强关联但早期挂 Idea_Vault（V-001）。详见群回执。
+
+## 批147/148（2026-11-15 17:5x，包工头套餐白班）灵感 SOP 定稿+唤醒词 PoC 挂起+打包修复+推送纪律重构+开源合规
+
+- **批147 SOP 定稿（AGENTS.md）**：定点查重（GitHub 搜索+依赖竖排，禁止全盘扫主人电脑）、许可证规则化（MIT/Apache/BSD 可用；GPL 只借鉴；无 LICENSE 默认不可用）、ROI 锚定（单人≤1 工作日且零新增依赖；引依赖自动升级三步对抗论证）、感知/唤醒类零云端红线（老板原话「到处扫我电脑和钱包买的 token 也遭不住」入档）。Idea_Vault：V-002 speech-to-speech 挂起（太吃算力）；M-001 openWakeWord 进主线限时 PoC。
+- **openWakeWord PoC（限时半天，判定=超时挂起）**：openwakeword 0.6.0 装通但 tflite-runtime 无 py3.14 wheel；切 onnx 路线直连 onnxruntime 三段链（melspectrogram→embedding→hey_jarvis 代位验证）跑通机械流程，但打分恒≈0——0.6.0 前端帧标定（5 帧/chunk vs 官方 8 帧滑动窗）与官方 tflite 预处理未对齐，需官方测试音频校准再约 0.5 天。按老板限时规则**挂起等排期**（PoC 件与模型留 .scratch/b147_wake）。
+- **批145 遗留修复**：xiaoju3.spec hiddenimports 显式加 updater+nacl（懒 import 双保险）；重打包（exe 46,564,496B，PYZ 7250 模块）；**PYZ 验尸实抓：updater IN / nacl IN / nacl.signing IN / bs4 IN / heartbeat IN / proactive IN**。console 更新面板增「更新器自检」按钮+/api/update/selftest（公钥解析/签名往返/源可达三查，零 token 不下载）。setup 183,595,941B 归位正式版。
+- **批148 推送纪律重构**：.gitignore 黑名单补强（agent_state/ 整目录除 *.example、update_signing_key.json、soul 导出、.scratch/）+白名单 4 文件穿透（_dev/relay/deploy_cloud.py、_dev/m4_cloud_probe.py、_dev/AGENTS.md、_dev/Idea_Vault.md；git 目录级忽略不可被文件级 ! 穿透→改 _dev/* 内容级+逐层白名单；.git/info/exclude 本地同款改——2026-11-03 _dev 永不入库旧令被批148 老板令显式覆盖，留痕）。pre-commit 钩子 git_hooks/pre_commit.py（文件名黑名单+内容 sk-/token=/password=/私钥特征扫描，命中拒提）+core.hooksPath=git_hooks；**实测：假 password 文件提交被 [pre-commit][REJECT] 拒绝**。cleanup_trash dry-run 0 条；仓库 size-pack 58.82MiB 无大文件跟踪异常。
+- **批148 历史考古**：git log --all 四路径——.env 零记录、*.db 零记录、agent_state/ 全为代码提交（lease_manager 等源码）、soul_pack* 全为代码提交；唯一历史事故 c3e6a7c（表情包运行时数据 181 文件误入）当时已止损撤出。**结论：历史无未处置敏感文件泄漏。**
+- **批148 开源合规**：LICENSE（MIT+附加条款：名称/Logo/感知引擎/HITL 链/多端协议为专属资产禁商用）+COMMERCIAL_TERMS.md（可闭源商用=核心引擎；可开源=工具脚本；禁商用=UI 设计与桌宠素材）。依赖协议扫描：全栈无 GPL/AGPL 硬传染，pystray=LGPLv3（pip 动态链接形态合规，先例在案）。软著 readiness：约 5 万+行、四个独创技术点（张力模型/HITL 票据机/六因子分流/Argon2id 双 KDF）、建议单软著申请、材料半天可备齐。
