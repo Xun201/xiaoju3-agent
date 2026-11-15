@@ -1989,12 +1989,15 @@
              齿轮/桌宠右键菜单「设置」，返回=设置页顶部「← 返回」 -->
         <!-- #UI修复（2026-10-13）：顶部 tab 栏取消——对话常显，终端/设置
              经 🧰 小工具面板进入（终端页自带 ← 返回） -->
-        <div class="chat-history" <!-- 批129 P1-3：历史内联搜索 -->
-        <div class="chat-history" <input type="text" id="history-search" class="history-search"
-        <div class="chat-history"     placeholder="搜索历史…" autocomplete="off"
-        <div class="chat-history"     style="display:none;width:calc(100% - 20px);margin:4px 10px;
-        <div class="chat-history"     padding:6px 10px;border:1px solid var(--border,#e5e7eb);
-        <div class="chat-history"     border-radius:8px;font-size:13px;outline:none;" />
+        <!-- 批129 P1-3：历史内联搜索（批139 畸形 markup 根治：原为 6 个断裂
+             <div class="chat-history"…，浏览器容错后成巨型容器吞掉
+             terminal/settings/keys/collab 四 pane 且 display:none——设置页
+             视觉不可见实锤，本行还原为单个 input 正确形态） -->
+        <input type="text" id="history-search" class="history-search"
+               placeholder="搜索历史…" autocomplete="off"
+               style="display:none;width:calc(100% - 20px);margin:4px 10px;
+                      padding:6px 10px;border:1px solid var(--border,#e5e7eb);
+                      border-radius:8px;font-size:13px;outline:none;" />
         <div class="chat-history" id="chat-history">
             <div class="message bot-message">你好！我是小橘3号，很高兴为你服务喵~</div>
         </div>
@@ -2021,10 +2024,25 @@
             </div>
             <!-- 灵魂包云备份（M6-② 批86 重放）：导出全部私有状态→WebDAV 原子上传。
                  口令=恢复唯一钥匙（丢失即灵魂丢失），弹窗输入绝不落 .env。 -->
-            <div class="soul-backup-row" id="soul-backup-row" style="display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--color-border, #e5e7eb);">
+            <div class="soul-backup-row" id="soul-backup-row" style="display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--color-border, #e5e7eb); flex-wrap:wrap;">
                 <span style="font-size:13px; color:var(--color-text-secondary);">灵魂包云备份</span>
                 <button id="soul-backup-btn" class="header-btn" type="button" title="导出记忆/待办/关系等全部状态并上传 WebDAV（半包永不落盘）">☁️ 备份</button>
+                <button id="soul-view-btn" class="header-btn" type="button" title="看一眼这份灵魂包里有什么——只显示清单与条数，绝不显示任何内容">看一眼包里有什么</button>
                 <span id="soul-backup-status" style="font-size:12px; color:var(--color-text-hint, #9aa4b2);"></span>
+            </div>
+            <!-- 灵魂包人读视图（批139，功能 4.5 / UI 6.4a）：三行看得懂 + 技术细节
+                 默认折叠 + 导出人读清单。红线：本区零记忆正文、零真实路径、
+                 SHA 只显示前 8 位。 -->
+            <div class="soul-view-card" id="soul-view-card" hidden style="padding:10px 14px; border-bottom:1px solid var(--color-border, #e5e7eb);">
+                <div id="soul-view-lines" style="font-size:13px; line-height:1.8; color:var(--color-text-secondary);"></div>
+                <details id="soul-view-detail" style="margin-top:6px;">
+                    <summary style="cursor:pointer; font-size:12px; color:var(--color-text-hint, #9aa4b2);">技术细节（每文件校验和前 8 位）</summary>
+                    <div id="soul-view-files" style="margin-top:4px; font-size:12px; color:var(--color-text-hint, #9aa4b2); line-height:1.7;"></div>
+                </details>
+                <div style="margin-top:8px; display:flex; gap:8px; align-items:center;">
+                    <button id="soul-view-md-btn" class="header-btn" type="button" title="下载这份人读清单为 Markdown 文件">导出人读清单</button>
+                    <button id="soul-view-close-btn" class="header-btn" type="button" title="收起视图">收起</button>
+                </div>
             </div>
             <div class="settings-list" id="settings-list">
                 <!-- 人格卡（#271 批 4，2026-10-15）：GET /api/persona/state 渲染

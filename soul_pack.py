@@ -299,6 +299,121 @@ def _write_with_backup(path, data):
     os.replace(tmp, path)
 
 
+# ==================== 灵魂包人读视图（批139，功能 4.5 / UI 6.4a） ====================
+# 老板不需要懂二进制也能看见包里有什么：版本、导出时间、文件清单（条数+SHA 前
+# 8 位）、脱敏说明。红线：本函数只消费 manifest 的**元数据**（path/size/sha256），
+# 绝不解密、绝不返回任何文件正文——记忆内容永不在此视图出现。
+# 敏感文件名脱敏：identity/tunnel 类文件只报「存在+大小」，不显示 SHA（防指纹
+# 对撞）；条目计数只统计**条数**（sqlite COUNT / JSON 数组长度），不采样内容。
+
+# 白名单文件 → 人话名（与 SOUL_FILES 一一对应；白名单外文件按文件名归并）
+SOUL_FILE_LABELS = {
+    "agent_state/history_console.json": "控制台聊天记录",
+    "agent_state/history_qq.json": "QQ 聊天记录",
+    "agent_state/todos.db": "待办库",
+    "agent_state/relationship.db": "关系库",
+    "agent_state/preference.json": "偏好设置",
+    "agent_state/tunnel_identity.json": "隧道身份",
+    "agent_state/emergency_fuse.json": "紧急熔断开关",
+}
+
+# 敏感文件：只报存在与大小，不显示 SHA（身份/密钥类，防指纹对撞）
+_SOUL_NO_SHA_FILES = {"agent_state/tunnel_identity.json"}
+
+
+def count_entries(path):
+    """单文件条目计数（功能 4.5「每文件多少条」）：只读 COUNT/长度，
+    绝不返回任何单元格或正文。JSON=数组长度/键数；sqlite=全表行数和；
+    其它类型=None（视图如实显示「未计数」）。"""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        if path.endswith(".json"):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                return len(data)
+            if isinstance(data, dict):
+                for key in ("messages", "records", "history", "items",
+                            "prefs"):
+                    if isinstance(data.get(key), list):
+                        return len(data[key])
+                return len(data)
+            return None
+        if path.endswith(".db"):
+            import sqlite3
+            con = sqlite3.connect(path)
+            try:
+                tables = [r[0] for r in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")]
+                return sum(con.execute(
+                    "SELECT COUNT(*) FROM %s" % t).fetchone()[0]
+                    for t in tables)
+            finally:
+                con.close()
+    except Exception:
+        return None
+    return None
+
+
+def _sensitive_key_paths(paths):
+    """疑似密钥项名单（只看路径名，零内容读取）：.env 快照、身份/私钥类。"""
+    hits = []
+    for p in paths:
+        name = str(p).rsplit("/", 1)[-1].lower()
+        if name == ".env" or name.startswith(".env.") or \
+                any(w in name for w in ("identity", "token", "secret",
+                                        "key", "credential")):
+            hits.append(p)
+    return hits
+
+
+def human_view(manifest, app_version=None, entries_by_path=None):
+    """manifest → 人读视图 dict（纯函数，零 IO 零解密零路径出户）。
+
+    三行制（UI 6.4a）：
+    - line_version：这是什么版本（打包版本+导出时间）
+    - line_contents：里面有什么（N 个文件，每类条数）
+    - line_privacy：隐私说明（脱敏 N 项；记忆正文永不在此页展示）
+    files_detail：每文件 {label, size, sha8, entries}——**无 path 字段**
+    （UI 6.4a 禁真实路径上屏，API 响应同样不带）；敏感文件 sha8=None。
+    entries_by_path：调用方按活文件条数注入（count_entries 的结果集）；
+    未注入/缺席=None → 前端显示「未计数」。"""
+    files = manifest.get("files", []) if isinstance(manifest, dict) else []
+    created = str(manifest.get("created") or manifest.get("created_at") or
+                  "未知时间")
+    ver = manifest.get("version")
+    line_version = "灵魂包版本 v%s，%s 导出" % (
+        ver if ver is not None else "?", created)
+    if app_version:
+        line_version += "（小橘3号 %s 打包）" % app_version
+
+    detail = []
+    for item in files:
+        p = str(item.get("path", ""))
+        label = SOUL_FILE_LABELS.get(p, p.rsplit("/", 1)[-1])
+        sha = item.get("sha256")
+        sha8 = None if p in _SOUL_NO_SHA_FILES else \
+            (str(sha)[:8] if sha else None)
+        entries = None
+        if entries_by_path and p in entries_by_path:
+            entries = entries_by_path[p]
+        detail.append({"label": label, "size": item.get("size"),
+                       "sha8": sha8, "entries": entries})
+    sensitive_n = len(_sensitive_key_paths(
+        [str(item.get("path", "")) for item in files]))
+    counted = [d["entries"] for d in detail if d["entries"] is not None]
+    line_contents = "共 %d 个文件" % len(detail)
+    if counted:
+        line_contents += "，约 %s 条记录" % sum(counted)
+    line_privacy = ("本次已自动脱敏 %d 项疑似密钥（校验和不再展示）；"
+                    "记忆正文永不在此页展示。" % sensitive_n)
+    return {"line_version": line_version, "line_contents": line_contents,
+            "line_privacy": line_privacy, "files_detail": detail,
+            "sensitive_count": sensitive_n, "created": created,
+            "pack_version": ver}
+
+
 def restore_pack(pack_path, base_dir, passphrase, dry_run=False):
     """恢复灵魂包：按快照时间合并（本地更新者保留）。返回报告 dict。"""
     manifest, files = read_pack(pack_path, passphrase)

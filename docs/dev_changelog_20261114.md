@@ -112,3 +112,12 @@
 - **包级一致性封签**：生产 _internal/console.js 与仓库 console.js **SHA256 逐字节一致**（dabd50065c26a846…），index.html 同（3e769f6ff2eeb4bc…）——生产=仓库 9ea1b39 实锚。
 - **发现并挂账一处遗留垃圾**：F:\XUNandxiaoju3\\_internal\\_internal\\ 旧安装残留目录（2026-11-04 13:15 时间戳，含旧 console.js 505,511B）——新包未引用此路径，属 onedir 覆盖安装历史残骸；删除须老板发话（涉及生产目录），先挂账不动。
 - **工作树残留**：build.gradle 改动 + ExampleInstrumentedTest.java 删除为套餐未提交改动，本批不动不提交（同文件单人写纪律，归属套餐后续批处理）。
+
+## 批139（2026-11-15 11:5x，包工头套餐接替免费线收口）灵魂包人读视图 + 批129 畸形 markup 根治
+
+- **接替缘由**：免费线额度耗尽断线于 soul view E2E 取证刚 PASS 处；套餐线接手复核+落账。
+- **灵魂包人读视图（功能 4.5 / UI 6.4a）**：soul_pack.py 增 human_view() 纯函数（三行制：版本+导出时间/文件清单条数/脱敏说明；白名单人话名；敏感文件只报存在+大小不显示 SHA 防指纹对撞；count_entries 只读 COUNT/长度绝不返回正文；API 响应无 path 字段禁真实路径上屏）+ xiaoju3_dashboard.py /api/soul/human_view + console.js「看一眼包里有什么」按钮与渲染 + index.html soul-view-btn。红线：只消费 manifest 元数据，记忆正文永不在此视图出现。
+- **批129 畸形 markup 根治（设置页视觉不可见实锤修复）**：index.html 历史 L1992 起批129 P1-3 插入的搜索框原为 6 个断裂的残缺 div 行，浏览器容错后成巨型容器吞掉 terminal/settings/keys/collab 四 pane 且 display:none——还原为单个 input 正确形态（免费线诊断，套餐线复核确认）。
+- **复核证据（套餐线独立实抓）**：定向测试 soul/dashboard/think 三件 257 passed；node --check console.js PASS；E2E 复跑 GOTO/CLICK/REDACTION/SHOT/MD 全 OK + E2E_ALL_PASS exit 0（make_server threaded，免费线修的探针自身缺陷非产品缺陷）；截图 b139_soul_view.png/b139_soul_view_detail.png 视觉自证（三行制/脱敏行/SHA 前 8 位/隧道身份不显示校验和/导出人读清单全在位）。
+- **顺带入库**：build.gradle vc77（1.0.1.7/versionCode 77，批131 出包 bump 落账）；ExampleInstrumentedTest 删除（Capacitor 脚手架残留，批126 dex 闸口径下仅真实测试类保留）。
+- **未验证**：真实生产灵魂包（WebDAV 云上包）的 human_view 未验（E2E 用本地生成包）；批138 遗留 _internal_internal 旧残骸处置仍待老板令。

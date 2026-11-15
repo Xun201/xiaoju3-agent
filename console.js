@@ -6788,6 +6788,115 @@ _smartScroll();
                 });
         });
     }
+
+    // ==================== 灵魂包人读视图（批139，功能 4.5 / UI 6.4a） ====================
+    // 「看一眼包里有什么」→ GET /api/soul/human_view → 三行制视图。
+    // 红线（UI 6.4a 禁区）：本区零记忆正文、零真实路径、SHA 只显示前 8 位；
+    // 敏感文件（隧道身份等）后端已置 SHA=null，前端只显示「已脱敏」。
+    const soulViewBtn = document.getElementById('soul-view-btn');
+    const soulViewCard = document.getElementById('soul-view-card');
+    const soulViewLines = document.getElementById('soul-view-lines');
+    const soulViewFiles = document.getElementById('soul-view-files');
+    const soulViewMdBtn = document.getElementById('soul-view-md-btn');
+    let _soulViewData = null;   // 最近一次人读视图缓存（供 Markdown 导出）
+
+    function soulViewRender(d) {
+        if (!soulViewLines) return;
+        const lines = [
+            '这是：' + d.line_version,
+            '里面：' + d.line_contents,
+            '隐私：' + d.line_privacy
+        ];
+        soulViewLines.innerHTML = lines.map(function (t) {
+            return '<div>' + escapeHtml(t) + '</div>';
+        }).join('');
+        if (soulViewFiles) {
+            const rows = (d.files_detail || []).map(function (f) {
+                const count = (f.entries != null) ? (' · ' + f.entries + ' 条') : '';
+                const shaTxt = f.sha8
+                    ? ('SHA ' + f.sha8 + '…')
+                    : '已脱敏（敏感文件不显示校验和）';
+                return '<div>' + escapeHtml(f.label + count) + ' · '
+                    + escapeHtml(shaTxt) + '</div>';
+            });
+            if (d.absent_count) {
+                rows.push('<div>缺席（本机暂无）' + Number(d.absent_count)
+                    + ' 项，恢复时如实跳过</div>');
+            }
+            soulViewFiles.innerHTML = rows.join('');
+        }
+        if (soulViewCard) soulViewCard.hidden = false;
+        if (soulViewMdBtn) soulViewMdBtn.disabled = false;
+    }
+
+    function soulViewMarkdown(d) {
+        // 导出人读清单 Markdown：给人看、也给未来的自己看（UI 6.4a）。
+        // 只含元数据行，零正文；时间戳来自包自身 created。
+        const L = [];
+        L.push('# 小橘3号 灵魂包人读清单');
+        L.push('');
+        L.push('- ' + d.line_version);
+        L.push('- ' + d.line_contents);
+        L.push('- ' + d.line_privacy);
+        L.push('');
+        L.push('| 文件 | 校验和（前 8 位） |');
+        L.push('| --- | --- |');
+        (d.files_detail || []).forEach(function (f) {
+            L.push('| ' + f.label + ' | '
+                + (f.sha8 ? f.sha8 + '…' : '已脱敏') + ' |');
+        });
+        if (d.absent_count) {
+            L.push('');
+            L.push('缺席（本机暂无）' + Number(d.absent_count)
+                + ' 项，恢复时如实跳过。');
+        }
+        L.push('');
+        L.push('> 本清单只含文件清单与校验和前 8 位，不含任何记忆正文；');
+        L.push('> 灵魂包本体已加密，口令是恢复的唯一钥匙。');
+        return L.join('\n');
+    }
+
+    if (soulViewBtn) {
+        soulViewBtn.addEventListener('click', function () {
+            soulViewBtn.disabled = true;
+            fetch('/api/soul/human_view').then(function (r) {
+                return r.json();
+            }).then(function (res) {
+                if (res.code !== 200) {
+                    showToast('❌ ' + (res.error || '视图获取失败'));
+                    return;
+                }
+                _soulViewData = res.data;
+                soulViewRender(res.data);
+            }).catch(function (err) {
+                showToast('❌ 视图请求失败: ' + err);
+            }).finally(function () { soulViewBtn.disabled = false; });
+        });
+    }
+    if (soulViewMdBtn) {
+        soulViewMdBtn.addEventListener('click', function () {
+            if (!_soulViewData) { showToast('先点「看一眼包里有什么」'); return; }
+            const md = soulViewMarkdown(_soulViewData);
+            const stamp = (_soulViewData.created || '').replace(/[^0-9]/g, '').slice(0, 14)
+                || String(Date.now());
+            const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = '灵魂包人读清单_' + stamp + '.md';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+            showToast('✅ 人读清单已下载（零正文，可放心保存）');
+        });
+    }
+    const soulViewCloseBtn = document.getElementById('soul-view-close-btn');
+    if (soulViewCloseBtn && soulViewCard) {
+        soulViewCloseBtn.addEventListener('click', function () {
+            soulViewCard.hidden = true;
+        });
+    }
     const settingsRefreshBtn = document.getElementById('settings-refresh');
     if (settingsRefreshBtn) settingsRefreshBtn.addEventListener('click', loadSettings);
     // #264 B2d③ B 方案：设置页「← 返回」= 回对话窗口（tab 栏无设置按钮后的退出路径）

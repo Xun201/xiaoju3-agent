@@ -354,6 +354,7 @@ LOCAL_TOKEN_SENSITIVE_PREFIXES = (
     "/api/settings",
     "/api/desktop/skills",
     "/api/soul/backup",      # 灵魂包=全部私有状态导出（批83）
+    "/api/soul/human_view",  # 灵魂包人读视图（批139）：元数据也是隐私结构
 )
 
 
@@ -2098,6 +2099,74 @@ def soul_backup():
         # 上传失败但本地包完好：200+uploaded=false（诚实，不谎报云端成功）
         result["data"]["note"] = "WebDAV 上传失败（本地包已留底）: %s" % e
     return jsonify(result)
+
+
+# ==================== 灵魂包人读视图（批139，功能 4.5 / UI 6.4a） ====================
+# GET /api/soul/human_view?pack=<文件名> → 三行制人读视图（版本/内容/隐私）。
+# 红线：只返回 manifest 元数据（文件名/大小/SHA 前 8 位），零解密零正文；
+# creator LV4 门 fail-closed（身份链异常=403），与 /api/soul/backup 同级。
+# pack 缺省=最新一份 .pack（人只关心"我最近这次备份里有什么"）。
+
+
+def _soul_pack_dir():
+    return os.path.join(paths.DATA_ROOT, SOUL_BACKUP_DIR_NAME)
+
+
+def _latest_soul_pack():
+    """soul_backups 目录里最新的 .pack（mtime 最新）；无包返回 None。"""
+    d = _soul_pack_dir()
+    if not os.path.isdir(d):
+        return None
+    packs = [p for p in os.listdir(d) if p.endswith(".pack")]
+    if not packs:
+        return None
+    return max(packs, key=lambda n: os.path.getmtime(os.path.join(d, n)))
+
+
+@app.route("/api/soul/human_view", methods=["GET"])
+def soul_human_view():
+    """灵魂包人读视图：manifest 元数据 → 三行制（绝不返回任何正文）。
+
+    - creator 门禁 fail-closed（同 /api/soul/backup：灵魂包元数据也属
+      高敏——文件名单本身即隐私结构）；
+    - pack 参数只取 basename（防路径穿越），且必须以 .pack 结尾；
+    - 包读不出/口令不对不碰——本端点**不解密**：manifest 在加密区内，
+      所以人读视图走 export_pack 的**落盘清单副本**不可行，改为现场
+      collect_files + build_manifest（与备份同源同清单，零口令零解密）。"""
+    # [锁定] creator gate fail-closed (LV4 only)
+    try:
+        from agent_state import identity_manager as _idm
+        _ident = _idm.current_identity()
+        _is_creator = _idm.is_creator(_ident)
+    except Exception:
+        _is_creator = False
+    if not _is_creator:
+        return jsonify({"code": 403,
+                        "error": "灵魂包视图需要 LV4 造物主设备——"
+                                 "请在电脑端控制台操作"}), 403
+    import soul_pack as _sp
+    try:
+        picked, absent = _sp.collect_files(paths.DATA_ROOT)
+        if not picked:
+            return jsonify({"code": 404,
+                            "error": "还没有可看的灵魂数据（白名单文件均缺席）"}), 404
+        manifest = _sp.build_manifest(picked, absent)
+    except _sp.SoulPackError as e:
+        return jsonify({"code": 400, "error": "灵魂包校验失败: %s" % e}), 400
+    # 条目计数（功能 4.5「每文件多少条」）：活文件只读 COUNT，零内容出户
+    entries_by_path = {}
+    for rel in _sp.SOUL_FILES:
+        p = os.path.join(paths.DATA_ROOT, rel.replace("/", os.sep))
+        if os.path.isfile(p):
+            entries_by_path[rel] = _sp.count_entries(p)
+    try:
+        _ver = __import__("xiaoju3").XIAOJU3_VERSION
+    except Exception:
+        _ver = None
+    view = _sp.human_view(manifest, app_version=_ver,
+                          entries_by_path=entries_by_path)
+    view["absent_count"] = len(absent)
+    return jsonify({"code": 200, "data": view})
 
 
 @app.route("/api/history", methods=["GET"])
