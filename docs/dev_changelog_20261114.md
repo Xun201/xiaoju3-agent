@@ -94,3 +94,21 @@
 **意外抓获并根治的真 bug（批137 转义地狱）**：fast-path 正则经手术脚本写入时双反斜杠双层转义损坏成「任意两字符」（hasMd 恒真=所有行走 MD 渲染路径）——改三连 includes/收窄正则；同族教训：手术写前端文件禁用正则字面量嵌套转义，改 indexOf/includes。
 
 **证据**：node --check PASS；dashboard+streamcard+sense+standing 定向 213+53+21 passed；全仓回归结果见文末。截图三件：b137_stream_mid.png（流式 DOM）、b137_done_folded.png（done 折叠态）、b136_proactive_panel.png（批136 面板）。
+
+## 批138（2026-11-15 10:5x，包工头套餐白班）终极收口：Kokoro 关门 + .scratch 清理 + 重新上产
+
+- **Kokoro 正式关门（老板定调，永久关闭议题）**：语音维持 edge-tts 晓晓现状，Kokoro int8 断供兜底方案放弃，不再挂账、不再排期、后续任何批次不得再提。此前『edge-tts 断供兜底设计文档』随之作废存档（文档保留作历史，不实施）。
+- **.scratch 清理（老板令，hard_delete 原生通道不进回收站）**：hard_rmtree/hard_remove 删除 249 项（b136_edge_profile2 Edge 缓存大头+b124/b135/b136/b137 全部 E2E state/探针脚本/截图/DB 桩/tts_samples/ui65_shots 等）；白名单三目录保留：req_lock/ + req_lock_full/（55 wheel，56,368,120B）+ req_lock_pkgs_20261110/。清理后 .scratch 仅剩这三目录，磁盘释放约 128MB。
+- **重新上产（老板批138 明确同意停机）**：最新仓库（批137 思维链 accordion/批135-136 感知/HITL/UI 6.5/批131-133 图标）重打 PC 包 → install_gate 门禁 → /VERYSILENT 覆盖装 F:\XUNandxiaoju3 → 拉起 → install_gate PASS 全机唯一 → /api/status + 生产 PYZ 关键模块验尸。详见下批追记。
+
+### 批138 追记：免费夜班交叉复核证据（2026-11-15 10:5x，zcode-包工头（免费））
+
+老板令「你先干」后，免费线对套餐上产结果做**只读交叉复核**，全部实抓：
+
+- **门禁独立复跑**：install_gate.py --check → [PASS] 已安装版本=v2.5.3.23 全机唯一（唯一活动根 F:\XUNandxiaoju3，隔离区三副本不参与互斥），3 进程（43304/35500/40800，10:50:39 起链）实锚。
+- **/api/status 实抓**（127.0.0.1:5003，PID 40800 监听）：code=200，version=**2.5.3.23**，test_build=false。
+- **生产 PYZ 验尸**：模块总数 6777；关键模块逐个点名——bs4/pandas/lxml/faster_whisper/sounddevice/**IN**；lease_manager 实为 **agent_state.lease_manager 子模块 IN**（顶层名查不到属正常，已修正口径）；proactive/tools/heartbeat/intent_router/plugins.todo_text/plugins.accounting/plugins.ebook_export 全 **IN**。
+- **前端特征码进包验证**：生产 _internal\\console.js 含 renderThinkProgressive(4)/think-seg(4)/_thinkUserExpanded(9)/finalizeThinkCard(2)/appendInlineMd(1)/attach_upload(2)/renderProactiveInto(4)/sense_notes(1)——批137 思维链+批135 感知锚全进包。dragAttachBar/pasteAttachBar/sense_custom_blacklist 三锚零命中属正常：经与仓库 console.js 同形对照，确认是探针脚本变量名/配置键名，非前端代码名（批135 感知配置键实际为 sense_custom_blacklist 存 proactive_meta，前端经 /api/proactive/config 读写，不出现在 console.js）。
+- **包级一致性封签**：生产 _internal/console.js 与仓库 console.js **SHA256 逐字节一致**（dabd50065c26a846…），index.html 同（3e769f6ff2eeb4bc…）——生产=仓库 9ea1b39 实锚。
+- **发现并挂账一处遗留垃圾**：F:\XUNandxiaoju3\\_internal\\_internal\\ 旧安装残留目录（2026-11-04 13:15 时间戳，含旧 console.js 505,511B）——新包未引用此路径，属 onedir 覆盖安装历史残骸；删除须老板发话（涉及生产目录），先挂账不动。
+- **工作树残留**：build.gradle 改动 + ExampleInstrumentedTest.java 删除为套餐未提交改动，本批不动不提交（同文件单人写纪律，归属套餐后续批处理）。
