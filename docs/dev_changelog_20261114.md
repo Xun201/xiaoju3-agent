@@ -138,3 +138,8 @@
 - **视觉自证**：重装后桌面实抓 b141_desktop_crop.png——小橘3号快捷方式=狐狸女孩透明底、无白底方图、快捷方式箭头在位；控制台窗口标题栏狐狸头同证。
 - **%SystemDrive% 盲盒（hard_rmtree 已删）**：目录内容=Windows 图标缓存 db（cversions.2.db+GUID cache）+搜狗输入法 Picface 云缓存——根因=搜狗输入法已知 bug（未展开 %SystemDrive% 路径写到进程 CWD 下），生产实例 CWD=F:\\XUNandxiaoju3 时中招；本项目代码 grep SystemDrive=0 处，非打包产物。搜狗在该 CWD 下运行可能复发，复发再删（已入账）。
 - **重新交付**：2.5.3.24 内容补丁（不升版本号），ISCC /DAppVersion=2.5.3.24 重编 setup 165,660,794B 归位正式版；静默覆盖装 rc=0，3 进程拉起，install_gate --expect 2.5.3.24 [PASS] 全机唯一；桌面 lnk IconLocation=F:\\XUNandxiaoju3\\_internal\\assets\\xiaoju3.ico,0（ico exists=True 实抓）。备份 xiaoju3.iss.bak-20261115。
+
+## 批142（2026-11-15 14:2x，包工头套餐白班）实机挂账入册 + 自动热更新侦查（只查不写）
+
+- **验收清单更新**：小橘3号_最终验收清单.md 增「四、当前遗留实机验收（批142 入册）」G1-G4（vc77 装机+HITL 真机/拖拽粘贴真 pywebview/图标三处+16px 目检/感知真实体验），标待老板有空验证；备份 .bak-20261115。
+- **热更新侦查**：报告落 交付中心/汇报资料/批142_自动热更新侦查与方案_20261115.md。现状=纯人工停机静默装无自动通道；业界四路对比（PyUpdater 僵尸依赖/tufup 重密钥/Inno 全量自更新已人工三遍验证/双通道模式）；**推荐 B：中继云端下发元数据+全量 setup 静默重装，第二步加前端资源级热更新**——更新动作必须老板确认才执行（HITL 同款纪律，绝不静默自改可执行代码）。落地五步已列，等老板拍板再动代码。
