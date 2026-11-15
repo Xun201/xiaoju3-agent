@@ -130,3 +130,11 @@
 - **_internal_internal 判定（保留并说明）**：全仓/生产无名为 _internal_internal 的实体；实为生产根 F:\XUNandxiaoju3\_internal.bak-20261104-v2rollback（2026-11-04 v2 回滚锚备份目录）——按『无回滚方案的变更不许上生产』纪律判定非废弃残骸，保留；另 numpy 包内 _internal.py 系合法模块文件不可动。附：生产根另有 %SystemDrive% 奇异目录（安装期环境变量展开产物嫌疑），未在本批指令内，仅记录不擅动。
 - **老板挂起项（只记录不催办）**：手机 vc77 装机+HITL 真机端到端、桌面拖拽/粘贴实测——老板最近没空，挂账等待。
 - **未验证**：生产 /api/chat 等业务链路未做运行时探针（门禁+版本+PYZ 构建闸已过，实锚到 install_gate 与 status 层）。
+
+## 批141（2026-11-15 12:5x，包工头套餐白班）快捷方式图标翻车修复 + SystemDrive 盲盒清理
+
+- **翻车链三段诊断**：①assets/xiaoju3.ico 本体合格（PIL 实抓：16/24/32/48/64/128/256 全尺寸，RGBA 真 Alpha，透明像素占比 26.1%，四角 alpha=0）——不是 ico 的锅；②exe PE 图标合格（ExtractAssociatedIcon 抽取=狐狸，批131 已证）；③真根因=[Icons] 快捷方式未显式指定 IconFilename 时 Windows 走 PE 资源解释+旧图标缓存：批141 首修写 IconFilename={app}\\assets\\xiaoju3.ico 仍翻车——onedir 布局 datas 实落 {app}\\_internal\\assets\\\\，路径不存在=白纸（第二次实抓 IconLocation+ico exists=False 定案）。终修：IconFilename={app}\\_internal\\assets\\xiaoju3.ico; IconIndex: 0 双行。
+- **缓存刷新**：iss [Run] 增 ie4uinit.exe -show（runhidden，静默装也跑）+装后 SHChangeNotify(SHCNE_ASSOCCHANGED)。
+- **视觉自证**：重装后桌面实抓 b141_desktop_crop.png——小橘3号快捷方式=狐狸女孩透明底、无白底方图、快捷方式箭头在位；控制台窗口标题栏狐狸头同证。
+- **%SystemDrive% 盲盒（hard_rmtree 已删）**：目录内容=Windows 图标缓存 db（cversions.2.db+GUID cache）+搜狗输入法 Picface 云缓存——根因=搜狗输入法已知 bug（未展开 %SystemDrive% 路径写到进程 CWD 下），生产实例 CWD=F:\\XUNandxiaoju3 时中招；本项目代码 grep SystemDrive=0 处，非打包产物。搜狗在该 CWD 下运行可能复发，复发再删（已入账）。
+- **重新交付**：2.5.3.24 内容补丁（不升版本号），ISCC /DAppVersion=2.5.3.24 重编 setup 165,660,794B 归位正式版；静默覆盖装 rc=0，3 进程拉起，install_gate --expect 2.5.3.24 [PASS] 全机唯一；桌面 lnk IconLocation=F:\\XUNandxiaoju3\\_internal\\assets\\xiaoju3.ico,0（ico exists=True 实抓）。备份 xiaoju3.iss.bak-20261115。

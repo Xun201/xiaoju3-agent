@@ -1,4 +1,4 @@
-﻿; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
+; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
 ; 铁律：
 ;   用户数据目录（xiaoju3_data / agent_state）由程序首启生成、绝不整体打包；
 ;   唯一例外=#373 隧道三件套随包分发：中继信任锚 relay_cert.pem（纯公钥
@@ -45,8 +45,11 @@ Source: "QUICKSTART.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "_dev\relay\cloud\relay_cert.pem"; DestDir: "{app}\xiaoju3_data\relay"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\小橘3号 · 控制台"; Filename: "{app}\xiaoju3.exe"
-Name: "{autodesktop}\小橘3号 · 控制台"; Filename: "{app}\xiaoju3.exe"; Tasks: desktopicon
+; 批141：显式 IconFilename——不再依赖 exe PE 图标资源的缓存解释，
+; 快捷方式直指包内多尺寸 ico（16-256 全尺寸+Alpha 透明），杜绝
+; 「白纸+蓝箭头+白底方图」翻车形态。
+Name: "{autoprograms}\小橘3号 · 控制台"; Filename: "{app}\xiaoju3.exe"; IconFilename: "{app}\_internal\assets\xiaoju3.ico"; IconIndex: 0
+Name: "{autodesktop}\小橘3号 · 控制台"; Filename: "{app}\xiaoju3.exe"; IconFilename: "{app}\_internal\assets\xiaoju3.ico"; IconIndex: 0; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
@@ -58,6 +61,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\xiaoju3.exe"; Description: "立即启动小橘3号"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\xiaoju3.exe"; Parameters: "--install-check"; Description: "生成安装体检报告（门禁结论，翻成人话）"; Flags: postinstall skipifsilent
+; 批141：装完强制刷新 Windows 图标缓存——用户装上立刻看到新图标，免重启
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden
 
 [Dirs]
 Name: "{app}\xiaoju3_data"
