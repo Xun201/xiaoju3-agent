@@ -190,3 +190,10 @@
 
 - **自查**：E2E 期间为过 Lv.3 权限门临时创建的 agent_state/identity.json（Lv.4 dev 测试件）污染金样本测试（/help 菜单按 Lv.4 渲染 + dev todos 介入）→ hard_remove 撤销恢复原状（该文件原本不存在），golden_samples 定向 1 passed。
 - **教训入档**：临时权限文件用后必须立即撤；后续测试基建若需权限门旁路应走 mock 注入而非写真实 agent_state。
+
+## 批150（2026-11-15 19:1x，包工头套餐白班）中继代码入库 + 新包上产 + 收尾清理
+
+- **① 中继代码入库**：_dev/relay/server.py 加白名单（.gitignore+.git/info/exclude 双处，含 /version/latest 端点与路由），commit 6d4545f push 实抓 ca6cda0..6d4545f。L1 断言偶发按老板令暂不纠结，留待下次部署排查 systemd 日志（需 sudo，挂账）。
+- **② 新包上产（老板批准停机）**：瘦身包 165,871,672B 静默覆盖装 F:\\XUNandxiaoju3。插曲：本次安装器解包极慢（首次 15min+ 判「挂起」误杀后重装了一次同内容包），两轮 INSTALL_RC=0；终态 install_gate --expect 2.5.3.24 [PASS] 全机唯一、/api/status data.version=2.5.3.24、3 进程健康拉起。教训入账：Inno 大包解包 10-15min 属正常区间，「零进展 15min」才判挂起，判挂起前先 pgrep 安装器自身而非只看应用进程。
+- **③ 收尾清理**：hard_rmtree .scratch/b149_flow + .scratch/b147_wake；identity.json 污染件确认不存在（批149 补记已撤）；.scratch 无 b1* 残留。
+- **④ 全仓回归**：4138 passed / 41 skipped / 0 failed（见当轮实抓）。生产未入库件：无。
