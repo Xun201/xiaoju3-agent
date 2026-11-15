@@ -2579,6 +2579,9 @@ var qrcode = function() {
         card.appendChild(msgEl);
         card.appendChild(btns);
         overlay.appendChild(card);
+        // 批149：z-index 提到工具面板(2147482000)之上——确认弹窗必须可点，
+        // 否则面板内发起的确认（如更新安装）会被 overlay 拦截点击（实测实锤）
+        overlay.style.zIndex = '2147483000';
         document.body.appendChild(overlay);
         okBtn.focus();
     }
@@ -8431,8 +8434,11 @@ _smartScroll();
                 const d = (j && j.data) || {};
                 bodyEl.textContent = '';
                 if (!d.enabled) {
-                    bodyEl.textContent = '主动性引擎未启用';
-                    return;
+                    // 批149：引擎关≠面板死——感知开关/更新器仍可用，仅审计区隐藏
+                    const hint = document.createElement('div');
+                    hint.style.cssText = 'font-size:12px;opacity:.7;margin-bottom:6px;';
+                    hint.textContent = '主动性引擎未启用（下方高级感知/更新器仍可用）';
+                    bodyEl.appendChild(hint);
                 }
                 const noteEl = document.createElement('div');
                 noteEl.style.cssText = 'font-size:12px;opacity:.7;margin-bottom:6px;';
@@ -8504,6 +8510,25 @@ _smartScroll();
                 updBtn.textContent = '检查更新';
                 updBtn.className = 'header-btn';
                 updBtn.style.cssText = 'font-size:12px;cursor:pointer;';
+                const selfBtn = document.createElement('button');
+                selfBtn.textContent = '更新器自检';
+                selfBtn.className = 'header-btn';
+                selfBtn.style.cssText = 'font-size:12px;cursor:pointer;';
+                selfBtn.addEventListener('click', function () {
+                    updStatus.textContent = '自检中…';
+                    fetch('/api/update/selftest', { method: 'POST' })
+                        .then(function (r) { return r.json(); })
+                        .then(function (j) {
+                            const d = j.data || {};
+                            const alive = (d.sources || []).map(function (s) {
+                                return s.name + (s.alive ? '通' : '断');
+                            }).join('/');
+                            updStatus.textContent = '自检: 密钥' + (d.key_parse ? 'OK' : 'FAIL')
+                                + ' 验签' + (d.sign_roundtrip ? 'OK' : 'FAIL')
+                                + ' 源[' + (alive || '无') + ']';
+                        })
+                        .catch(function () { updStatus.textContent = '自检请求失败'; });
+                });
                 const updStatus = document.createElement('span');
                 updStatus.style.cssText = 'font-size:12px;opacity:.75;';
                 updBtn.addEventListener('click', function () {
@@ -8541,8 +8566,10 @@ _smartScroll();
                         .catch(function () { updStatus.textContent = '检查失败（网络）'; });
                 });
                 updRow.appendChild(updBtn);
+                updRow.appendChild(selfBtn);
                 updRow.appendChild(updStatus);
                 bodyEl.appendChild(updRow);
+                if (d.enabled) {   // 批149：审计区仅引擎开启时渲染
                 // 批135：小橘察觉（展示层③）——只显示结论级文案，绝不显示
                 // 进程名/窗口标题（脱敏红线②，引擎 add_sense_note 源头拦截）
                 const notes = d.sense_notes || [];
@@ -8672,6 +8699,7 @@ _smartScroll();
                     });
                     bodyEl.appendChild(dayDetail);
                 });
+                }   // 批149：审计区仅引擎开启时渲染
             })
             .catch(function () { bodyEl.textContent = '审计读取失败'; });
     }

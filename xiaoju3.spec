@@ -260,6 +260,13 @@ datas=[
         # No module named 'tkinter' 实锤
         'pytest',
         'IPython',
+        # 批149：scipy/sklearn 是批147 pip 装 openwakeword 时带入用户 site
+        # 的传递依赖——主链 pandas/matplotlib 条件 import 曾只产 missing
+        # 警告，环境里真装了 scipy 后被整包收集（65MB 误膨胀）。主程序
+        # 零 scipy 调用（grep 实锚），排除=体积还原。
+        'scipy',
+        'sklearn',
+        'openwakeword',
     ],
     noarchive=False,
 )

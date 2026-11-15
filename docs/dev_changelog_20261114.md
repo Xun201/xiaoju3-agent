@@ -176,3 +176,17 @@
 - **批148 推送纪律重构**：.gitignore 黑名单补强（agent_state/ 整目录除 *.example、update_signing_key.json、soul 导出、.scratch/）+白名单 4 文件穿透（_dev/relay/deploy_cloud.py、_dev/m4_cloud_probe.py、_dev/AGENTS.md、_dev/Idea_Vault.md；git 目录级忽略不可被文件级 ! 穿透→改 _dev/* 内容级+逐层白名单；.git/info/exclude 本地同款改——2026-11-03 _dev 永不入库旧令被批148 老板令显式覆盖，留痕）。pre-commit 钩子 git_hooks/pre_commit.py（文件名黑名单+内容 sk-/token=/password=/私钥特征扫描，命中拒提）+core.hooksPath=git_hooks；**实测：假 password 文件提交被 [pre-commit][REJECT] 拒绝**。cleanup_trash dry-run 0 条；仓库 size-pack 58.82MiB 无大文件跟踪异常。
 - **批148 历史考古**：git log --all 四路径——.env 零记录、*.db 零记录、agent_state/ 全为代码提交（lease_manager 等源码）、soul_pack* 全为代码提交；唯一历史事故 c3e6a7c（表情包运行时数据 181 文件误入）当时已止损撤出。**结论：历史无未处置敏感文件泄漏。**
 - **批148 开源合规**：LICENSE（MIT+附加条款：名称/Logo/感知引擎/HITL 链/多端协议为专属资产禁商用）+COMMERCIAL_TERMS.md（可闭源商用=核心引擎；可开源=工具脚本；禁商用=UI 设计与桌宠素材）。依赖协议扫描：全栈无 GPL/AGPL 硬传染，pystray=LGPLv3（pip 动态链接形态合规，先例在案）。软著 readiness：约 5 万+行、四个独创技术点（张力模型/HITL 票据机/六因子分流/Argon2id 双 KDF）、建议单软著申请、材料半天可备齐。
+
+## 批149（2026-11-15 18:2x，包工头套餐白班）体积核查+中继端点+更新全链真机实测
+
+- **体积核查（183MB→165.87MB 还原）**：膨胀源=批147 pip 装 openwakeword 时带入用户 site 的 scipy（65.4MB 含 libs）——主链 pandas/matplotlib 条件 import 曾只产 missing 警告，环境里真装了后被整包收集。spec excludes 加 scipy/sklearn/openwakeword（主程序 grep 零调用实锚）；重打包后 setup 165,871,672B、dist 无 scipy 目录、PYZ 6782 模块 updater/nacl/nacl.signing/bs4/heartbeat/proactive 全 IN。
+- **_dev/AGENTS.md 路径核查**：不存在（根目录 AGENTS.md 即本体且早已入库）→ .gitignore 与 .git/info/exclude 已移除该不存在路径的白名单规则。
+- **中继 /version/latest 部署**：server.py 加 api_version_latest（只读 /opt/xiaoju3-relay/update/latest.json，缺席 404，绝不托管大包）+ 路由；deploy_cloud.py 部署遇 L1 健康帧断言失败自动回滚×2——**对照实验**：部署未改动旧版同样断言失败 → 判定部署器断言矩阵与环境偶发相关、非端点代码问题（新代码 18443 备端口 TLS/无 TLS 双形态 30s 零崩溃实证）；云端当前=稳定旧版健康运行（health ok）。**挂账升级**：部署器 L1 偶发问题需运维级排查（systemd 日志需 sudo）。
+- **更新全链真机实测（dev 5005 端口真 Chromium + 本地元数据/setup 服务，零外部依赖）**：E2E 全过——面板「检查更新」→ 发现 2.5.3.25（ed25519 验签过）→ 183MB 竞速下载+SHA256 校验 → showConfirm 弹窗（「新版 v2.5.3.25 已下载并校验通过…停机执行静默安装并重启」）→ **点取消 → 弹窗关闭流程安全终止、confirm 端点零调用**（不装实证）→ pageErrors=[]。截图 f1_panel/f2_confirm_dialog/f3_cancelled。
+- **顺带修 3 个实测抓出的真 bug**：①主动面板引擎关时早退吞掉感知开关/更新器 UI → 改为仅审计区受闸；②showConfirm z-index 低于工具面板 → 弹窗被盖不可点（真人同中）→ 提到 2147483000；③测试哨兵未开时 updater 检查走真源——dev 实测经 XIAOJU3_RELAY_VERSION_URL env 指向本地/中继（客户端默认检查地址本批未硬改，中继端点落地后填 env 即可）。dev identity.json 临时置 Lv.4（本机 creator 口径）。
+- **测试锚**：updater 全链锚 11 条（批145）；新增 E2E 断言（发现新版/弹窗文案含版本/取消后弹窗关闭零 confirm 调用/零 pageerror）。全仓回归另报。
+
+## 批149 补（2026-11-15 18:3x）E2E 环境污染自查修复
+
+- **自查**：E2E 期间为过 Lv.3 权限门临时创建的 agent_state/identity.json（Lv.4 dev 测试件）污染金样本测试（/help 菜单按 Lv.4 渲染 + dev todos 介入）→ hard_remove 撤销恢复原状（该文件原本不存在），golden_samples 定向 1 passed。
+- **教训入档**：临时权限文件用后必须立即撤；后续测试基建若需权限门旁路应走 mock 注入而非写真实 agent_state。

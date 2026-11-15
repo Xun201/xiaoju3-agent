@@ -2891,6 +2891,54 @@ def api_update_confirm():
                                           "note": "确认后应用将停机执行静默安装并重启"}})
 
 
+@app.route("/api/update/selftest", methods=["POST"])
+def api_update_selftest():
+    """更新器自检（批147：打包后点击验证不崩溃）：公钥可解析、签名往返、
+    源可达性探测——全程本地/一次性探测，零 token、不下载。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足：自检需要 Lv.3 权限"}), 403
+    try:
+        import updater
+    except ImportError:
+        return jsonify({"code": 404, "error": "更新器未安装"}), 404
+    checks = {"key_parse": False, "sign_roundtrip": False, "sources": []}
+    try:
+        import binascii
+        import nacl.signing
+        binascii.unhexlify(updater.UPDATE_PUBLIC_KEY_HEX)
+        checks["key_parse"] = True
+    except Exception:
+        pass
+    try:
+        import nacl.signing
+        sk = nacl.signing.SigningKey.generate()
+        vk_hex = sk.verify_key.encode().hex()
+        sha = "00" * 32
+        sig = sk.sign(("t:%s" % sha).encode()).signature.hex()
+        orig = updater.UPDATE_PUBLIC_KEY_HEX
+        updater.UPDATE_PUBLIC_KEY_HEX = vk_hex
+        try:
+            checks["sign_roundtrip"] = updater._verify_signature("t", sha, sig)
+        finally:
+            updater.UPDATE_PUBLIC_KEY_HEX = orig
+    except Exception:
+        pass
+    try:
+        import urllib.request
+        for name, url in (("github", "https://raw.githubusercontent.com/"
+                           "Xun201/xiaoju3-agent/main/update/latest.json"),
+                          ("ghfast", "https://ghfast.top/")):
+            try:
+                req = urllib.request.Request(url, method="HEAD")
+                urllib.request.urlopen(req, timeout=4)
+                checks["sources"].append({"name": name, "alive": True})
+            except Exception:
+                checks["sources"].append({"name": name, "alive": False})
+    except Exception:
+        pass
+    return jsonify({"code": 200, "data": checks})
+
+
 # ==================== 小工具面板只读 API（#UI 批 2，2026-10-14） ====================
 
 @app.route("/api/memory/list")
