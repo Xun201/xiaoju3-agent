@@ -121,3 +121,12 @@
 - **复核证据（套餐线独立实抓）**：定向测试 soul/dashboard/think 三件 257 passed；node --check console.js PASS；E2E 复跑 GOTO/CLICK/REDACTION/SHOT/MD 全 OK + E2E_ALL_PASS exit 0（make_server threaded，免费线修的探针自身缺陷非产品缺陷）；截图 b139_soul_view.png/b139_soul_view_detail.png 视觉自证（三行制/脱敏行/SHA 前 8 位/隧道身份不显示校验和/导出人读清单全在位）。
 - **顺带入库**：build.gradle vc77（1.0.1.7/versionCode 77，批131 出包 bump 落账）；ExampleInstrumentedTest 删除（Capacitor 脚手架残留，批126 dex 闸口径下仅真实测试类保留）。
 - **未验证**：真实生产灵魂包（WebDAV 云上包）的 human_view 未验（E2E 用本地生成包）；批138 遗留 _internal_internal 旧残骸处置仍待老板令。
+
+## 批140（2026-11-15 12:1x，包工头套餐白班）版本号纠正 2.5.3.24 + 旧包清理 + 重打上产
+
+- **版本号纠正（老板指硬伤：批138 全新大包与批108 撞号 2.5.3.23）**：xiaoju3.py L275 XIAOJU3_VERSION 2.5.3.23->2.5.3.24（备份 xiaoju3.py.bak-20261115；全仓 grep 版本串仅此一处落点）。重打包全闸过（包级指纹 v2.5.3.24 = 83674b3），setup 165,680,021B 归位 交付中心/安装包/电脑/正式版/xiaoju3-2.5.3.24-setup.exe。
+- **重上产（批138 授权沿用）**：停 3 进程 -> /VERYSILENT /DIR=F:\XUNandxiaoju3 rc=0 -> 3 进程拉起（15376/26920/26616）-> install_gate --expect 2.5.3.24 [PASS] 全机唯一（卸载记录/快捷方式/自启全指新版本）-> /api/status data.version=**2.5.3.24** 实抓。版本锚测试 27 passed。
+- **清理**：hard_rmtree 删 .scratch/req_lock_pkgs_20261110/（旧遗留包）；hard 删批139 探针与截图 38 项；.scratch 现仅剩 req_lock/ + req_lock_full/（55 包白名单）。
+- **_internal_internal 判定（保留并说明）**：全仓/生产无名为 _internal_internal 的实体；实为生产根 F:\XUNandxiaoju3\_internal.bak-20261104-v2rollback（2026-11-04 v2 回滚锚备份目录）——按『无回滚方案的变更不许上生产』纪律判定非废弃残骸，保留；另 numpy 包内 _internal.py 系合法模块文件不可动。附：生产根另有 %SystemDrive% 奇异目录（安装期环境变量展开产物嫌疑），未在本批指令内，仅记录不擅动。
+- **老板挂起项（只记录不催办）**：手机 vc77 装机+HITL 真机端到端、桌面拖拽/粘贴实测——老板最近没空，挂账等待。
+- **未验证**：生产 /api/chat 等业务链路未做运行时探针（门禁+版本+PYZ 构建闸已过，实锚到 install_gate 与 status 层）。
