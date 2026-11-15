@@ -147,3 +147,18 @@
 ## 批144（2026-11-15 16:5x，包工头套餐白班）自动更新终极方案侦查（MAA 架构+GitHub 多源+资源热更，只查不写）
 
 - **报告落盘**：交付中心/汇报资料/批144_自动更新终极方案侦查_20261115.md。核心结论：①资源层分离实抓（_internal 474.8MB 中可热更资源约 8MB=前端四件套+语气 json+素材；pyd/PYZ/重型库必须跟 exe；ico 建议只跟安装包走）；②资源热更=下次启动生效+逐文件 SHA256+rollback 目录自动还原防变砖；③latest.json 多源结构（GitHub 直连+ghfast/gh-proxy 等代理竞速+SHA256+中继 ed25519 签名），中继降级为极轻版本检查端点（老板红线：绝不托管 165MB 包）；Gitee 附件 100MB 限=不承载 setup 只可镜像小件；④路径对比：**推荐自研轻量更新器（路径 A）**——SUM/PyAppify 查证失败（检索噪声，按查证前置纪律不引入），PyUpdater 僵尸教训在案；⑤杀软规避=保持 onedir+微软误报申诉（免费先走）+可选付费签名（老板拍板预算）；更新失败兜底=先下全校验完才动进程+旧版保活+弹窗征求同意（绝不静默自改可执行代码）。等老板拍板后动代码。
+
+## 批144 补充（2026-11-15 17:1x，包工头套餐白班）主动唤醒文字+语音双发复读机根治
+
+- **根因定位（老板实机截图：先文字『忙完记得喝口水呀』后同文语音 2 秒）**：waker.py _wake_once_inner 先 send_qq(text) 发文字（L918），随后表现力编排调 express.maybe_express(text)（L930）——express.py maybe_express L398-399 按概率 VOICE_PROB 用**同一段文字**再合成语音发送 = 两条独立通道全跑，无 if/else 互斥。聊天回复链无 send_voice 调用（全仓 grep 实锚），双发仅存在于主动唤醒路径。
+- **修复（语音优先二选一）**：waker 语音通道前置——send_voice(text) 成功只发语音（跳过 send_qq）；失败/异常回落文字 send_qq；XIAOJU3_WAKE_VOICE=0 或 TEST_MODE=1 哨兵直接走文字（既有测试零改动）。文字通道的表现力附加禁同文语音（maybe_express 增 allow_voice=False 参数，waker 传 False；表情照走）；语音通道=完整消息不再附加任何消息。
+- **新锚 4 条**：maybe_express allow_voice=False 绝不发语音；wake 语音成功 send_qq 不调；语音失败回落 send_qq；语音通道零附加。定向 lifemate/waker 全家桶 239 passed。
+- **备份**：waker.py.bak-20261115 / express.py.bak-20261115。
+
+## 批145（2026-11-15 17:3x，包工头套餐白班）双发复读根治落地 + 自研自动更新器（第一步）
+
+- **双发 Bug 修复（老板真机实锤：文字+同文语音两条）**：根因=waker.py _wake_once_inner 先 send_qq(text) 后表现力编排 maybe_express(text) 按概率 VOICE_PROB 用同一段文字再合成语音（express.py L398-399），两条通道无互斥。修复=语音优先二选一（send_voice 成功只发语音跳过 send_qq；失败回落文字；XIAOJU3_WAKE_VOICE=0/TEST_MODE=1 哨兵走文字）；文字通道表现力禁同文语音（maybe_express 增 allow_voice=False，表情照走）；语音通道=完整消息零附加。新锚 4 条，lifemate/waker 定向 239 passed。
+- **自动更新器落地（updater.py，自研零依赖）**：ed25519 验签（公钥内嵌，私钥 agent_state/update_signing_key.json 仅留开发机不入 git 不上中继）→ 多源 latest.json（中继 /version/latest 兜底+GitHub raw+代理前缀）→ probe_fastest_source 竞速+流式下载+SHA256 校验（不符删半包）→ 资源热更 HOT_RESOURCE_FILES 白名单逐文件校验+rollback 目录整包放弃/自动还原（下次启动生效）→ 全量 setup 下载后进 pending 待确认区，confirm_and_install 只返回命令行绝不静默执行（老板确认红线）。
+- **API+UI**：dashboard /api/update/status|check|download|confirm（check/download/confirm 均 Lv.3+ 门）；console.js 主动性面板增「检查更新」行（检查→发现新版→下载→确认弹窗提示停机重启，取消则保留待装）。
+- **附带回归修复**：批141 edit 剥掉 xiaoju3.iss UTF-8 BOM（锚⑦/B3 双红）——BOM 已还原（CRLF 本完好），39 anchors passed。
+- **测试**：新增 tests/test_updater.py 11 锚（验签正反/坏签源跳过/多源接续/竞速选活源/SHA 不符删半包/下载成功/待确认消费防重/无 pending 返回 None/热更回滚还原/名单外拒绝/SHA 不符整包放弃）；定向 313 passed；全仓回归见下。

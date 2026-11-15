@@ -8497,6 +8497,52 @@ _smartScroll();
                 senseRow.appendChild(senseChk);
                 senseRow.appendChild(senseLabel);
                 bodyEl.appendChild(senseRow);
+                // 批145：自动更新三段（检查→下载待确认→老板确认才装；绝不静默）
+                const updRow = document.createElement('div');
+                updRow.style.cssText = 'display:flex;gap:6px;align-items:center;margin:4px 0 8px;flex-wrap:wrap;';
+                const updBtn = document.createElement('button');
+                updBtn.textContent = '检查更新';
+                updBtn.className = 'header-btn';
+                updBtn.style.cssText = 'font-size:12px;cursor:pointer;';
+                const updStatus = document.createElement('span');
+                updStatus.style.cssText = 'font-size:12px;opacity:.75;';
+                updBtn.addEventListener('click', function () {
+                    updStatus.textContent = '检查中…';
+                    fetch('/api/update/check', { method: 'POST' })
+                        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+                        .then(function (res) {
+                            if (!res.ok) { updStatus.textContent = res.j.error || '权限不足'; return; }
+                            if (!res.j.data.found) { updStatus.textContent = res.j.data.error || '已是最新'; return; }
+                            const v = res.j.data.version;
+                            updStatus.textContent = '发现新版 ' + v + '，下载中…';
+                            return fetch('/api/update/download', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ download_urls: res.j.data.download_urls,
+                                                       sha256: res.j.data.sha256 }),
+                            }).then(function (r) {
+                                return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+                            }).then(function (dres) {
+                                if (!dres.ok) { updStatus.textContent = dres.j.error || '下载失败'; return; }
+                                updStatus.textContent = '新版已就绪，等待确认安装';
+                                if (typeof showConfirm === 'function') {
+                                    showConfirm('确认安装', '新版 v' + v + ' 已下载并校验通过。确认后将停机执行静默安装并重启。', function () {
+                                        fetch('/api/update/confirm', { method: 'POST' })
+                                            .then(function (r2) { return r2.json(); })
+                                            .then(function (c) {
+                                                showToast(c.code === 200 ? '已确认：即将停机安装 ' + v : (c.error || '确认失败'));
+                                            });
+                                    }, { confirmText: '确认安装并重启' });
+                                } else {
+                                    showToast('已保留更新包，未安装（可稍后确认）');
+                                }
+                            });
+                        })
+                        .catch(function () { updStatus.textContent = '检查失败（网络）'; });
+                });
+                updRow.appendChild(updBtn);
+                updRow.appendChild(updStatus);
+                bodyEl.appendChild(updRow);
                 // 批135：小橘察觉（展示层③）——只显示结论级文案，绝不显示
                 // 进程名/窗口标题（脱敏红线②，引擎 add_sense_note 源头拦截）
                 const notes = d.sense_notes || [];

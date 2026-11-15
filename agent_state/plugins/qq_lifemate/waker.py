@@ -915,19 +915,40 @@ def _wake_once_inner(now_dt):
         _spam = len(text.strip().rstrip("。，！？~～")) <= 1
         if _spam:
             print(f"🚫 [qq_lifemate] 单字废话拦截: {text!r} → 跳发送")
-        if not _spam and not send_qq(text):
-            return False
+        # 批144 双发根治：语音优先二选一——合成+发送成功只发语音；失败回落
+        # 文字。绝不再「文字一条+同文语音一条」复读。测试哨兵（TEST_MODE=1）
+        # 或 XIAOJU3_WAKE_VOICE=0 直接走文字（既有测试零改动）。
+        sent_channel = None
+        if not _spam:
+            _voice_enabled = os.environ.get("XIAOJU3_TEST_MODE") != "1" and \
+                str(os.environ.get("XIAOJU3_WAKE_VOICE", "1")).strip().lower() \
+                not in ("0", "false", "off")
+            if _voice_enabled:
+                try:
+                    import express
+                    if express.send_voice(text):
+                        sent_channel = "voice"
+                except Exception as _v_e:
+                    print(f"🦊 [qq_lifemate] 语音通道异常回落文字: {_v_e}")
+            if sent_channel is None and not send_qq(text):
+                return False
         # 表现力编排（切片 b）：**M2.11.8 极刑令——最多 1 条附加**（1 表情包
-        # 或 1 语音，绝不连发；旧版 maybe_express 可能同轮语音+表情=连珠炮）
+        # 或 1 语音，绝不连发；旧版 maybe_express 可能同轮语音+表情=连珠炮）。
+        # 批144：语音通道已含全部内容 → 不再附加任何消息；文字通道附加只允许
+        # 表情（allow_voice=False——同文语音=复读机，批144 真机实锤根治）。
         if not _spam:
             try:
                 import express
                 mood = express.sticker_mood(sticker_kw, text)
-                if sticker_kw:
+                acts = ""
+                if sent_channel == "voice":
+                    acts = ""   # 语音即完整消息，表现力附加归零
+                elif sticker_kw:
                     express.send_api_sticker(sticker_kw, mood=mood)
                     acts = "api_sticker"
                 else:
-                    acts = express.maybe_express(text, mood=mood, max_one=True)
+                    acts = express.maybe_express(text, mood=mood, max_one=True,
+                                                 allow_voice=False)
                 if acts:
                     print(f"🦊 [qq_lifemate] 表现力附加: {acts}")
             except Exception as e:

@@ -388,14 +388,16 @@ def send_sticker(mood=""):
 
 # ────────────────────────── 编排（概率附加） ──────────────────────────
 
-def maybe_express(text_sent, mood="neutral", rng=None, max_one=False):
+def maybe_express(text_sent, mood="neutral", rng=None, max_one=False,
+                  allow_voice=True):
     """文字发完后按概率附加语音/表情。返回描述串（日志/测试用）。
     rng 注入保证可测；生产传 None 用全局 random。
     M2.11.8 极刑令（max_one=True）：最多发 1 条附加（语音或表情二选一
-    先到先得）——旧版语音+表情可同轮全中=连珠炮轰炸，真机实锤根治。"""
+    先到先得）——旧版语音+表情可同轮全中=连珠炮轰炸，真机实锤根治。
+    批144：allow_voice=False 供文字已发的调用方禁同文语音（复读机根治）。"""
     r = rng or random
     acts = []
-    if r.random() < VOICE_PROB:
+    if allow_voice and r.random() < VOICE_PROB:
         if send_voice(text_sent):
             acts.append("voice")
     if max_one and acts:

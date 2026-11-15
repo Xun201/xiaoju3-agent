@@ -2818,6 +2818,79 @@ def api_proactive_config():
         "custom_blacklist": ",".join(proactive.get_custom_blacklist())}})
 
 
+# ==================== 自动更新 API（批145：检查/下载/确认三段，绝不静默装） ====================
+import tempfile   # noqa: E402  更新下载待确认区用（批145）
+
+@app.route("/api/update/status", methods=["GET"])
+def api_update_status():
+    """更新器状态（只读）：待确认包/最近错误/开关。前端轮询展示。"""
+    try:
+        import updater
+    except ImportError:
+        return jsonify({"code": 404, "error": "更新器未安装"}), 404
+    return jsonify({"code": 200, "data": {
+        "enabled": updater.update_enabled(),
+        "pending": bool(updater.pending_update()),
+        "last_error": updater._STATE.get("last_error", "")}})
+
+
+@app.route("/api/update/check", methods=["POST"])
+def api_update_check():
+    """检查更新（Lv.3+）：拉 latest.json 多源+验签；只报结果不下载。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足：检查更新需要 Lv.3 权限"}), 403
+    try:
+        import updater
+    except ImportError:
+        return jsonify({"code": 404, "error": "更新器未安装"}), 404
+    m = updater.fetch_latest_manifest()
+    if not m:
+        return jsonify({"code": 200, "data": {"found": False,
+                                              "error": "全部更新源不可达或验签失败"}})
+    return jsonify({"code": 200, "data": {"found": True,
+                                          "version": m.get("version"),
+                                          "sha256": m.get("sha256"),
+                                          "download_urls": m.get("download_urls", [])}})
+
+
+@app.route("/api/update/download", methods=["POST"])
+def api_update_download():
+    """下载新版到待确认区（Lv.3+；多源竞速+SHA256；完成后仍需确认才装）。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足：下载更新需要 Lv.3 权限"}), 403
+    body = request.get_json(silent=True) or {}
+    urls = body.get("download_urls") or []
+    sha = str(body.get("sha256", ""))
+    if not urls or not sha:
+        return jsonify({"code": 400, "error": "缺少 download_urls/sha256"}), 400
+    try:
+        import updater
+    except ImportError:
+        return jsonify({"code": 404, "error": "更新器未安装"}), 404
+    dest_dir = updater.pending_update() and os.path.dirname(
+        updater.pending_update()) or tempfile.gettempdir()
+    path = updater.stage_setup_download(urls, sha, dest_dir)
+    if path:
+        return jsonify({"code": 200, "data": {"staged": path}})
+    return jsonify({"code": 502, "error": updater._STATE.get("last_error", "下载失败")}), 502
+
+
+@app.route("/api/update/confirm", methods=["POST"])
+def api_update_confirm():
+    """老板确认安装（Lv.3+）：返回静默安装命令行由前端展示/执行——绝不静默自动执行。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足：确认安装需要 Lv.3 权限"}), 403
+    try:
+        import updater
+    except ImportError:
+        return jsonify({"code": 404, "error": "更新器未安装"}), 404
+    cmd = updater.confirm_and_install()
+    if not cmd:
+        return jsonify({"code": 409, "error": "没有待确认的更新包"}), 409
+    return jsonify({"code": 200, "data": {"cmd": cmd,
+                                          "note": "确认后应用将停机执行静默安装并重启"}})
+
+
 # ==================== 小工具面板只读 API（#UI 批 2，2026-10-14） ====================
 
 @app.route("/api/memory/list")

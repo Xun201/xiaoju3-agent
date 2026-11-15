@@ -82,6 +82,72 @@ class MaybeExpressTests(unittest.TestCase):
         self.assertEqual(acts, "sticker")
         s.assert_called_once()
 
+    def test_allow_voice_false_never_sends_voice(self):
+        """批144 复读机根治锚：allow_voice=False（文字已发场景）绝不发同文语音。"""
+        with patch.object(express, "send_voice", return_value=True) as v, \
+             patch.object(express, "send_sticker", return_value=True) as s:
+            acts = express.maybe_express("嗨", rng=FakeRng([0.0, 0.0]),
+                                         allow_voice=False)
+        self.assertEqual(acts, "sticker")
+        v.assert_not_called()
+        s.assert_called_once()
+
+
+class WakeVoiceOnlyTests(unittest.TestCase):
+    """批144 双发复读机根治锚：主动唤醒语音优先二选一。"""
+
+    def test_voice_success_skips_text(self):
+        """语音通道成功 → send_qq 不调（绝不文字+同文语音两条）。"""
+        tmp = tempfile.mkdtemp(prefix="lm_voice_wake_")
+        waker.set_data_dir(tmp)
+        try:
+            with patch.dict(os.environ, {"XIAOJU3_TEST_MODE": "0"}), \
+                 patch.object(waker, "generate_wake_text",
+                              return_value=("主人今天过得怎么样呀，小橘有点想你了", None)), \
+                 patch.object(express, "send_voice", return_value=True) as v, \
+                 patch.object(waker, "send_qq", return_value=True) as sq:
+                self.assertTrue(waker.wake_once(datetime(2026, 10, 27, 14, 0, 0)))
+            v.assert_called_once()
+            sq.assert_not_called()
+        finally:
+            waker.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_voice_fail_falls_back_to_text(self):
+        """语音失败 → 回落文字 send_qq（用户至少收到一条）。"""
+        tmp = tempfile.mkdtemp(prefix="lm_voice_fb_")
+        waker.set_data_dir(tmp)
+        try:
+            with patch.dict(os.environ, {"XIAOJU3_TEST_MODE": "0"}), \
+                 patch.object(waker, "generate_wake_text",
+                              return_value=("主人今天过得怎么样呀", None)), \
+                 patch.object(express, "send_voice", return_value=False), \
+                 patch.object(waker, "send_qq", return_value=True) as sq:
+                self.assertTrue(waker.wake_once(datetime(2026, 10, 27, 14, 0, 0)))
+            sq.assert_called_once()
+        finally:
+            waker.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_voice_channel_no_extra_attachment(self):
+        """语音通道成功后不再附加任何消息（语音即完整消息）。"""
+        tmp = tempfile.mkdtemp(prefix="lm_voice_noatt_")
+        waker.set_data_dir(tmp)
+        try:
+            with patch.dict(os.environ, {"XIAOJU3_TEST_MODE": "0"}), \
+                 patch.object(waker, "generate_wake_text",
+                              return_value=("主人今天过得怎么样呀", "想念")), \
+                 patch.object(express, "send_voice", return_value=True), \
+                 patch.object(express, "send_api_sticker", return_value=True) as st, \
+                 patch.object(express, "maybe_express", wraps=express.maybe_express) as me, \
+                 patch.object(waker, "send_qq", return_value=True):
+                self.assertTrue(waker.wake_once(datetime(2026, 10, 27, 14, 0, 0)))
+            st.assert_not_called()
+            me.assert_not_called()
+        finally:
+            waker.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class SendVoiceTests(unittest.TestCase):
     def test_cq_record_form_and_file_cleanup(self):
