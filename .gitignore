@@ -111,6 +111,6 @@ soul_pack_export/
 !_dev/relay/
 _dev/relay/*
 !_dev/relay/deploy_cloud.py
+!_dev/relay/server.py   # 批150：中继代码入库（老板令）
 !_dev/m4_cloud_probe.py
-!_dev/AGENTS.md
 !_dev/Idea_Vault.md
