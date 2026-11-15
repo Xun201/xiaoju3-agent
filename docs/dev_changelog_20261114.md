@@ -162,3 +162,8 @@
 - **API+UI**：dashboard /api/update/status|check|download|confirm（check/download/confirm 均 Lv.3+ 门）；console.js 主动性面板增「检查更新」行（检查→发现新版→下载→确认弹窗提示停机重启，取消则保留待装）。
 - **附带回归修复**：批141 edit 剥掉 xiaoju3.iss UTF-8 BOM（锚⑦/B3 双红）——BOM 已还原（CRLF 本完好），39 anchors passed。
 - **测试**：新增 tests/test_updater.py 11 锚（验签正反/坏签源跳过/多源接续/竞速选活源/SHA 不符删半包/下载成功/待确认消费防重/无 pending 返回 None/热更回滚还原/名单外拒绝/SHA 不符整包放弃）；定向 313 passed；全仓回归见下。
+
+## 批146（2026-11-15 17:4x，包工头套餐白班）灵感漏斗 SOP 落档 + 首轮捞瓶子
+
+- **SOP 落档**：AGENTS.md 末尾增「灵感漏斗与金矿探测器」节（三道筛子：查重→主线关联度（金矿画像/废塑料红线：按量扣费/纯 Web SaaS/炫技大跨度）→ROI（≤1 天进主线，大动干戈挂 _dev/Idea_Vault.md）+固定格式回执纪律）。备份 AGENTS.md.bak-20261115。Idea_Vault.md 建档（_dev 本地不入库）。
+- **首轮捞瓶子 3 个**：①huggingface/speech-to-speech（本地语音对话流水线 VAD/STT/LLM/TTS 全开源）→ 判强关联（语音即主动感知入口）；②openWakeWord（本地轻量唤醒词引擎，零训练可用自带模型+Verifier 降误触）→ 判强关联（「小橘」叫名唤醒，接感知引擎）；③CLI-Anything（HKUDS，任意软件转 Agent 可控 CLI）→ 强关联但早期挂 Idea_Vault（V-001）。详见群回执。
