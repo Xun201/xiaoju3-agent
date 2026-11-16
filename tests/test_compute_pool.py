@@ -143,6 +143,48 @@ class BrainstormTests(unittest.TestCase):
         self.assertEqual(len(ideas), 3)
         self.assertIn("给猫戴VR", ideas[0])
 
+    def test_relevance_filter_drops_real_offtopic(self):
+        """批155 续4 锚：真实跑题样本必须被过滤，对题样本必须留下。"""
+        ideas = ["用冰糖葫芦串起一群恐龙", "深海里种海洋植物",
+                 "智能插座自动切断待机电器电源", "LED 灯自动调光省电"]
+        kept = brainstorm._relevance_filter("让家里更省电", ideas)
+        self.assertNotIn("用冰糖葫芦串起一群恐龙", kept)
+        self.assertNotIn("深海里种海洋植物", kept)
+        self.assertIn("智能插座自动切断待机电器电源", kept)
+        self.assertIn("LED 灯自动调光省电", kept)
+
+    def test_strip_item_removes_json_fragments(self):
+        """批155 续4 锚：JSON 残片引号/逗号必须剥干净。"""
+        self.assertEqual(brainstorm._strip_item('"…微型装置。",'), "…微型装置")
+        self.assertEqual(brainstorm._strip_item('1. 智能插座省电'), "智能插座省电")
+        self.assertEqual(brainstorm._strip_item('["嵌套数组残片"]'), "嵌套数组残片")
+
+    def test_generate_filters_offtopic_and_retries_low_temp(self):
+        """批155 续4 锚：首轮全跑题 → 降 temp 0.6 重试一次，返回对题条目。"""
+        calls = []
+        texts = ['["水陆两用车", "永动机飞行汽车", "水直接变汽油", "自愈可食用潜艇"]',
+                 '["智能插座自动断电", "LED 灯自动调光", "空调感应调温省电", '
+                 '"待机电器一键断电", "峰谷电时段自动洗衣", "光伏板供阳台照明"]']
+        def post(url, payload, timeout):
+            calls.append(payload["options"]["temperature"])
+            return {"message": {"content": texts[len(calls) - 1]}}
+        ideas = brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(calls, [0.9, 0.6])
+        self.assertGreaterEqual(len(ideas), 5)
+        self.assertIn("智能插座自动断电", ideas)
+        self.assertNotIn("永动机飞行汽车", ideas)
+
+    def test_generate_no_retry_when_all_relevant(self):
+        texts = ['["智能插座省电", "LED 灯调光", "空调调温", "待机断电", '
+                 '"光伏照明"]']
+        calls = []
+        def post(url, payload, timeout):
+            calls.append(1)
+            return {"message": {"content": texts[0]}}
+        ideas = brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(ideas), 5)
+
     def test_options_are_local_divergence_profile(self):
         self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["temperature"], 0.9)
         self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["top_p"], 0.95)
@@ -158,7 +200,7 @@ class BrainstormTests(unittest.TestCase):
         with mock.patch.object(brain, "LOCAL_URL", "http://127.0.0.1:11434/api/chat"), \
              mock.patch.object(brain, "LOCAL_MODEL", "qwen3:8b"), \
              mock.patch.object(brain, "LOCAL_MODEL_SMALL", None):
-            ideas = brainstorm.generate("主题", post=post)
+            ideas = brainstorm.generate("测试", post=post)
         self.assertTrue(captured["url"].startswith("http://127.0.0.1:11434"))
         self.assertEqual(ideas, ["测试用脑洞样例内容"])
 

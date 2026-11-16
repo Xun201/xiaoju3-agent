@@ -62,6 +62,8 @@ ENV_WRITE_ALLOWLIST = frozenset({
     # 本地修（与既有锚设计目的一致：两边任何一边增删键强制同步）。
     "XIAOJU3_NTFY_ENABLED", "XIAOJU3_NTFY_BASE_URL", "XIAOJU3_NTFY_TOPIC",
     "XIAOJU3_NTFY_TOKEN",
+    # [批155 续5] 脑暴发散专用模型键（brainstorm.py 独立选模）
+    "BRAINSTORM_MODEL",
 })
 
 

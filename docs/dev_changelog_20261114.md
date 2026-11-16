@@ -272,3 +272,10 @@
 - **prompt 改 JSON 输出**：发散 prompt 从「每条独立一行」改为「只输出裸 JSON 数组」，规避小模型分号连写的格式不可靠问题。
 - **上产过程**：Inno 静默解包两次均出现挂起模式（安装器进程 10-30min 零进展）——杀安装器进程后文件已落位（gate PASS 确认），**旧应用进程占锁文件**是第二次卡死的根因（secretary 计划任务拉起旧版与安装器竞态）。
 - **生产终态**：v2.5.3.25、3 进程健康、BRAINSTORM_MODEL=qwen2.5:1.5b 已进生产 .env、install_gate [PASS] 全机唯一。
+
+## 2026-11-16 批155 续5（脑暴跑题根治+防漂移锚修复）
+- 背景：生产端点两轮实测跑题（10条中0~1条对题）+ JSON 残片引号逗号上屏；防漂移锚 test_allowlist_matches_env_example 红（BRAINSTORM_MODEL 漏同步 ENV_WRITE_ALLOWLIST）。
+- 修复：①brainstorm.py prompt 重排——主题与硬约束+省电类 few-shot 在前、JSON 格式要求最后且格式段重复主题；②本地主题粗筛 _relevance_filter（主题原文+相邻双字+领域同义词表扩展，零重叠丢弃）；③_ 剥条目引号/逗号/方括号残片 _strip_item；④粗筛后不足5条降 temp 0.6 重试一次；⑤xiaoju3.py ENV_WRITE_ALLOWLIST 补 BRAINSTORM_MODEL。
+- 锚：真实跑题样本（冰糖葫芦恐龙/深海蘑菇农场）必须被过滤、智能插座/LED 必须留下；JSON 残片剥净；降温重试 options 断言 [0.9,0.6]。
+- 验证：tests/test_compute_pool.py 22 passed；tests/test_first_run.py 全绿；本地 Ollama 两轮预检全部对题（5/5、9/9 条）。生产端点验证部署后补。
+- 决策依据：小模型 1.5b 不守格式指令是常态，单靠 prompt 不可靠——解析+过滤在代码层兜底（秘书批155 续4 三条要求）。

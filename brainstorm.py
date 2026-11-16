@@ -22,12 +22,113 @@ DIVERGENCE_TAG = "【疯狂脑洞·未评估】"
 # 默认 qwen2.5:1.5b；生产可用 env BRAINSTORM_MODEL 覆盖。
 BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen2.5:1.5b")
 
-_SYSTEM = (
-    "你现在是一个疯狂的想法发生器，专门围绕【给定主题】发散。"
-    "规则：每条必须与主题直接相关（允许反常识、允许离谱的实现方式，"
-    "但不许换话题、不许泛泛而谈人生宇宙）。"
-    "只输出一个裸 JSON 数组（禁止 markdown 代码块），数组里放 %d 个字符串，每个字符串是一条与主题直接相关的脑洞（允许反常识但不许换话题），每个不超过 40 字。禁止解释与免责。"
-    % IDEA_COUNT)
+_TOPIC_RETRY_TEMPERATURE = 0.6
+_TOPIC_RETRY_MIN_KEPT = 5
+
+# 主题粗筛同义词表（批155 续4）：只按主题里出现的领域字扩展关键词，零云端。
+# 注意：自定义黑名单无关；此处仅脑暴本地过滤，注释与黑名单口径无关。
+_SYNONYM_TABLE = {
+    "电": ("电", "节能", "省电", "能耗", "插座", "灯", "家电", "电器", "空调",
+           "用电", "电池", "充电", "待机", "功耗", "能源", "太阳能", "光伏",
+           "发电", "节电", "电费"),
+    "能": ("节能", "省电", "能耗", "能源", "用电", "充电", "待机", "功耗"),
+    "水": ("水", "节水", "用水", "龙头", "热水", "滤水"),
+    "钱": ("钱", "省钱", "费用", "成本", "花费", "预算"),
+    "费": ("费", "省钱", "成本", "电费", "水费", "花费"),
+    "油": ("油", "加油", "油耗", "燃油"),
+}
+
+
+def _system_prompt():
+    return ("你现在是一个疯狂的想法发生器。规则：每条必须与给定主题直接相关，"
+            "允许反常识、允许离谱的实现方式，但严禁换话题、"
+            "严禁泛泛的科幻场景（如时空穿越、永动机、心灵感应）。")
+
+
+def _user_prompt(topic):
+    t = str(topic)[:200]
+    return (
+        "主题：%s\n"
+        "要求：输出 %d 条脑洞，每条必须与主题直接相关（允许反常识的实现方式，"
+        "但不许换话题）。\n"
+        "示例（主题=让家里更省电时合格的输出）：\n"
+        "1. 智能插座自动切断待机电器的电源\n"
+        "2. 空调随人体感应自动调节温度省电\n"
+        "输出格式（最后一步才考虑）：只输出一个裸 JSON 数组（禁止 markdown "
+        "代码块、禁止解释），数组里放 %d 个字符串，每个不超过 40 字；"
+        "数组里每一条都必须与「%s」直接相关。"
+        % (t, IDEA_COUNT, IDEA_COUNT, t))
+
+
+def _strip_item(s):
+    """剥掉小模型 JSON 残片里的引号/逗号/前缀符号（批155 续4）。"""
+    s = str(s).strip()
+    s = re.sub(r"^[-*\d.、\)\（\(\"\[\"'“”'，,。；;\s]+", "", s)
+    s = re.sub(r"[\"\]\"'“”'，,。；;\s]+$", "", s)
+    return s.strip()
+
+
+def _topic_keywords(topic):
+    """关键词 = 主题原文 + 相邻双字组合 + 领域同义词表扩展（纯本地）。"""
+    t = str(topic)
+    kws = {t} | {t[i:i + 2] for i in range(len(t) - 1)}
+    for ch in set(re.findall(r"[\u4e00-\u9fff]", t)):
+        kws.update(_SYNONYM_TABLE.get(ch, ()))
+    return kws
+
+
+def _relevance_filter(topic, ideas):
+    """本地粗筛：与主题（含领域同义词扩展）零关键词重叠的条目丢弃。"""
+    if not re.search(r"[\u4e00-\u9fff]", str(topic)):
+        return list(ideas)  # 非中文主题无法判定，不过滤（不编造判断）
+    kws = _topic_keywords(topic)
+    return [s for s in ideas if any(k in s for k in kws)]
+
+
+def _parse_ideas(content):
+    text = str(content).strip()
+    # 去掉 markdown 代码块围栏（小模型常画蛇添足加 ```json ... ```）
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    for attempt in ("direct", "embedded"):
+        arr = None
+        if attempt == "direct":
+            try:
+                arr = json.loads(text)
+            except Exception:
+                continue
+        else:
+            m = re.search(r"\[.*\]", text, re.DOTALL)
+            if not m:
+                break
+            try:
+                arr = json.loads(m.group(0))
+            except Exception:
+                break
+        if isinstance(arr, list):
+            return [_strip_item(s) for s in arr if _strip_item(s)][:IDEA_COUNT]
+    # 回退：多分隔符切分——选产出条数最多的分隔符（防单条假命中）
+    best_sep_ideas = []
+    for sep in ("\n", "；- ", ";- ", "；", ";", "、"):
+        parts = [p for p in text.split(sep) if len(p.strip()) >= 4]
+        if len(parts) > len(best_sep_ideas):
+            best_sep_ideas = [_strip_item(pp) for pp in parts]
+    return [x for x in best_sep_ideas if len(x) >= 4][:IDEA_COUNT]
+
+
+def _one_call(topic, base_url, model, post, timeout, options):
+    payload = {"model": model,
+               "messages": [{"role": "system", "content": _system_prompt()},
+                            {"role": "user", "content": _user_prompt(topic)}],
+               "stream": False, "keep_alive": -1,
+               "options": dict(options)}
+    resp = post(base_url, payload, timeout)
+    msg = (resp.get("message") or {}) if isinstance(resp, dict) else {}
+    content = str(msg.get("content") or "")
+    if not content and isinstance(resp, dict):
+        content = str(resp.get("content") or "")
+    return _parse_ideas(content)
+
 
 def generate(topic, base_url=None, model=None, post=None, timeout=90):
     """本地发散：返回点子字符串列表（解析失败返回空列表，绝不编造）。"""
@@ -39,52 +140,18 @@ def generate(topic, base_url=None, model=None, post=None, timeout=90):
         base_url = brain.LOCAL_URL
         # 批155：发散专用模型（BRAINSTORM_MODEL env 可覆盖），不跟主脑档走
         model = model or BRAINSTORM_MODEL
-    payload = {"model": model,
-               "messages": [{"role": "system", "content": _SYSTEM},
-                            {"role": "user", "content": str(topic)[:500]}],
-               "stream": False, "keep_alive": -1,
-               "options": dict(BRAINSTORM_OPTIONS)}
-    resp = post(base_url, payload, timeout)
-    content = ""
-    msg = (resp.get("message") or {}) if isinstance(resp, dict) else {}
-    content = str(msg.get("content") or "")
-    if not content and isinstance(resp, dict):
-        # 兼容 <think> 已被 parse 的响应形态（fallback：直接取 content 键）
-        content = str(resp.get("content") or "")
-    # ── 解析器（批155 续3：JSON 优先 → 多分隔符回退） ──
-    text = content.strip()
-    # 去掉 markdown 代码块围栏（小模型常画蛇添足加 ```json ... ```）
-    text = re.sub(r"^```(?:json)?\s*", "", text)
-    text = re.sub(r"\s*```$", "", text)
-    # 尝试 1：裸 JSON 数组
-    try:
-        arr = json.loads(text)
-        if isinstance(arr, list):
-            return [str(s).strip().rstrip("。")[:40]
-                    for s in arr if str(s).strip()][:IDEA_COUNT]
-    except Exception:
-        pass
-    # 尝试 2：从混合文本中提取 JSON 数组片段
-    m = re.search(r'\[.*\]', text, re.DOTALL)
-    if m:
-        try:
-            arr = json.loads(m.group(0))
-            if isinstance(arr, list):
-                return [str(s).strip().rstrip("。")[:40]
-                        for s in arr if str(s).strip()][:IDEA_COUNT]
-        except Exception:
-            pass
-    # 回退：多分隔符切分——选产出条数最多的分隔符（防单条假命中）
-    ideas = []
-    best_sep_ideas = []
-    for sep in ("\n", "；- ", ";- ", "；", ";", "、"):
-        parts = [p for p in text.split(sep) if len(p.strip()) >= 4]
-        if len(parts) > len(best_sep_ideas):
-            best_sep_ideas = [
-                re.sub(r"^[-*\d.、\)\（\(\s]+", "", pp.strip()).rstrip("。")
-                for pp in parts]
-    ideas = [x for x in best_sep_ideas if len(x) >= 4][:IDEA_COUNT]
-    return ideas[:IDEA_COUNT]
+    ideas = _one_call(topic, base_url, model, post, timeout, BRAINSTORM_OPTIONS)
+    kept = _relevance_filter(topic, ideas)
+    # 主题漂移兜底：粗筛后不足 5 条 → 降 temp 重试一次（仍是本地调用）
+    if len(kept) < _TOPIC_RETRY_MIN_KEPT:
+        retry_opts = dict(BRAINSTORM_OPTIONS)
+        retry_opts["temperature"] = _TOPIC_RETRY_TEMPERATURE
+        retry_ideas = _one_call(topic, base_url, model, post, timeout,
+                                retry_opts)
+        retry_kept = _relevance_filter(topic, retry_ideas)
+        if len(retry_kept) > len(kept):
+            kept = retry_kept
+    return kept[:IDEA_COUNT]
 
 
 def evaluate_payload(selected):
