@@ -304,3 +304,8 @@
 - 来源实抓：D2L 6.1 全文（zh.d2l.ai 开源版）、CS231n 官方笔记全文（cs231n.github.io）、腾讯云教程（developer.cloud.tencent.com/article/2634607）；花书/解析深度学习=要点转述不照抄（版权口径）；viktor-ktorvi 仓库 fetch 失败，1D CNN 代码以 torch.nn.Conv1d 官方语义+StChenHaoGitHub/OS-CNN 仓库范式整理并注明。
 - 推演：感知引擎分钟格时序 → X=(N,6,60) 喂 Tiny1DCNN；三类任务标签（规则弱监督分类/防打扰响应/异常重建）；全本地零云端符合批147红线。
 - push：交付中心不入库（隐私清单第3条），本批入库件仅本 changelog 条目。
+
+## 2026-11-16 批158（验收+封板交接）
+- 老板验收通过批156（显存减负：keep_alive=0、残留清零、面板开关）与批157（CNN 学习手册），主线正式封板 v2.5.3.25。
+- 交接单已按老规矩生成：_dev/handover/LATEST_HANDOVER.md（8303B，五源合并：BOOT 快照+TASK_BUS 未完成+汇报资料最新+今日日志），供夜班接手。
+- 挂账池（夜班参考，不催办）：G1-G4 真机目检（老板没空）；中继 /version/latest L1 断言偶发待 sudo journal 排查；软著材料等老板主体信息；443 个 bak 收编 _dev/bak/ 等老板令；1.5b 天花板（拉 3b/7b）老板已冻结（批156 不再拉模型）。
