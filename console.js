@@ -9366,6 +9366,140 @@ _smartScroll();
         renderSkillList();
     }
 
+    function renderPoolInto(bodyEl) {
+        bodyEl.textContent = '加载中…';
+        fetch('/api/pool/status').then(function (r) { return r.json(); })
+            .then(function (j) {
+                const d = (j && j.data) || {};
+                bodyEl.textContent = '';
+                const head = document.createElement('div');
+                head.style.cssText = 'font-size:12px;opacity:.7;margin-bottom:6px;';
+                head.textContent = '电池低于 ' + (d.battery_floor || 30) +
+                    '% 的节点自动退出候选池；派发有 8 秒宽限可取消。';
+                bodyEl.appendChild(head);
+                (d.nodes || []).forEach(function (n) {
+                    const row = document.createElement('div');
+                    row.style.cssText = 'font-size:13px;margin:3px 0;padding:4px 8px;'
+                        + 'border:1px solid var(--color-border,#e0e4ec);border-radius:8px;';
+                    const dead = n.score <= -900;
+                    row.textContent = n.node + '｜CPU 空闲 ' +
+                        (n.cpu_idle !== undefined && n.cpu_idle !== null ? n.cpu_idle + '%' : '?')
+                        + '｜内存余 ' + (n.mem_free_mb || '?') + 'MB｜'
+                        + n.power + '｜评分 ' + n.score + (dead ? '（已淘汰：' + n.detail + '）' : '');
+                    row.style.opacity = dead ? '.45' : '1';
+                    bodyEl.appendChild(row);
+                });
+                (d.pending || []).forEach(function (pnd) {
+                    const row = document.createElement('div');
+                    row.style.cssText = 'font-size:12px;margin:3px 0;display:flex;gap:8px;align-items:center;';
+                    row.textContent = '待派发: ' + pnd.cap + ' → ' + pnd.node;
+                    const btn = document.createElement('button');
+                    btn.className = 'header-btn';
+                    btn.textContent = '取消';
+                    btn.style.cssText = 'font-size:12px;';
+                    btn.addEventListener('click', function () {
+                        fetch('/api/pool/cancel/' + pnd.id, { method: 'POST' })
+                            .then(function () { showToast('已取消派发'); renderPoolInto(bodyEl); });
+                    });
+                    row.appendChild(btn);
+                    bodyEl.appendChild(row);
+                });
+            })
+            .catch(function () { bodyEl.textContent = '算力池状态读取失败'; });
+    }
+
+    function renderBrainstormInto(bodyEl) {
+        bodyEl.textContent = '';
+        const tag = document.createElement('div');
+        tag.style.cssText = 'font-size:12px;opacity:.7;margin-bottom:6px;';
+        tag.textContent = '【疯狂脑洞·未评估】发散由本地模型完成（零云端消耗）；'
+            + '勾选后点「送云端评估」才消耗 token。';
+        bodyEl.appendChild(tag);
+        const topicRow = document.createElement('div');
+        topicRow.style.cssText = 'display:flex;gap:6px;margin:4px 0 8px;';
+        const topicInput = document.createElement('input');
+        topicInput.type = 'text';
+        topicInput.placeholder = '脑暴主题（如：让小橘更懂我的工作习惯）';
+        topicInput.style.cssText = 'flex:1;font-size:13px;';
+        topicRow.appendChild(topicInput);
+        const genBtn = document.createElement('button');
+        genBtn.className = 'header-btn';
+        genBtn.textContent = '生成本地脑洞';
+        genBtn.style.cssText = 'font-size:12px;';
+        topicRow.appendChild(genBtn);
+        bodyEl.appendChild(topicRow);
+        const ideaBox = document.createElement('div');
+        ideaBox.style.cssText = 'margin:6px 0;';
+        bodyEl.appendChild(ideaBox);
+        const evalRow = document.createElement('div');
+        evalRow.style.cssText = 'display:none;margin:6px 0;';
+        const evalBtn = document.createElement('button');
+        evalBtn.className = 'header-btn';
+        evalBtn.textContent = '送云端评估（勾选项）';
+        evalBtn.style.cssText = 'font-size:12px;';
+        evalRow.appendChild(evalBtn);
+        bodyEl.appendChild(evalRow);
+        genBtn.addEventListener('click', function () {
+            const topic = topicInput.value.trim();
+            if (!topic) { showToast('先填脑暴主题'); return; }
+            genBtn.disabled = true;
+            ideaBox.textContent = '本地模型发散中（零云端消耗）…';
+            fetch('/api/brainstorm/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ topic: topic }),
+            }).then(function (r) { return r.json(); }).then(function (j) {
+                genBtn.disabled = false;
+                ideaBox.textContent = '';
+                if (j.code !== 200) { ideaBox.textContent = j.error || '生成失败'; return; }
+                (j.data.ideas || []).forEach(function (idea) {
+                    const lab = document.createElement('label');
+                    lab.style.cssText = 'display:block;font-size:13px;margin:2px 0;cursor:pointer;';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.className = 'b154-idea-cb';
+                    cb.value = idea;
+                    lab.appendChild(cb);
+                    lab.appendChild(document.createTextNode(' ' + idea));
+                    ideaBox.appendChild(lab);
+                });
+                if (!(j.data.ideas || []).length) ideaBox.textContent = '本地模型未产出（检查 Ollama）';
+                else evalRow.style.display = 'flex';
+            }).catch(function () {
+                genBtn.disabled = false;
+                ideaBox.textContent = '生成失败（Ollama 不可达）';
+            });
+        });
+        evalBtn.addEventListener('click', function () {
+            const sel = [];
+            ideaBox.querySelectorAll('.b154-idea-cb:checked').forEach(function (cb) {
+                sel.push(cb.value);
+            });
+            if (!sel.length) { showToast('先勾选至少一个点子'); return; }
+            evalBtn.disabled = true;
+            evalBtn.textContent = '云端收敛评估中…';
+            fetch('/api/brainstorm/evaluate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ topic: topicInput.value.trim(), selected: sel }),
+            }).then(function (r) { return r.json(); }).then(function (j) {
+                evalBtn.disabled = false;
+                evalBtn.textContent = '送云端评估（勾选项）';
+                if (j.code !== 200) { showToast(j.error || '评估失败'); return; }
+                const rep = document.createElement('div');
+                rep.style.cssText = 'font-size:13px;white-space:pre-wrap;'
+                    + 'border:1px solid var(--color-border,#e0e4ec);border-radius:8px;'
+                    + 'padding:10px;margin:8px 0;';
+                rep.textContent = j.data.report || '';
+                bodyEl.appendChild(rep);
+                showToast('评估完成，已附在下方（可存 Idea_Vault）');
+            }).catch(function () {
+                evalBtn.disabled = false;
+                showToast('评估请求失败');
+            });
+        });
+    }
+
     function closeToolsPanel() {
         const overlay = document.getElementById('tools-overlay');
         if (overlay) {
@@ -9444,6 +9578,10 @@ _smartScroll();
             }));
         overlay.appendChild(proBody);
         proBody.hidden = true;
+        g1.appendChild(buildToolCard('算力池', '节点画像/派发流向/宽限取消',
+            function () { toggleToolBody('tool-pool-body', renderPoolInto); }));
+        g1.appendChild(buildToolCard('发散脑暴', '本地模型疯狂发散→勾选→云端严苛评估',
+            function () { toggleToolBody('tool-brain-body', renderBrainstormInto); }));
         g1.appendChild(buildToolCard('记忆查看', '内容+权重/状态（长期记忆清单）',
             function () { toggleToolBody('tool-memory-body', loadMemoryInto); }));
         g1.appendChild(buildToolCard('AI 协作总线', '秘书🧠/包工头🔧/老板👑 实时协作流（@老板 触发确认卡片）',

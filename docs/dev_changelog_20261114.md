@@ -211,3 +211,16 @@
 - **checkpoint.py**：任务级检查点协议（批152 PoC2 产品化）——save/load/clear/resume_or_start 通用续跑器；task_id 白名单清洗（防路径穿越，.. 折叠）；存 agent_state/checkpoints/（不入 git）；损坏=诚实 None 从头跑。
 - **brainstorm.py**：发散脑暴双核（批153 设计产品化）——Ollama 本地发散（temp=1.1/top_p=0.95/top_k=100，**零云端**，默认 base_url=brain.LOCAL_URL 有锚）；收敛 evaluate_payload 勾选条目≤10×100 字 Token 闸 + 严苛架构师 prompt；DIVERGENCE_TAG 防泄漏主链。
 - **备份**：console.js/.bak-20261116、xiaoju3_dashboard.py/.bak-20261116、brain.py/.bak-20261116。UI 面板与端点接线（阶段一后半）重启后继续——重启会中断会话，核心模块+16 锚先行入库收口。
+
+## 批154 续（2026-11-16 13:0x，重启后接续）算力池面板/脑暴管线 UI+端点落地
+
+- **重启后服务核验**：5003 与 11434 均 200（秘书迁移链无恙）。
+- **dashboard 五端点（Lv.3 门）**：/api/pool/status（节点画像+打分+待派发）、/api/pool/dispatch（宽限 8s 可取消；高危 cap 走 lease_manager 拒绝=HITL 不豁免）、/api/pool/cancel/<id>、/api/brainstorm/generate（本地 Ollama 零云端）、/api/brainstorm/evaluate（仅勾选项 ≤10×100 字送 brain.ask_cloud，落档 agent_state）。
+- **console 两卡**：「算力池」（节点评分行+淘汰灰显+待派发取消钮）、「发散脑暴」（主题→本地生成零 token→复选框→送云端评估，产出带【疯狂脑洞·未评估】标）。node --check PASS；定向 273 passed。
+- **待办**：真浏览器 E2E 截图（面板两卡）+生产重装窗口待老板指令。
+
+## 批154 续2（2026-11-16 13:3x）两卡 E2E PASS + 临时权限件用后即撤
+
+- **真浏览器 E2E**：算力池卡（节点评分行/淘汰灰显/退出候选池文案）+ 发散脑暴卡（本地 Ollama 真实发散产出复选框、零云端）——截图 f4_pool_panel.png/f5_brainstorm_panel.png，pageErrors=[]。
+- **临时权限件纪律**：E2E 需 Lv.3 时临时建 agent_state/identity.json(Lv.4)，**跑完立即 hard_remove**（批149 金样本污染教训的固化动作），已撤并验证不存在。
+- **待办**：UI 文档「算力池/发散脑暴」设计节由秘书补（先上线后补档，老板定过口径）；前端三源同步检查于下批打包前执行。

@@ -2939,6 +2939,114 @@ def api_update_selftest():
     return jsonify({"code": 200, "data": checks})
 
 
+# ==================== 算力池 + 脑暴 API（批154，Lv.3 门） ====================
+
+@app.route('/api/pool/status', methods=['GET'])
+def api_pool_status():
+    """算力池全景：节点画像+打分+待派发（只读，登录即可看）。"""
+    try:
+        import compute_pool
+        nodes = compute_pool.all_nodes()
+        for n in nodes:
+            s, d = compute_pool.score_node(n)
+            n['score'] = s
+            n['detail'] = d
+        return jsonify({"code": 200, "data": {
+            "nodes": nodes, "pending": compute_pool.pending_list(),
+            "battery_floor": compute_pool.BATTERY_FLOOR_PCT}})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
+@app.route('/api/pool/dispatch', methods=['POST'])
+def api_pool_dispatch():
+    """跨端派发（Lv.3+；宽限 8s 可取消；高危 cap 走既有 HITL 拒绝）。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足：算力池派发需要 Lv.3 权限"}), 403
+    body = request.get_json(force=True, silent=True) or {}
+    cap = str(body.get("cap") or "").strip()
+    if not cap:
+        return jsonify({"code": 400, "error": "缺少 cap"}), 400
+    from agent_state import lease_manager as _lease
+    if _lease.is_high_risk_cap(cap):
+        return jsonify({"code": 403, "error": "高危任务不走算力池通道，"
+                        "请走 HITL 强确认链"}), 403
+    try:
+        import compute_pool
+
+        def _dispatch(node, cap_, payload_):
+            from agent_state import mesh_scheduler as _sched
+            ok, task, _created = _sched.submit(
+                cap=cap_, payload=dict(payload_ or {},
+                                       device=node, meta={"pool": True}))
+            return ok
+
+        payload = body.get("payload") or {}
+        payload.setdefault("meta_target", body.get("need") or "generic")
+        grace = int(body.get("grace_s", 8))
+        did = compute_pool.stage_dispatch(cap, payload, _dispatch, grace=grace)
+        if not did:
+            return jsonify({"code": 409, "error": "无可用节点（离线/低电/资源不足）"}), 409
+        return jsonify({"code": 200, "data": {"dispatch_id": did,
+                        "node": compute_pool.pick_node(cap=cap),
+                        "grace_s": grace}})
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
+@app.route('/api/pool/cancel/<dispatch_id>', methods=['POST'])
+def api_pool_cancel(dispatch_id):
+    """宽限期内取消派发（toast「点此可取消」的消费端）。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足"}), 403
+    try:
+        import compute_pool
+        ok = compute_pool.cancel_pending(dispatch_id)
+        code = 200 if ok else 404
+        return jsonify({"code": code, "data": {"cancelled": bool(ok)}}), code
+    except Exception as e:
+        return jsonify({"code": 500, "error": str(e)}), 500
+
+
+@app.route('/api/brainstorm/generate', methods=['POST'])
+def api_brainstorm_generate():
+    """本地发散（Lv.3+；零云端——Ollama 127.0.0.1 only，批153 红线）。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足：脑暴需要 Lv.3 权限"}), 403
+    body = request.get_json(force=True, silent=True) or {}
+    topic = str(body.get("topic") or "").strip()
+    if not topic:
+        return jsonify({"code": 400, "error": "缺少 topic"}), 400
+    try:
+        import brainstorm
+        ideas = brainstorm.generate(topic)
+        return jsonify({"code": 200, "data": {"ideas": ideas,
+                        "tag": brainstorm.DIVERGENCE_TAG}})
+    except Exception as e:
+        return jsonify({"code": 502, "error": "本地 Ollama 不可达: %s" % e}), 502
+
+
+@app.route('/api/brainstorm/evaluate', methods=['POST'])
+def api_brainstorm_evaluate():
+    """云端收敛（Lv.3+；仅用户勾选后手动触发；payload≤10×100 字）。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足：评估需要 Lv.3 权限"}), 403
+    body = request.get_json(force=True, silent=True) or {}
+    selected = body.get("selected") or []
+    if not selected:
+        return jsonify({"code": 400, "error": "未勾选任何点子"}), 400
+    try:
+        import brainstorm
+        import brain
+        msgs = brainstorm.evaluate_messages(selected)
+        report = brain.ask_cloud(msgs)
+        brainstorm.save_selection(body.get("topic") or "", selected,
+                                  data_dir=os.path.join("agent_state"))
+        return jsonify({"code": 200, "data": {"report": report}})
+    except Exception as e:
+        return jsonify({"code": 502, "error": str(e)}), 502
+
+
 # ==================== 小工具面板只读 API（#UI 批 2，2026-10-14） ====================
 
 @app.route("/api/memory/list")
