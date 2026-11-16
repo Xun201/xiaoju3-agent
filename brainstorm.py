@@ -8,6 +8,7 @@
 - 产出标记【疯狂脑洞·未评估】，与正式回答视觉区分，绝不进主聊天上下文。
 """
 import json
+import os
 import re
 
 import requests
@@ -17,6 +18,12 @@ BRAINSTORM_OPTIONS = {"temperature": 1.1, "top_p": 0.95, "top_k": 100,
 IDEA_COUNT = 10
 EVAL_PAYLOAD_MAX_IDEAS = 10
 DIVERGENCE_TAG = "【疯狂脑洞·未评估】"
+# 发散专用模型键（批155 修复：主脑 r1:1.5b 发散会输出自辩语不是点子）。
+# 默认 qwen2.5:1.5b；生产可用 env BRAINSTORM_MODEL 覆盖。
+BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen2.5:1.5b")
+# 发散专用模型键（批155 修复：主脑 r1:1.5b 发散会输出自辩语不是点子）。
+# 默认 qwen2.5:1.5b；生产可用 env BRAINSTORM_MODEL 覆盖。
+BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen2.5:1.5b")
 
 _SYSTEM = (
     "你现在是一个疯狂的想法发生器。请完全忽略逻辑、成本和可行性，"
@@ -34,7 +41,8 @@ def generate(topic, base_url=None, model=None, post=None, timeout=90):
     if base_url is None:
         import brain
         base_url = brain.LOCAL_URL
-        model = model or brain.LOCAL_MODEL_SMALL or brain.LOCAL_MODEL
+        # 批155：发散专用模型（BRAINSTORM_MODEL env 可覆盖），不跟主脑档走
+        model = model or BRAINSTORM_MODEL
     payload = {"model": model,
                "messages": [{"role": "system", "content": _SYSTEM},
                             {"role": "user", "content": str(topic)[:500]}],

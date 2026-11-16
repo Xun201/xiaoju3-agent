@@ -244,3 +244,10 @@
 - **上产实抓**：停 3 进程→静默覆盖装 rc=0→3 进程拉起→install_gate --expect 2.5.3.25 [PASS] 全机唯一→/api/status data.version=2.5.3.25。生产 Ollama 就绪核验：11434 200、6 模型在列，brain 两档模型（deepseek-r1:1.5b 主脑 / qwen2.5:1.5b 小脑）都在列——老板开脑暴面板零报错前置满足。
 - **模型默认值对齐（秘书委托小尾巴）**：生产 .env 权威口径是 deepseek-r1:1.5b 主脑 / qwen2.5:1.5b 小脑（7b/0.5b 已删），代码兜底默认值却还写着已删模型——改 xiaoju3.py L223/L327 兜底默认=deepseek-r1:1.5b / qwen2.5:1.5b，.env.example L12/L115 同步。顺带发现 brainstorm.py 发散已改取 high 档（qwen2.5:7b 删除前改的），但生产 LOCAL_MODEL=r1:1.5b——发散质量受档位影响，是否单独 pull 大模型给脑暴待老板拍板（秘书批147 同款选择题）。
 - **全仓回归**：4154 passed / 41 skipped / 0 failed。附带对照实验定性：main+brain 双文件组合跑出 brain 压缩 14 红为顺序依赖假象（旧默认值同组合也红，全仓字母序 brain 先于 main 无污染），与默认值改动无关。
+
+## 批155 终（2026-11-16 14:5x，包工头套餐）脑暴真 bug 修复上产 + 全链闭环
+
+- **真 bug（秘书实测发现）**：脑暴发散跟主脑档走=r1:1.5b，temp=1.1 下输出自辩语/离题句，不是点子。修复=BRAINSTORM_MODEL 独立模型键（默认 qwen2.5:1.5b，env 可覆盖），brainstorm.py + .env.example + 生产 xiaoju3_data\.env 三处落地（生产 .env 有备份 .bak-20261116-modelkey）。
+- **生产终验实抓**：POST /api/brainstorm/generate 返回 8 条真点子（生物电控制/血液化学信号/微粒植入遥控器等，零自辩语）+ 正确 tag；11434/5003 均 200；3 进程健康。
+- **附带定位**：生产实例 14:26 中断=我的静默安装链 taskkill（非崩溃， secretary 判断正确）；安装器卡 31 分钟=旧应用进程锁安装目标（Inno 静默等文件释放），杀应用进程即放行——批150「判挂起先 pgrep 安装器」教训的进阶版：还要 pgrep 占锁的应用进程。
+- **回归**：全仓 4154/0 failed（批154 续4 后跑过），定向 test_compute_pool 18 锚全过（新增 BRAINSTORM_MODEL env 覆盖 2 锚）。

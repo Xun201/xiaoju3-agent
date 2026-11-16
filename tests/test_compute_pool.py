@@ -177,5 +177,31 @@ class BrainstormTests(unittest.TestCase):
         self.assertIn("未评估", brainstorm.DIVERGENCE_TAG)
 
 
+
+class BrainstormModelKeyTests(unittest.TestCase):
+    """批155：脑暴发散专用模型键（主脑 r1 发散会输出自辩语，独立选模）。"""
+
+    def test_default_is_qwen_small(self):
+        import importlib
+        env = {k: v for k, v in os.environ.items() if k != 'BRAINSTORM_MODEL'}
+        with mock.patch.dict(os.environ, env, clear=True):
+            import importlib as _il
+            import brainstorm as _bs
+            _il.reload(_bs)
+            self.assertEqual(_bs.BRAINSTORM_MODEL, 'qwen2.5:1.5b')
+
+    def test_env_override(self):
+        import importlib
+        env = dict(os.environ)
+        env['BRAINSTORM_MODEL'] = 'qwen2.5:7b'
+        with mock.patch.dict(os.environ, env, clear=True):
+            import brainstorm as _bs
+            importlib.reload(_bs)
+            self.assertEqual(_bs.BRAINSTORM_MODEL, 'qwen2.5:7b')
+        import importlib as _il2
+        import brainstorm as _bs2
+        _il2.reload(_bs2)   # 还原，防污染后续测试
+
+
 if __name__ == "__main__":
     unittest.main()
