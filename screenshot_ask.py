@@ -113,7 +113,7 @@ def _snip_tk(save_dir, dark):
     import tempfile
     try:
         import tkinter as tk
-        from PIL import Image, ImageEnhance, ImageTk
+        from PIL import Image, ImageEnhance, ImageTk  # noqa: F401  (ImageTk 探测 tkinter 图形栈在否，缺失则 frozen 人话降级)
     except ImportError as e:
         # frozen 打包缺 tkinter 时给人话口径（2026-10-26 实锤：spec
         # excludes 误伤——上层 snip_now 转 JSON，前端 Toast 明确文案）
