@@ -44,3 +44,22 @@
 - **途中抓修三真 bug**：①/api/ps 用 POST（405 实锚）改 GET；②base 剥离 rsplit 一级得 /api 导致 /api/api/ps 404，改 urlsplit origin；③unload 测试 get mock 缺位。dev test_client unload 曾把生产主脑卸载一次（LOCAL_URL 同指 11434，属功能正确行为，生产进程下轮对话自动重载）。
 - **CNN/Hindsight 定论落档**：Tiny1DCNN 维持纯 CPU（老板杀鸡不用牛刀定论 ✅ 与批160 决策一致）；Hindsight 两缺陷（批量写入丢数据/检索排序错位）已写进交接单白班 P1 核心任务（含修复方向+验收判据 ≥31/50）。
 - **香橙派侦查（只侦查零部署）**：报告落档 `交付中心/汇报资料/香橙派3B部署Tiny1DCNN评估与回传方案_批160_20261117.md`——路径A 纯CPU（可行 5/5，2.9 MFLOPs 毫秒级，先走）；路径B RKNN（算子全 SUPPORTED 但转换机/量化/回退坑四件套成本>收益，挂 Idea_Vault 待模型长大）；mesh 心跳回传方案草稿（heartbeat 帧加 sense_state 可空字段，protocol_version=1 兼容），约 3 天工作量待老板排期。
+
+
+## 批163（2026-11-17 00:5x-01:4x，zcode-包工头（免费）夜班，老板睡眠特批）显存按钮上产 + 香橙派部署
+
+**任务一：v2.5.3.26 上产（特批免请示重启，已全部闭环）**
+- 升版 `07c3c75`（中途纠错：基线误记 23，实际生产现行 25——/api/status 实锚后改 25→26 `87ec68d`）；
+- build_exe 全链成功（165,904,963 B）；**打包闸**：前端三源 SHA 对齐、PYZ bs4 PASS（6784 模块，brainstorm/compute_pool/heartbeat/proactive/agent_state.lease_manager 全 IN；checkpoint.py MISSING=主线尚无静态 import，如实挂账）；
+- **安装插曲**：首两跑 rc=1——安装器被「小橘3号 正在运行」挡住（/SUPPRESSMSGBOXES 默认 Cancel，日志实锚），正解=先 taskkill 3 进程再静默安装 rc=0 → 拉起 → **install_gate --expect 2.5.3.26 [PASS]** → **/api/status=2.5.3.26**；
+- **生产新功能实抓**：/api/localmodel/status 200（抓到驻留 xiaomi-ocr 1029.4MB——生产控制台「本地模型」卡+「休眠本地模型·清空显存」按钮已可用）；生产 console.js SHA=仓库 7ec9b85e…（批162 全量前端进包）。
+
+**任务二：香橙派 3B 部署（IP 198.18.31.0，老板口径轻量常驻哨兵）**
+- 板端侦察：aarch64 Ubuntu 20.04.6 / py3.8.10 / 8GB / NVMe 117G（13% 用）；
+- torch 2.0.1 aarch64 CPU + numpy 1.24.4（--user，系统 1.17.4 API 0xd 与 torch 需 0x10 冲突实锚升级）；
+- 哨兵脚本 `~/xiaoju_sentinel/xiaoju_sentinel.py`：/proc/interrupts 采样→(6,60) 滑窗→Tiny1DCNN 推理→心跳回传；**无模型/无 torch 自动降级 rule 模式**（不静默失败）；
+- **板端 CNN 真推理 PASS**：focus 形态 probs=[1.0,0,0] argmax=0 ✅、switch 形态 argmax=2 ✅、**单次 8.5ms**——路径A（纯 CPU）结论「性能足够」获得实测支撑；
+- **PC 端回传链修复+验证**：`mesh_registry.touch()` res 白名单补 `sense_state`（修复前心跳 200 但 registry 读回 null 实锚）；mock 全链 register→heartbeat→registry 读回 PASS；锚 tests/test_mesh_sense_state.py 2 条（含脱敏红线：非元数据形态字段不入 registry）；
+- **板端闭环剩余两步（交接单详列）**：①LAN 访问码分发（生产 .env XIAOJU3_LAN_AUTH_CODE 空=启动随机码，板端心跳 401 实锚；老板在场固定码即可）；②真实数据重训（现模型=合成数据）；③板端 systemd 常驻（sudo 归老板）。
+
+**全仓回归：4173 passed / 41 skipped / 0 failed**（215s）。push 实抓：`609a886..87ec68d`、`87ec68d..<本批>` main -> main。

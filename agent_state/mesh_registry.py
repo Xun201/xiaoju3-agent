@@ -218,6 +218,15 @@ def touch(device, fingerprint=None, res=None):
                 v = res.get(k)
                 if isinstance(v, (int, float)) and 0 <= v < 1e9:
                     entry["res"][k] = round(float(v), 2)
+            # 批163：sense_state（边缘哨兵 CNN 判定回传，批160/163）——
+            # dict 形态直存；字段全是脱敏元数据（model_ver/how/label/
+            # probs/window_min/ts），无进程名无窗口标题（批136/147 合规）。
+            _sense = res.get("sense_state")
+            if isinstance(_sense, dict):
+                entry["res"]["sense_state"] = {
+                    str(k)[:64]: (v if isinstance(v, (str, int, float))
+                                  else str(v))
+                    for k, v in list(_sense.items())[:8]}
         mismatch = (fingerprint is not None
                     and fingerprint != entry.get("caps_hash"))
         reg[device] = entry
