@@ -40,7 +40,7 @@ class ReceiverShellTests(unittest.TestCase):
         import soul_core_receiver as recv
         self.recv = recv
         self.core = tempfile.mkdtemp(prefix="xj3_recv_")
-        self.token = "recv-token-1"
+        self.token = "recv token 1"
         self._env = mock.patch.dict(os.environ, {
             "XIAOJU3_SOUL_TOKEN": self.token,
             "XIAOJU3_SOUL_CORE_BASE": self.core,
@@ -100,8 +100,15 @@ class DualEndLoopTests(unittest.TestCase):
 
     def test_tick_delivers_to_subprocess_receiver(self):
         core = tempfile.mkdtemp(prefix="xj3_b3core_")
-        token = "dual-token-1"
-        port = 5917
+        token = "dual token 1"
+        # 写死端口会撞 Windows 动态排除段（Hyper-V/WSL 重启后洗牌，
+        # 5917 曾入 5901-6000 保留段→子进程绑套接字报权限错=环境性
+        # 假红）；改 OS 分配：先绑 port=0 探空闲端口再交给子进程。
+        import socket as _socket
+        _probe = _socket.socket()
+        _probe.bind(("127.0.0.1", 0))
+        port = _probe.getsockname()[1]
+        _probe.close()
         env = dict(os.environ, XIAOJU3_SOUL_TOKEN=token,
                    XIAOJU3_SOUL_CORE_BASE=core, PORT=str(port))
         proj = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
