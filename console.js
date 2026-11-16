@@ -9371,6 +9371,68 @@ _smartScroll();
         renderSkillList();
     }
 
+    function renderLocalModelInto(bodyEl) {
+        bodyEl.textContent = '加载中…';
+        fetch('/api/localmodel/status').then(function (r) { return r.json(); })
+            .then(function (j) {
+                const d = (j && j.data) || {};
+                bodyEl.textContent = '';
+                const head = document.createElement('div');
+                head.style.cssText = 'font-size:12px;opacity:.7;margin-bottom:6px;';
+                head.textContent = '常驻模型会占显存换秒回；休眠后下一次回复慢几秒（重载）。';
+                bodyEl.appendChild(head);
+                if (!(d.models || []).length) {
+                    const empty = document.createElement('div');
+                    empty.style.cssText = 'font-size:13px;opacity:.7;';
+                    empty.textContent = '当前无驻留模型（显存已让出）';
+                    bodyEl.appendChild(empty);
+                }
+                (d.models || []).forEach(function (m) {
+                    const row = document.createElement('div');
+                    row.style.cssText = 'font-size:13px;margin:3px 0;padding:4px 8px;'
+                        + 'border:1px solid var(--color-border,#e0e4ec);border-radius:8px;';
+                    row.textContent = m.name + '｜显存 ' + m.size_vram_mb + ' MB'
+                        + (m.expires_at ? ('｜驻留至 ' + String(m.expires_at).slice(11, 19)) : '');
+                    bodyEl.appendChild(row);
+                });
+                const foot = document.createElement('div');
+                foot.style.cssText = 'font-size:12px;opacity:.7;margin-top:6px;';
+                foot.textContent = '合计驻留 ' + d.resident_count + ' 个模型 / '
+                    + d.total_vram_mb + ' MB';
+                bodyEl.appendChild(foot);
+                const btn = document.createElement('button');
+                btn.className = 'header-btn';
+                btn.type = 'button';
+                btn.textContent = '休眠本地模型 · 清空显存';
+                btn.addEventListener('click', function () {
+                    showConfirm('休眠本地模型',
+                        '将立即卸载全部已载模型并释放显存/内存。\n\n'
+                        + '代价：小橘下一次本地回复会慢几秒（模型重载）。云端回答不受影响。',
+                        function () {
+                            btn.disabled = true;
+                            fetch('/api/localmodel/unload', { method: 'POST' })
+                                .then(function (r) { return r.json(); })
+                                .then(function (res) {
+                                    if (res.code !== 200) {
+                                        showToast('❌ ' + (res.error || '休眠失败'));
+                                        return;
+                                    }
+                                    showToast('✅ ' + res.data.note);
+                                    renderLocalModelInto(bodyEl);
+                                })
+                                .catch(function (err) {
+                                    showToast('❌ 请求失败: ' + err);
+                                })
+                                .finally(function () { btn.disabled = false; });
+                        });
+                });
+                bodyEl.appendChild(btn);
+            })
+            .catch(function (err) {
+                bodyEl.textContent = '状态获取失败: ' + err;
+            });
+    }
+
     function renderPoolInto(bodyEl) {
         bodyEl.textContent = '加载中…';
         fetch('/api/pool/status').then(function (r) { return r.json(); })
@@ -9593,6 +9655,8 @@ _smartScroll();
             g1.appendChild(buildToolCard('发散脑暴', '本地模型疯狂发散→勾选→云端严苛评估',
                 function () { toggleToolBody('tool-brain-body', renderBrainstormInto); }));
         }
+        g1.appendChild(buildToolCard('本地模型', '显存占用状态/一键休眠清空显存',
+            function () { toggleToolBody('tool-localmodel-body', renderLocalModelInto); }));
         g1.appendChild(buildToolCard('记忆查看', '内容+权重/状态（长期记忆清单）',
             function () { toggleToolBody('tool-memory-body', loadMemoryInto); }));
         g1.appendChild(buildToolCard('AI 协作总线', '秘书🧠/包工头🔧/老板👑 实时协作流（@老板 触发确认卡片）',

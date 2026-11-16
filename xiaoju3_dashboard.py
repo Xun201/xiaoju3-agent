@@ -3023,6 +3023,75 @@ def api_pool_cancel(dispatch_id):
         return jsonify({"code": 500, "error": str(e)}), 500
 
 
+@app.route('/api/localmodel/status', methods=['GET'])
+def api_localmodel_status():
+    """本地模型驻留状态（Lv.3+）：Ollama /api/ps 转人话。
+
+    显存/内存占用按模型逐个上报（size_vram=当前驻留字节）；unload 后
+    models=[] 即「已让出资源」的实证形态。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足"}), 403
+    try:
+        import requests as _rq
+        from urllib.parse import urlsplit as _usplit
+        from xiaoju3 import LOCAL_URL as _lurl
+        _parts = _usplit(_lurl)
+        base = _parts.scheme + "://" + _parts.netloc  # origin（:11434）
+        r = _rq.get(base + "/api/ps", timeout=4)
+        models = (r.json() or {}).get("models", []) if r.ok else []
+    except Exception as e:
+        return jsonify({"code": 502,
+                        "error": "本地 Ollama 不可达: %s" % e}), 502
+    out = []
+    for m in models:
+        out.append({"name": m.get("name"),
+                    "size_vram_mb": round(
+                        (m.get("size_vram") or 0) / 1048576, 1),
+                    "expires_at": m.get("expires_at")})
+    return jsonify({"code": 200, "data": {"models": out,
+                    "resident_count": len(out),
+                    "total_vram_mb": round(sum(m["size_vram_mb"]
+                                               for m in out), 1)}})
+
+
+@app.route('/api/localmodel/unload', methods=['POST'])
+def api_localmodel_unload():
+    """休眠本地模型/清空显存（Lv.3+）：对每个已载模型发 keep_alive=0
+    的最小生成请求——Ollama 语义=推理完立即卸载该模型。
+
+    副作用如实：下一次主脑对话首答会重载模型（5-8s 卡顿），按钮文案
+    已向用户说明「休眠后小橘下一次回复会慢几秒」。"""
+    if main.permission_manager.level_value() < 3:
+        return jsonify({"code": 403, "error": "权限不足"}), 403
+    try:
+        import requests as _rq
+        from urllib.parse import urlsplit as _usplit
+        from xiaoju3 import LOCAL_URL as _lurl
+        _parts = _usplit(_lurl)
+        base = _parts.scheme + "://" + _parts.netloc  # origin（:11434）
+        ps = _rq.get(base + "/api/ps", timeout=4)
+        names = [m.get("name") for m in
+                 ((ps.json() or {}).get("models", []) if ps.ok else [])]
+    except Exception as e:
+        return jsonify({"code": 502,
+                        "error": "本地 Ollama 不可达: %s" % e}), 502
+    unloaded, failed = [], []
+    for name in names:
+        try:
+            # 1 token 空对话 + keep_alive=0 = 立即卸载（Ollama 官方语义）
+            _rq.post(base + "/api/generate",
+                     json={"model": name, "prompt": "", "keep_alive": 0,
+                           "stream": False, "options": {"num_predict": 1}},
+                     timeout=30)
+            unloaded.append(name)
+        except Exception as e:
+            failed.append({"name": name, "error": str(e)[:120]})
+    return jsonify({"code": 200, "data": {"unloaded": unloaded,
+                    "failed": failed,
+                    "note": "已休眠 %d 个模型；下一次对话首答会慢几秒（重载）"
+                            % len(unloaded)}})
+
+
 @app.route('/api/brainstorm/generate', methods=['POST'])
 def api_brainstorm_generate():
     """本地发散（Lv.3+；零云端——Ollama 127.0.0.1 only，批153 红线）。"""

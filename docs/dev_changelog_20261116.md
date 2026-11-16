@@ -33,3 +33,14 @@
 **未验证/诚实挂账**：①1D CNN 数据是合成分布（真实感知引擎分钟格数据接入后需重训+真实标签评估）；②压测语料模板化（真实记忆召回显著高于 50% 下界）；③软著材料为草稿，正式申报须老板填身份信息+官方系统提交；④ruff F841（45 处未使用变量）未动——多数为刻意探测赋值，自动清理风险大；⑤压测 bank `xiaoju3-b160-poc`（842 条）留服务端，清理等老板令。
 
 **交付物清单**：`.scratch/b160_poc/`（4 件）+ `.scratch/b160_hindsight_stress/`（明细 JSON）+ `交付中心/汇报资料/Hindsight极限检索压测报告_批160_20261116.md` + `交付中心/汇报资料/软著材料/`（3 件）+ `.scratch/b160_bak_cleanup/`（2 件）+ tests/test_soul_receiver.py 端口修复。
+
+
+## 批162（2026-11-17 00:4x，zcode-包工头（免费）夜班）模型驻留定论 + 显存按钮 + 香橙派侦查
+
+- **驻留真凶定论（老板现象实锚）**：`ollama /api/ps` 实抓未用脑暴时唯一驻留模型=deepseek-r1:1.5b（1115-1169MB VRAM, keep_alive=-1）——**真凶=主脑档设计常驻（对话秒回取舍）**；脑暴 qwen2.5:1.5b 批156 已 keep_alive=0 即用即卸，无泄漏路径。Ollama 无 idle 自动卸载机制（keep_alive=-1 显式常驻）。
+- **新功能**：dashboard `/api/localmodel/status`（GET /api/ps → 驻留模型/显存MB/到期）+ `/api/localmodel/unload`（逐模型 keep_alive=0 空生成=Ollama 官方卸载语义）；全 Lv.3 门。开发机实抓全链：status 抓到 r1:1.5b 1115.2MB → unload unloaded=[deepseek-r1:1.5b] → status models=[]（显存让出实证）。
+- **前端**：console.js「小橘监控」区新增「本地模型」卡——每模型一行显存占用+合计+「休眠本地模型·清空显存」按钮（showConfirm 两步确认+「下一次回复慢几秒」副作用人话）。node --check PASS。
+- **锚**：tests/test_localmodel_endpoints.py 5 条（ps 映射/权限门 403/不可达 502/keep_alive=0 形态/卸载名单）。全仓 **4171 passed / 41 skipped / 0 failed**（216s）。
+- **途中抓修三真 bug**：①/api/ps 用 POST（405 实锚）改 GET；②base 剥离 rsplit 一级得 /api 导致 /api/api/ps 404，改 urlsplit origin；③unload 测试 get mock 缺位。dev test_client unload 曾把生产主脑卸载一次（LOCAL_URL 同指 11434，属功能正确行为，生产进程下轮对话自动重载）。
+- **CNN/Hindsight 定论落档**：Tiny1DCNN 维持纯 CPU（老板杀鸡不用牛刀定论 ✅ 与批160 决策一致）；Hindsight 两缺陷（批量写入丢数据/检索排序错位）已写进交接单白班 P1 核心任务（含修复方向+验收判据 ≥31/50）。
+- **香橙派侦查（只侦查零部署）**：报告落档 `交付中心/汇报资料/香橙派3B部署Tiny1DCNN评估与回传方案_批160_20261117.md`——路径A 纯CPU（可行 5/5，2.9 MFLOPs 毫秒级，先走）；路径B RKNN（算子全 SUPPORTED 但转换机/量化/回退坑四件套成本>收益，挂 Idea_Vault 待模型长大）；mesh 心跳回传方案草稿（heartbeat 帧加 sense_state 可空字段，protocol_version=1 兼容），约 3 天工作量待老板排期。
