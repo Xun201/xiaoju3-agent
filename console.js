@@ -9392,7 +9392,7 @@ _smartScroll();
                 (d.pending || []).forEach(function (pnd) {
                     const row = document.createElement('div');
                     row.style.cssText = 'font-size:12px;margin:3px 0;display:flex;gap:8px;align-items:center;';
-                    row.textContent = '待派发: ' + pnd.cap + ' → ' + pnd.node;
+                    row.textContent = '触发器: ' + (CAP_ZH[pnd.cap] || '后台任务') + ' → ' + pnd.node;
                     const btn = document.createElement('button');
                     btn.className = 'header-btn';
                     btn.textContent = '取消';
