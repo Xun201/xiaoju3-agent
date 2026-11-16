@@ -160,7 +160,7 @@ class BrainstormTests(unittest.TestCase):
         self.assertEqual(brainstorm._strip_item('["嵌套数组残片"]'), "嵌套数组残片")
 
     def test_generate_filters_offtopic_and_retries_low_temp(self):
-        """批155 续4 锚：首轮全跑题 → 降 temp 0.6 重试一次，返回对题条目。"""
+        """批155 续5 锚：首轮全跑题 → 降 temp 0.7 重试，返回对题条目。"""
         calls = []
         texts = ['["水陆两用车", "永动机飞行汽车", "水直接变汽油", "自愈可食用潜艇"]',
                  '["智能插座自动断电", "LED 灯自动调光", "空调感应调温省电", '
@@ -169,10 +169,25 @@ class BrainstormTests(unittest.TestCase):
             calls.append(payload["options"]["temperature"])
             return {"message": {"content": texts[len(calls) - 1]}}
         ideas = brainstorm.generate("让家里更省电", post=post)
-        self.assertEqual(calls, [0.9, 0.6])
+        self.assertEqual(calls, [0.9, 0.7])
         self.assertGreaterEqual(len(ideas), 5)
         self.assertIn("智能插座自动断电", ideas)
         self.assertNotIn("永动机飞行汽车", ideas)
+
+    def test_generate_merges_rounds_until_five(self):
+        """批155 续5 锚：两轮各 4 条 → 合并去重凑足 ≥5，不满足继续降温。"""
+        calls = []
+        texts = ['["智能插座自动断电", "LED 灯自动调光", "空调感应调温省电", '
+                 '"待机电器一键断电"]',
+                 '["峰谷电时段自动洗衣", "智能插座自动断电", "光伏板供阳台照明", '
+                 '"空调感应调温省电"]']
+        def post(url, payload, timeout):
+            calls.append(payload["options"]["temperature"])
+            return {"message": {"content": texts[len(calls) - 1]}}
+        ideas = brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(calls, [0.9, 0.7])
+        self.assertEqual(len(ideas), 6)
+        self.assertEqual(len(set(ideas)), 6)
 
     def test_generate_no_retry_when_all_relevant(self):
         texts = ['["智能插座省电", "LED 灯调光", "空调调温", "待机断电", '

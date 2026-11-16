@@ -22,7 +22,7 @@ DIVERGENCE_TAG = "【疯狂脑洞·未评估】"
 # 默认 qwen2.5:1.5b；生产可用 env BRAINSTORM_MODEL 覆盖。
 BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen2.5:1.5b")
 
-_TOPIC_RETRY_TEMPERATURE = 0.6
+_TOPIC_RETRY_TEMPERATURES = (0.7, 0.5)
 _TOPIC_RETRY_MIN_KEPT = 5
 
 # 主题粗筛同义词表（批155 续4）：只按主题里出现的领域字扩展关键词，零云端。
@@ -142,15 +142,19 @@ def generate(topic, base_url=None, model=None, post=None, timeout=90):
         model = model or BRAINSTORM_MODEL
     ideas = _one_call(topic, base_url, model, post, timeout, BRAINSTORM_OPTIONS)
     kept = _relevance_filter(topic, ideas)
-    # 主题漂移兜底：粗筛后不足 5 条 → 降 temp 重试一次（仍是本地调用）
-    if len(kept) < _TOPIC_RETRY_MIN_KEPT:
+    seen = set(kept)
+    # 条数/主题漂移兜底：不足 5 条 → 逐级降 temp 重试，合并去重（仍是本地调用）
+    for temp in _TOPIC_RETRY_TEMPERATURES:
+        if len(kept) >= _TOPIC_RETRY_MIN_KEPT:
+            break
         retry_opts = dict(BRAINSTORM_OPTIONS)
-        retry_opts["temperature"] = _TOPIC_RETRY_TEMPERATURE
+        retry_opts["temperature"] = temp
         retry_ideas = _one_call(topic, base_url, model, post, timeout,
                                 retry_opts)
-        retry_kept = _relevance_filter(topic, retry_ideas)
-        if len(retry_kept) > len(kept):
-            kept = retry_kept
+        for s in _relevance_filter(topic, retry_ideas):
+            if s not in seen:
+                seen.add(s)
+                kept.append(s)
     return kept[:IDEA_COUNT]
 
 
