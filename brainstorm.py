@@ -120,7 +120,7 @@ def _one_call(topic, base_url, model, post, timeout, options):
     payload = {"model": model,
                "messages": [{"role": "system", "content": _system_prompt()},
                             {"role": "user", "content": _user_prompt(topic)}],
-               "stream": False, "keep_alive": -1,
+               "stream": False, "keep_alive": 0,
                "options": dict(options)}
     resp = post(base_url, payload, timeout)
     msg = (resp.get("message") or {}) if isinstance(resp, dict) else {}

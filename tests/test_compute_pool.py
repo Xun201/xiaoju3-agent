@@ -205,6 +205,16 @@ class BrainstormTests(unittest.TestCase):
         self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["top_p"], 0.95)
         self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["top_k"], 100)
 
+    def test_keep_alive_zero_unloads_after_generate(self):
+        """批156 锚：脑暴请求必须 keep_alive=0——生成完立即卸载模型释放显存。"""
+        captured = {}
+        def post(url, payload, timeout):
+            captured.update(payload)
+            return {"message": {"content": '["智能插座省电", "LED 灯调光", '
+                                '"空调调温", "待机断电", "光伏照明"]'}}
+        brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(captured.get("keep_alive"), 0)
+
     def test_generate_uses_local_url_only(self):
         """零云端红线锚：默认 base_url 必须取自 brain.LOCAL_URL（本地）。"""
         import brain

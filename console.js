@@ -3303,6 +3303,11 @@ var qrcode = function() {
             .then(res => {
                 if (res.code === 200) {
                     const d = res.data;
+                    // 批156：可选面板开关（算力池/发散脑暴，env 可关）
+                    window.__xj3Panels = {
+                        pool: d.pool_enabled !== false,
+                        brainstorm: d.brainstorm_enabled !== false,
+                    };
                     // P1 证书告警（健康态 cert_alert=null → 自动收起通告栏）
                     __renderCertAlert(d.cert_alert);
                     // 版本源（#264 B2c 收尾：header 版本号已删，版本只进
@@ -9578,10 +9583,16 @@ _smartScroll();
             }));
         overlay.appendChild(proBody);
         proBody.hidden = true;
-        g1.appendChild(buildToolCard('算力池', '节点画像/派发流向/宽限取消',
-            function () { toggleToolBody('tool-pool-body', renderPoolInto); }));
-        g1.appendChild(buildToolCard('发散脑暴', '本地模型疯狂发散→勾选→云端严苛评估',
-            function () { toggleToolBody('tool-brain-body', renderBrainstormInto); }));
+        // 批156：面板开关（env 关闭时隐藏卡片，默认显示）
+        var __panels = window.__xj3Panels || {};
+        if (__panels.pool !== false) {
+            g1.appendChild(buildToolCard('算力池', '节点画像/派发流向/宽限取消',
+                function () { toggleToolBody('tool-pool-body', renderPoolInto); }));
+        }
+        if (__panels.brainstorm !== false) {
+            g1.appendChild(buildToolCard('发散脑暴', '本地模型疯狂发散→勾选→云端严苛评估',
+                function () { toggleToolBody('tool-brain-body', renderBrainstormInto); }));
+        }
         g1.appendChild(buildToolCard('记忆查看', '内容+权重/状态（长期记忆清单）',
             function () { toggleToolBody('tool-memory-body', loadMemoryInto); }));
         g1.appendChild(buildToolCard('AI 协作总线', '秘书🧠/包工头🔧/老板👑 实时协作流（@老板 触发确认卡片）',

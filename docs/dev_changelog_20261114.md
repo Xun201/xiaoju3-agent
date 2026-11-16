@@ -279,3 +279,16 @@
 - 锚：真实跑题样本（冰糖葫芦恐龙/深海蘑菇农场）必须被过滤、智能插座/LED 必须留下；JSON 残片剥净；降温重试 options 断言 [0.9,0.6]。
 - 验证：tests/test_compute_pool.py 22 passed；tests/test_first_run.py 全绿；本地 Ollama 两轮预检全部对题（5/5、9/9 条）。生产端点验证部署后补。
 - 决策依据：小模型 1.5b 不守格式指令是常态，单靠 prompt 不可靠——解析+过滤在代码层兜底（秘书批155 续4 三条要求）。
+
+## 2026-11-16 批155 续5 终验（脑暴跑题根治上产通过）
+- 上产：dfef325 重打包（包级指纹 v2.5.3.25 = dfef325），setup 165,897,083B，静默安装 rc=0，install_gate [PASS]，/api/status = 2.5.3.25。
+- 生产端点两轮实抓（主题=让家里更省电）：RUN1 5条/RUN2 7条，全部对题零跑题零自辩语，条数≥5 判据达标。
+- 修复链：prompt 重排（主题约束+few-shot 在前、JSON 要求最后并重复主题）→ 本地主题粗筛（原文+双字+同义词表）→ 残片剥离（引号/逗号/方括号）→ 不足5条逐级降 temp 0.7/0.5 合并去重重试。
+- 顺修：ENV_WRITE_ALLOWLIST 漏 BRAINSTORM_MODEL 致防漂移锚红（test_first_run），已补。
+- 回归：全仓 4161 passed / 41 skipped / 0 failed。push 实抓 12b14bd、dfef325 两次 main -> main。
+
+## 2026-11-16 批156（脑暴显存即时释放+面板独立开关+生产体检）
+- 背景：老板反馈电脑卡。取消拉取 qwen2.5:3b 计划，1.5b 固定兜底；核心转生产减负。
+- 改动：①brainstorm.py keep_alive -1→0（生成完立即卸载模型释放显存/内存，不再后台挂机；锚 test_keep_alive_zero_unloads_after_generate）；②面板独立开关 XIAOJU3_POOL_ENABLED / XIAOJU3_BRAINSTORM_ENABLED（默认开，0/false/off 关）——四个端点 gate（pool/status、pool/dispatch、brainstorm/generate、brainstorm/evaluate 关闭即 403），/api/status 下发两标志，console.js 工具面板按标志隐藏卡片；三键入 ENV_WRITE_ALLOWLIST+.env.example（防漂移锚同步）；③/api/status 契约锚补两字段。
+- 生产体检实抓：3 个 xiaoju3 进程 139/121/40MB 正常；llama-server×2（158+64MB，CPU 近零）为主脑 keep_alive=-1 常驻（设计取舍：卸载会使聊天首答 5-8s 卡，不动）；proactive.py 无轮询采样循环（按需求值，非卡顿源）；Hindsight/Postgres 内存低位正常；日志无膨胀。真凶一=部署链残留安装器 xiaoju3-2.5.3.25-setup.tmp（PID 1068）已 taskkill 实抓清零；真凶二=脑暴 1.5b 常驻显存（本批 keep_alive=0 根治）。
+- 测试：compute_pool 24 + dashboard PanelSwitchTests 4 + StatusApiTests 契约更新，定向全绿；全仓回归后台另报。

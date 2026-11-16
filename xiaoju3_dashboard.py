@@ -2324,6 +2324,9 @@ def api_status():
             # agent_state/cert_alert.json，此处轻读下发；健康态/无文件为 None
             # ——证书到期=手机+香橙派全断联，必须让人在控制台看得见。
             "cert_alert": _read_cert_alert(),
+            # 批156 可选面板开关（前端据此隐藏工具卡片）
+            "pool_enabled": _panel_enabled("XIAOJU3_POOL_ENABLED"),
+            "brainstorm_enabled": _panel_enabled("XIAOJU3_BRAINSTORM_ENABLED"),
         }
     })
 
@@ -2944,6 +2947,9 @@ def api_update_selftest():
 @app.route('/api/pool/status', methods=['GET'])
 def api_pool_status():
     """算力池全景：节点画像+打分+待派发（只读，登录即可看）。"""
+    if not _panel_enabled("XIAOJU3_POOL_ENABLED"):
+        return jsonify({"code": 403, "error": "算力池面板已在设置中关闭"
+                        "（XIAOJU3_POOL_ENABLED=0）"}), 403
     try:
         import compute_pool
         nodes = compute_pool.all_nodes()
@@ -2958,9 +2964,18 @@ def api_pool_status():
         return jsonify({"code": 500, "error": str(e)}), 500
 
 
+def _panel_enabled(key):
+    """批156：可选面板开关（env 控制，默认开；值 0/false/off 为关）。"""
+    return str(os.environ.get(key, "1")).strip().lower() not in (
+        "0", "false", "off", "no")
+
+
 @app.route('/api/pool/dispatch', methods=['POST'])
 def api_pool_dispatch():
     """跨端派发（Lv.3+；宽限 8s 可取消；高危 cap 走既有 HITL 拒绝）。"""
+    if not _panel_enabled("XIAOJU3_POOL_ENABLED"):
+        return jsonify({"code": 403, "error": "算力池面板已在设置中关闭"
+                        "（XIAOJU3_POOL_ENABLED=0）"}), 403
     if main.permission_manager.level_value() < 3:
         return jsonify({"code": 403, "error": "权限不足：算力池派发需要 Lv.3 权限"}), 403
     body = request.get_json(force=True, silent=True) or {}
@@ -3011,6 +3026,9 @@ def api_pool_cancel(dispatch_id):
 @app.route('/api/brainstorm/generate', methods=['POST'])
 def api_brainstorm_generate():
     """本地发散（Lv.3+；零云端——Ollama 127.0.0.1 only，批153 红线）。"""
+    if not _panel_enabled("XIAOJU3_BRAINSTORM_ENABLED"):
+        return jsonify({"code": 403, "error": "发散脑暴面板已在设置中关闭"
+                        "（XIAOJU3_BRAINSTORM_ENABLED=0）"}), 403
     if main.permission_manager.level_value() < 3:
         return jsonify({"code": 403, "error": "权限不足：脑暴需要 Lv.3 权限"}), 403
     body = request.get_json(force=True, silent=True) or {}
@@ -3029,6 +3047,9 @@ def api_brainstorm_generate():
 @app.route('/api/brainstorm/evaluate', methods=['POST'])
 def api_brainstorm_evaluate():
     """云端收敛（Lv.3+；仅用户勾选后手动触发；payload≤10×100 字）。"""
+    if not _panel_enabled("XIAOJU3_BRAINSTORM_ENABLED"):
+        return jsonify({"code": 403, "error": "发散脑暴面板已在设置中关闭"
+                        "（XIAOJU3_BRAINSTORM_ENABLED=0）"}), 403
     if main.permission_manager.level_value() < 3:
         return jsonify({"code": 403, "error": "权限不足：评估需要 Lv.3 权限"}), 403
     body = request.get_json(force=True, silent=True) or {}

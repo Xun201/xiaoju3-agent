@@ -64,6 +64,8 @@ ENV_WRITE_ALLOWLIST = frozenset({
     "XIAOJU3_NTFY_TOKEN",
     # [批155 续5] 脑暴发散专用模型键（brainstorm.py 独立选模）
     "BRAINSTORM_MODEL",
+    # [批156] 可选面板开关：算力池/发散脑暴（0=关，默认开）
+    "XIAOJU3_POOL_ENABLED", "XIAOJU3_BRAINSTORM_ENABLED",
 })
 
 

@@ -139,7 +139,7 @@ class StatusApiTests(unittest.TestCase):
                          {"cpu", "memory", "mem_used", "mem_total", "disk", "disk_used",
                          "disk_total", "disks", "battery", "temperature",
                          "timestamp", "tts_voice", "creator", "version", "test_build",
-                         "cert_alert"})  # #222 契约扩展 + P1 证书告警（2026-11-05）
+                         "cert_alert", "pool_enabled", "brainstorm_enabled"})  # 契约扩展：#222+证书告警+批156面板开关
         self.assertEqual(data["cpu"], 32.5)
         self.assertEqual(data["memory"], 61.2)
         self.assertEqual(data["temperature"], 52.3)  # 取首个可用温度
@@ -169,7 +169,7 @@ class StatusApiTests(unittest.TestCase):
                          {"cpu", "memory", "mem_used", "mem_total", "disk", "disk_used",
                          "disk_total", "disks", "battery", "temperature",
                          "timestamp", "tts_voice", "creator", "version", "test_build",
-                         "cert_alert"})  # #222 契约扩展 + P1 证书告警（2026-11-05）
+                         "cert_alert", "pool_enabled", "brainstorm_enabled"})  # 契约扩展：#222+证书告警+批156面板开关
         self.assertEqual(data["cpu"], 0.0)
         self.assertEqual(data["memory"], 0.0)
         # 组 C 新口径：温度读取链全失败返回字符串占位（替换旧恒 0.0）
@@ -3517,3 +3517,38 @@ class LocalTokenDerivationTests(unittest.TestCase):
             dash._LOCAL_TOKEN_CACHE.update({"token": None, "tried": False})
             self.assertEqual(dash._local_token(), "env-token-xyz")
         dash._LOCAL_TOKEN_CACHE.update({"token": None, "tried": False})
+
+
+class PanelSwitchTests(unittest.TestCase):
+    """批156：算力池/发散脑暴独立开关（env 关闭=端点 403+status 下发标志）。"""
+
+    def setUp(self):
+        import importlib
+        self.dash = importlib.import_module("xiaoju3_dashboard")
+        self.client = self.dash.app.test_client()
+
+    def test_flags_default_on_in_status(self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("XIAOJU3_POOL_ENABLED", "XIAOJU3_BRAINSTORM_ENABLED")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            data = self.client.get("/api/status").get_json()["data"]
+        self.assertTrue(data["pool_enabled"])
+        self.assertTrue(data["brainstorm_enabled"])
+
+    def test_pool_status_gated_when_disabled(self):
+        with mock.patch.dict(os.environ, {"XIAOJU3_POOL_ENABLED": "0"}):
+            resp = self.client.get("/api/pool/status")
+        self.assertEqual(resp.status_code, 403)
+        self.assertIn("关闭", resp.get_json()["error"])
+
+    def test_brainstorm_generate_gated_when_disabled(self):
+        with mock.patch.dict(os.environ, {"XIAOJU3_BRAINSTORM_ENABLED": "off"}):
+            resp = self.client.post("/api/brainstorm/generate",
+                                    json={"topic": "测试主题"})
+        self.assertEqual(resp.status_code, 403)
+
+    def test_brainstorm_evaluate_gated_when_disabled(self):
+        with mock.patch.dict(os.environ, {"XIAOJU3_BRAINSTORM_ENABLED": "false"}):
+            resp = self.client.post("/api/brainstorm/evaluate",
+                                    json={"selected": ["x"]})
+        self.assertEqual(resp.status_code, 403)
