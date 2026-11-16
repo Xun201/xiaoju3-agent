@@ -197,3 +197,10 @@
 - **② 新包上产（老板批准停机）**：瘦身包 165,871,672B 静默覆盖装 F:\\XUNandxiaoju3。插曲：本次安装器解包极慢（首次 15min+ 判「挂起」误杀后重装了一次同内容包），两轮 INSTALL_RC=0；终态 install_gate --expect 2.5.3.24 [PASS] 全机唯一、/api/status data.version=2.5.3.24、3 进程健康拉起。教训入账：Inno 大包解包 10-15min 属正常区间，「零进展 15min」才判挂起，判挂起前先 pgrep 安装器自身而非只看应用进程。
 - **③ 收尾清理**：hard_rmtree .scratch/b149_flow + .scratch/b147_wake；identity.json 污染件确认不存在（批149 补记已撤）；.scratch 无 b1* 残留。
 - **④ 全仓回归**：4138 passed / 41 skipped / 0 failed（见当轮实抓）。生产未入库件：无。
+
+## 批152/153（2026-11-16 12:1x，包工头套餐白班）小橘OS 算力池双 PoC PASS + 幻觉脑暴双核设计
+
+- **批152 PoC1 派发 PASS**：三节点画像（PC/香橙派/手机，字段对齐 mesh_registry.res）+ 打分器（能力>资源>电源，电池避长任务）；沙盒模拟 task2 重 CPU→香橙派断言命中。.
+- **批152 PoC2 热迁移 PASS**：检查点协议（done/partial/meta JSON）双进程真切换——worker A 50% 打包退出、worker B 独立进程接管续跑，VERIFY migrated=385=reference MATCH。任务级检查点（非任意协程内存快照），流式对话迁移点=块游标同协议适用。
+- **调度库选型**：Celery/Dask/Prefect 均需 broker/独立进程拓扑违背机箱原则——推荐自研，复用 M7-B mesh 脊柱只补打分器+检查点协议两小件（与批144 自研口径一致）。来源：Celery 官方文档/huey 介绍/无库任务队列实践。
+- **批153 幻觉脑暴双核设计**（报告落 交付中心/汇报资料/批152_153_*.md）：首推 Qwen3-8B Q4_K_M（8GB 档，Apache-2.0）；发散配方 temp=1.1/top_p=0.95/top_k=100；三阶段管线（本地 Ollama 发散→控制台勾选→仅勾选条目<2KB 送 DeepSeek 收敛 temp=0.3）；发散零 token（本地 127.0.0.1），云端必须用户手动触发（用户即预算闸）；发散产出标「疯狂脑洞·未评估」防幻觉泄漏主链。改动量 1.5-2 天；算力池核弹演示 4 天；安全阀=跨端派发 toast 轻确认+高危 lease 闸不豁免+手机低电自动退池。等拍板。
