@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+"""批154 算力池/检查点/脑暴 测试锚。"""
+import base64
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+import brainstorm
+import checkpoint
+import compute_pool
+
+
+class PickNodeTests(unittest.TestCase):
+    def _nodes(self):
+        return [
+            {"node": "PC-main", "kind": "pc", "cpu_idle": 55,
+             "mem_free_mb": 16000, "power": "AC", "online": True},
+            {"node": "orangepi-3b", "kind": "mesh", "cpu_idle": 92,
+             "mem_free_mb": 1800, "power": "AC", "online": True},
+            {"node": "phone", "kind": "mesh", "cpu_idle": 70,
+             "mem_free_mb": 3000, "power": "battery_20",
+             "battery_pct": 20, "online": True},
+        ]
+
+    def test_long_task_avoids_battery(self):
+        n = compute_pool.pick_node(need_mem_mb=500, long_task=True,
+                                   nodes=self._nodes())
+        self.assertIn(n, ("PC-main", "orangepi-3b"))   # 电池 20% 淘汰
+
+    def test_low_battery_excluded(self):
+        nodes = self._nodes()
+        nodes[0].update(cpu_idle=10, mem_free_mb=100)   # PC 弱化
+        n = compute_pool.pick_node(need_mem_mb=500, long_task=True,
+                                   nodes=nodes)
+        self.assertEqual(n, "orangepi-3b")   # 电池节点仍被淘汰
+
+    def test_offline_excluded(self):
+        nodes = self._nodes()
+        for n in nodes:
+            n["online"] = n["node"] == "PC-main"
+        self.assertEqual(compute_pool.pick_node(nodes=nodes), "PC-main")
+
+    def test_remembered_choice_respected(self):
+        tmp = tempfile.mkdtemp(prefix="pool_kv_")
+        with mock.patch.object(compute_pool, "_kv_path",
+                               return_value=os.path.join(tmp, "kv.json")):
+            compute_pool.kv_set("sensor.poll", "orangepi-3b")
+            nodes = self._nodes()
+            n = compute_pool.pick_node(cap="sensor.poll", nodes=nodes)
+        self.assertEqual(n, "orangepi-3b")
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+class GraceDispatchTests(unittest.TestCase):
+    def setUp(self):
+        compute_pool.reset_pending_for_tests()
+
+    def tearDown(self):
+        compute_pool.reset_pending_for_tests()
+
+    def test_grace_cancel_prevents_dispatch(self):
+        fired = []
+        with mock.patch.object(compute_pool, "pick_node",
+                               return_value="orangepi-3b"):
+            did = compute_pool.stage_dispatch(
+                "sensor.poll", {}, dispatch_fn=lambda n, c, p: fired.append(n),
+                grace=0.2)
+            self.assertTrue(compute_pool.cancel_pending(did))
+            time.sleep(0.5)
+        self.assertEqual(fired, [])
+
+    def test_grace_expires_dispatches(self):
+        fired = []
+        with mock.patch.object(compute_pool, "pick_node",
+                               return_value="orangepi-3b"):
+            did = compute_pool.stage_dispatch(
+                "sensor.poll", {}, dispatch_fn=lambda n, c, p: fired.append(n),
+                grace=0.2)
+            time.sleep(0.5)
+        self.assertEqual(fired, ["orangepi-3b"])
+        self.assertIsNone(compute_pool.pending_list() and
+                          [p for p in compute_pool.pending_list()
+                           if p["id"] == did] or None)
+
+    def test_high_risk_rejected_before_stage(self):
+        """高危 cap 在编排层拦截（UI 侧调用前断言），不得进宽限通道。"""
+        from agent_state import lease_manager
+        self.assertTrue(lease_manager.is_high_risk_cap("file.delete"))
+        self.assertFalse(lease_manager.is_high_risk_cap("sensor.poll"))
+
+
+class CheckpointTests(unittest.TestCase):
+    def setUp(self):
+        self.data = tempfile.mkdtemp(prefix="ckpt_")
+
+    def tearDown(self):
+        shutil.rmtree(self.data, ignore_errors=True)
+
+    def test_resume_midway_matches_uninterrupted(self):
+        chunks = list(range(1, 11))
+
+        def step(i, meta):
+            meta["sum"] = meta.get("sum", 0) + chunks[i] * chunks[i]
+            return meta
+
+        # 进程 A：跑一半存档退出
+        meta = {"sum": 0}
+        for i in range(5):
+            meta = step(i, meta)
+            checkpoint.save("job-1", i + 1, 10, meta, data_dir=self.data)
+        st = checkpoint.load("job-1", data_dir=self.data)
+        self.assertEqual(st["done"], 5)
+        # 进程 B：接管续跑至完成
+        final = checkpoint.resume_or_start("job-1", 10, step,
+                                           data_dir=self.data)
+        self.assertEqual(final["sum"], sum(n * n for n in chunks))
+
+    def test_corrupt_checkpoint_returns_none(self):
+        p = checkpoint._path("bad", data_dir=self.data)
+        open(p, "w", encoding="utf-8").write("{broken")
+        self.assertIsNone(checkpoint.load("bad", data_dir=self.data))
+
+    def test_whitelisted_task_id_sanitized(self):
+        p = checkpoint._path("../evil", data_dir=self.data)
+        self.assertTrue(p.endswith("evil.json"))
+        self.assertNotIn("..", os.path.basename(p))
+
+
+class BrainstormTests(unittest.TestCase):
+    def _fake_post(self, ideas_text):
+        def post(url, payload, timeout):
+            return {"message": {"content": ideas_text}}
+        return post
+
+    def test_generate_parses_lines(self):
+        text = "- 脑洞一：给猫戴VR\n- 脑洞二：反向日历\n2. 脑洞三：会飞的桌子"
+        ideas = brainstorm.generate("X", post=self._fake_post(text))
+        self.assertEqual(len(ideas), 3)
+        self.assertIn("给猫戴VR", ideas[0])
+
+    def test_options_are_local_divergence_profile(self):
+        self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["temperature"], 1.1)
+        self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["top_p"], 0.95)
+        self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["top_k"], 100)
+
+    def test_generate_uses_local_url_only(self):
+        """零云端红线锚：默认 base_url 必须取自 brain.LOCAL_URL（本地）。"""
+        import brain
+        captured = {}
+        def post(url, payload, timeout):
+            captured["url"] = url
+            return {"message": {"content": "- 测试用脑洞样例内容"}}
+        with mock.patch.object(brain, "LOCAL_URL", "http://127.0.0.1:11434/api/chat"), \
+             mock.patch.object(brain, "LOCAL_MODEL", "qwen3:8b"), \
+             mock.patch.object(brain, "LOCAL_MODEL_SMALL", None):
+            ideas = brainstorm.generate("主题", post=post)
+        self.assertTrue(captured["url"].startswith("http://127.0.0.1:11434"))
+        self.assertEqual(ideas, ["测试用脑洞样例内容"])
+
+    def test_evaluate_payload_trims_and_caps(self):
+        sel = ["长" * 200, "短点子"]
+        trimmed = brainstorm.evaluate_payload(sel)
+        self.assertEqual(len(trimmed[0]), 100)
+        self.assertEqual(trimmed[1], "短点子")
+
+    def test_evaluate_messages_architect_prompt(self):
+        msgs = brainstorm.evaluate_messages(["点子A", "点子B"])
+        self.assertIn("严苛的技术架构师", msgs[0]["content"])
+        self.assertIn("点子A", msgs[0]["content"])
+
+    def test_divergence_tag_present(self):
+        self.assertIn("未评估", brainstorm.DIVERGENCE_TAG)
+
+
+if __name__ == "__main__":
+    unittest.main()

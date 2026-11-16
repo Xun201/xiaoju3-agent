@@ -204,3 +204,10 @@
 - **批152 PoC2 热迁移 PASS**：检查点协议（done/partial/meta JSON）双进程真切换——worker A 50% 打包退出、worker B 独立进程接管续跑，VERIFY migrated=385=reference MATCH。任务级检查点（非任意协程内存快照），流式对话迁移点=块游标同协议适用。
 - **调度库选型**：Celery/Dask/Prefect 均需 broker/独立进程拓扑违背机箱原则——推荐自研，复用 M7-B mesh 脊柱只补打分器+检查点协议两小件（与批144 自研口径一致）。来源：Celery 官方文档/huey 介绍/无库任务队列实践。
 - **批153 幻觉脑暴双核设计**（报告落 交付中心/汇报资料/批152_153_*.md）：首推 Qwen3-8B Q4_K_M（8GB 档，Apache-2.0）；发散配方 temp=1.1/top_p=0.95/top_k=100；三阶段管线（本地 Ollama 发散→控制台勾选→仅勾选条目<2KB 送 DeepSeek 收敛 temp=0.3）；发散零 token（本地 127.0.0.1），云端必须用户手动触发（用户即预算闸）；发散产出标「疯狂脑洞·未评估」防幻觉泄漏主链。改动量 1.5-2 天；算力池核弹演示 4 天；安全阀=跨端派发 toast 轻确认+高危 lease 闸不豁免+手机低电自动退池。等拍板。
+
+## 批154（2026-11-16 12:5x，包工头套餐）算力池/检查点/脑暴 核心三模块落地（重启前收口）
+
+- **compute_pool.py**：PC 自采画像（psutil）+ mesh res 自报合并；打分器（能力>资源>电源，电池<30%退池）；宽限期可取消派发（8s Timer+cancel_pending）；同类任务记住选择 KV（agent_state/compute_pool.json）。高危 cap 由调用方先过 lease_manager.is_high_risk_cap 拦截（HITL 不豁免）。
+- **checkpoint.py**：任务级检查点协议（批152 PoC2 产品化）——save/load/clear/resume_or_start 通用续跑器；task_id 白名单清洗（防路径穿越，.. 折叠）；存 agent_state/checkpoints/（不入 git）；损坏=诚实 None 从头跑。
+- **brainstorm.py**：发散脑暴双核（批153 设计产品化）——Ollama 本地发散（temp=1.1/top_p=0.95/top_k=100，**零云端**，默认 base_url=brain.LOCAL_URL 有锚）；收敛 evaluate_payload 勾选条目≤10×100 字 Token 闸 + 严苛架构师 prompt；DIVERGENCE_TAG 防泄漏主链。
+- **备份**：console.js/.bak-20261116、xiaoju3_dashboard.py/.bak-20261116、brain.py/.bak-20261116。UI 面板与端点接线（阶段一后半）重启后继续——重启会中断会话，核心模块+16 锚先行入库收口。
