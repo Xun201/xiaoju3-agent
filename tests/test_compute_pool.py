@@ -144,7 +144,7 @@ class BrainstormTests(unittest.TestCase):
         self.assertIn("给猫戴VR", ideas[0])
 
     def test_options_are_local_divergence_profile(self):
-        self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["temperature"], 1.1)
+        self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["temperature"], 0.9)
         self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["top_p"], 0.95)
         self.assertEqual(brainstorm.BRAINSTORM_OPTIONS["top_k"], 100)
 

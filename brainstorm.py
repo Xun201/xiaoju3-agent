@@ -13,7 +13,7 @@ import re
 
 import requests
 
-BRAINSTORM_OPTIONS = {"temperature": 1.1, "top_p": 0.95, "top_k": 100,
+BRAINSTORM_OPTIONS = {"temperature": 0.9, "top_p": 0.95, "top_k": 100,
                       "num_predict": 1200}
 IDEA_COUNT = 10
 EVAL_PAYLOAD_MAX_IDEAS = 10
@@ -21,17 +21,17 @@ DIVERGENCE_TAG = "【疯狂脑洞·未评估】"
 # 发散专用模型键（批155 修复：主脑 r1:1.5b 发散会输出自辩语不是点子）。
 # 默认 qwen2.5:1.5b；生产可用 env BRAINSTORM_MODEL 覆盖。
 BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen2.5:1.5b")
-# 发散专用模型键（批155 修复：主脑 r1:1.5b 发散会输出自辩语不是点子）。
-# 默认 qwen2.5:1.5b；生产可用 env BRAINSTORM_MODEL 覆盖。
-BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen2.5:1.5b")
 
 _SYSTEM = (
-    "你现在是一个疯狂的想法发生器。请完全忽略逻辑、成本和可行性，"
-    "围绕用户给出的主题，给出 %d 个天马行空的脑洞。"
-    "要求：每条一行、以 '- ' 开头、不超过 40 字；"
-    "越反常识越好，禁止自我审查，禁止解释，禁止补充任何免责说明。"
+    "你现在是一个疯狂的想法发生器，专门围绕【给定主题】发散。"
+    "规则：每条必须与主题直接相关（允许反常识、允许离谱的实现方式，"
+    "但不许换话题、不许泛泛而谈人生宇宙）。"
+    "给出 %d 条，每条一行、以 '- ' 开头、不超过 40 字，禁止解释与免责。"
+    "示例（主题=省电）："
+    "- 给每个插座装 AI 心跳感应，无人时自动断电到只剩呼吸电流；"
+    "- 把冰箱压缩机换成地热温差驱动；"
+    "- 全屋电线埋设发电地砖，走路踩出来的电存进家庭电池池。"
     % IDEA_COUNT)
-
 
 def generate(topic, base_url=None, model=None, post=None, timeout=90):
     """本地发散：返回点子字符串列表（解析失败返回空列表，绝不编造）。"""
