@@ -220,7 +220,7 @@ except Exception:
 # 本地 Ollama
 LOCAL_URL = os.environ.get("LOCAL_URL", "http://127.0.0.1:11434/api/chat")
 LOCAL_PROBE_URL = os.environ.get("LOCAL_PROBE_URL", "http://127.0.0.1:11434/")
-LOCAL_MODEL = os.environ.get("LOCAL_MODEL", "qwen2.5:7b")
+LOCAL_MODEL = os.environ.get("LOCAL_MODEL", "deepseek-r1:1.5b")
 # 本地探测超时（秒），文档 §3：约 1 秒
 LOCAL_TIMEOUT = float(os.environ.get("LOCAL_TIMEOUT", "1"))
 
@@ -272,7 +272,7 @@ MAX_MESSAGES = int(os.environ.get("MAX_MESSAGES", "50"))
 
 # 版本号（单一事实源，安装器方案步 A1：/api/status 下发、前端徽标、
 # build_exe.bat 构建时抓取注入 spec/Inno——手写处仅此一处）
-XIAOJU3_VERSION = "2.5.3.24"
+XIAOJU3_VERSION = "2.5.3.25"
 # #222 测试版身份尾巴（2026-11-05）：TEST_BUILD 时版本串自动带 -test——
 # 日志/关于页/HTTP 头全带，排查时一眼分清在跟哪个版本说话。
 if str(os.environ.get("XIAOJU3_TEST_BUILD", "0")).strip().lower() \
@@ -324,7 +324,7 @@ TTS_VOICE = os.environ.get("TTS_VOICE", "")
 DEVICE_TIER = os.environ.get("DEVICE_TIER", "auto")
 
 # medium 档使用的本地小模型
-LOCAL_MODEL_SMALL = os.environ.get("LOCAL_MODEL_SMALL", "qwen2.5:0.5b")
+LOCAL_MODEL_SMALL = os.environ.get("LOCAL_MODEL_SMALL", "qwen2.5:1.5b")
 
 # QQ 群聊触发词（文档 §2.3 / 界面文档 §2.3）
 TRIGGER_WORDS = ["小橘", "小桔", "橘3号", "橘三号", "AI测试"]
