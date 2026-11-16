@@ -26,11 +26,7 @@ _SYSTEM = (
     "你现在是一个疯狂的想法发生器，专门围绕【给定主题】发散。"
     "规则：每条必须与主题直接相关（允许反常识、允许离谱的实现方式，"
     "但不许换话题、不许泛泛而谈人生宇宙）。"
-    "给出 %d 条，每条一行、以 '- ' 开头、不超过 40 字，禁止解释与免责。"
-    "示例（主题=省电）："
-    "- 给每个插座装 AI 心跳感应，无人时自动断电到只剩呼吸电流；"
-    "- 把冰箱压缩机换成地热温差驱动；"
-    "- 全屋电线埋设发电地砖，走路踩出来的电存进家庭电池池。"
+    "只输出一个裸 JSON 数组（禁止 markdown 代码块），数组里放 %d 个字符串，每个字符串是一条与主题直接相关的脑洞（允许反常识但不许换话题），每个不超过 40 字。禁止解释与免责。"
     % IDEA_COUNT)
 
 def generate(topic, base_url=None, model=None, post=None, timeout=90):
@@ -55,12 +51,39 @@ def generate(topic, base_url=None, model=None, post=None, timeout=90):
     if not content and isinstance(resp, dict):
         # 兼容 <think> 已被 parse 的响应形态（fallback：直接取 content 键）
         content = str(resp.get("content") or "")
+    # ── 解析器（批155 续3：JSON 优先 → 多分隔符回退） ──
+    text = content.strip()
+    # 去掉 markdown 代码块围栏（小模型常画蛇添足加 ```json ... ```）
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    # 尝试 1：裸 JSON 数组
+    try:
+        arr = json.loads(text)
+        if isinstance(arr, list):
+            return [str(s).strip().rstrip("。")[:40]
+                    for s in arr if str(s).strip()][:IDEA_COUNT]
+    except Exception:
+        pass
+    # 尝试 2：从混合文本中提取 JSON 数组片段
+    m = re.search(r'\[.*\]', text, re.DOTALL)
+    if m:
+        try:
+            arr = json.loads(m.group(0))
+            if isinstance(arr, list):
+                return [str(s).strip().rstrip("。")[:40]
+                        for s in arr if str(s).strip()][:IDEA_COUNT]
+        except Exception:
+            pass
+    # 回退：多分隔符切分——选产出条数最多的分隔符（防单条假命中）
     ideas = []
-    for line in content.splitlines():
-        line = line.strip()
-        m = re.match(r"^[-*\d.、\)\（\(]*\s*(.+)$", line)
-        if m and len(m.group(1).strip()) >= 4:
-            ideas.append(m.group(1).strip().rstrip("。"))
+    best_sep_ideas = []
+    for sep in ("\n", "；- ", ";- ", "；", ";", "、"):
+        parts = [p for p in text.split(sep) if len(p.strip()) >= 4]
+        if len(parts) > len(best_sep_ideas):
+            best_sep_ideas = [
+                re.sub(r"^[-*\d.、\)\（\(\s]+", "", pp.strip()).rstrip("。")
+                for pp in parts]
+    ideas = [x for x in best_sep_ideas if len(x) >= 4][:IDEA_COUNT]
     return ideas[:IDEA_COUNT]
 
 
