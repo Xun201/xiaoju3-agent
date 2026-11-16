@@ -292,3 +292,15 @@
 - 改动：①brainstorm.py keep_alive -1→0（生成完立即卸载模型释放显存/内存，不再后台挂机；锚 test_keep_alive_zero_unloads_after_generate）；②面板独立开关 XIAOJU3_POOL_ENABLED / XIAOJU3_BRAINSTORM_ENABLED（默认开，0/false/off 关）——四个端点 gate（pool/status、pool/dispatch、brainstorm/generate、brainstorm/evaluate 关闭即 403），/api/status 下发两标志，console.js 工具面板按标志隐藏卡片；三键入 ENV_WRITE_ALLOWLIST+.env.example（防漂移锚同步）；③/api/status 契约锚补两字段。
 - 生产体检实抓：3 个 xiaoju3 进程 139/121/40MB 正常；llama-server×2（158+64MB，CPU 近零）为主脑 keep_alive=-1 常驻（设计取舍：卸载会使聊天首答 5-8s 卡，不动）；proactive.py 无轮询采样循环（按需求值，非卡顿源）；Hindsight/Postgres 内存低位正常；日志无膨胀。真凶一=部署链残留安装器 xiaoju3-2.5.3.25-setup.tmp（PID 1068）已 taskkill 实抓清零；真凶二=脑暴 1.5b 常驻显存（本批 keep_alive=0 根治）。
 - 测试：compute_pool 24 + dashboard PanelSwitchTests 4 + StatusApiTests 契约更新，定向全绿；全仓回归后台另报。
+
+## 2026-11-16 批156 上产终验
+- 15bdc63 重打包（包级指纹 15bdc63），静默安装 rc=0，install_gate [PASS]，/api/status=2.5.3.25，pool_enabled/brainstorm_enabled=True。
+- keep_alive=0 生产实证：脑暴生成（7 条全对题）5 秒后 llama-server runner 9800 退出实抓（RUNCN 残留两个为主脑档常驻 runner，属设计取舍未动）。
+- 部署链安装器残留 setup.tmp 复查=0；.scratch 临时脚本已 hard_remove。
+- 全仓回归 4166 passed / 41 skipped / 0 failed；push 实抓 dfef325..15bdc63 main -> main。
+
+## 2026-11-16 批157（老板学习资料整理：CNN与1D时序，只读不动主线）
+- 产出：《交付中心/汇报资料/小橘3号_CNN与1D时序学习手册.md》六源整合+小橘落地推演。
+- 来源实抓：D2L 6.1 全文（zh.d2l.ai 开源版）、CS231n 官方笔记全文（cs231n.github.io）、腾讯云教程（developer.cloud.tencent.com/article/2634607）；花书/解析深度学习=要点转述不照抄（版权口径）；viktor-ktorvi 仓库 fetch 失败，1D CNN 代码以 torch.nn.Conv1d 官方语义+StChenHaoGitHub/OS-CNN 仓库范式整理并注明。
+- 推演：感知引擎分钟格时序 → X=(N,6,60) 喂 Tiny1DCNN；三类任务标签（规则弱监督分类/防打扰响应/异常重建）；全本地零云端符合批147红线。
+- push：交付中心不入库（隐私清单第3条），本批入库件仅本 changelog 条目。
