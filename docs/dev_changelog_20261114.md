@@ -391,3 +391,9 @@
 - 内容：①脑暴接板端 3b（XIAOJU3_BRAINSTORM_URL 独立 env+慢思考 UI 文案）；②embed_backend 读活实例+source 三态标签；③插件随包分发（iss 两条+plugins.local README）；④plugins.local 覆盖策略（loader 双目录汇聚 local 优先）；⑤生产 env 翻转 BRAINSTORM_MODEL=qwen2.5:3b + XIAOJU3_BRAINSTORM_URL=板端。
 - 升版 2.5.3.28→2.5.3.29（第四位补丁规）。验收清单（秘书列死六条）随部署逐条实抓。
 （批171生产验证补丁，内容直替 2.5.3.29——批141 先例）生产脑暴切板端 3b 实测：预热 8 条 81.8s 过，但正式轮 502 实锚=generate 默认 timeout=90s < 板端 A55 单轮 66~151s。修：timeout 90→300。锚无变化（26 passed）。
+
+- 批171 生产实锚追加：RUN2 3b 真串粘连形态（多条以 {"…"},{"…" 连一行）——解析器预处理展开 + _strip_item 剥花括号；锚用生产端点真串断言独立条目零括号（ff6a5b9）。
+- 批171 生产验证补丁：brainstorm timeout 90→300（板端 A55 单轮 66~151s，90s 线让慢轮次必炸 502——生产 502 实锚后放宽，177a1ed）。
+- 生产 env 终态：BRAINSTORM_MODEL=qwen2.5:3b、XIAOJU3_BRAINSTORM_URL=http://198.18.31.0:11434/api/chat（注意：必须带 /api/chat 全端点——brain.LOCAL_URL 语义即全端点，裸主机地址会 POST 到根路径炸 JSON 解析，502「Extra data」实锚）。
+- 内容直替三次（同版 2.5.3.29，批141 先例）：177a1ed 超时、ff6a5b9 粘连解析；插件随包分发首次实战即生效（DOC_INGEST_REFRESH=True SHA 一致实抓）。
+- 终验：install_gate [PASS]、/api/status=2.5.3.29、3 进程、embed_backend.source=运行态+last_ok_ts 实值（15:43:54 语义检索真实嵌入）、plugins.local/README 随包落地、doc_ingest.py SHA=仓库版。生产脑暴端点两轮终验：RUN1 5 条（省电主题）/RUN2 9 条（宠物主题），全部独立成条零括号残片、全部对题、条数≥5 达标；端到端 103.8s/131.7s。全仓 4185 passed / 0 failed。push 至 8a465c2。
