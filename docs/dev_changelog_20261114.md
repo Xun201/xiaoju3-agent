@@ -361,3 +361,10 @@
 ## 2026-11-17 批170（v2.5.3.28：嵌入健康度上产 + 隔离锚补齐）
 - 内容：embed_backend 健康度（批166附页2）进生产包；conftest TEST_ISOLATION 补 XIAOJU3_OLLAMA_URL 黑洞映射（防漂移主锚逮住，批166 env 翻转的欠账）；/api/status 契约锚补 embed_backend 字段。
 - 升版 2.5.3.27→2.5.3.28（第四位补丁规）。全仓 4177 passed / 0 failed 后打包。
+
+## 2026-11-17 批170 上产终验 + 真根因
+- v2.5.3.28 上产：install_gate [PASS] 全机唯一，/api/status=2.5.3.28，3 进程健康。
+- 首验抓到真根因：embed_backend 报「未知：doc_ingest_status 无 embed_status 属性」——生产 agent_state/plugins/doc_ingest.py 是运行时目录旧件（21591B），安装器不覆盖 runtime 目录，插件文件根本不随包分发（dist 内无 doc_ingest.py 实锚）。
+- 热修：仓库版（23664B，含 embed_status）备份后拷入生产，重启后 /api/status 实抓 EMBED_BACKEND={state:板端, url:http://198.18.31.0:11434, model:nomic-embed-text, consecutive_fail:0}。
+- 挂账（下批打包窗口）：xiaoju3.iss/spec 把 agent_state/plugins 仓库托管插件纳入分发（覆盖安装即刷新），防此类「源码有、包里无」三度复发；注意保留用户自改插件的处理策略。
+- 全仓 4177 passed / 0 failed；push 实抓 14a812b..42d7fa9 main -> main。
