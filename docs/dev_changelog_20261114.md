@@ -368,3 +368,9 @@
 - 热修：仓库版（23664B，含 embed_status）备份后拷入生产，重启后 /api/status 实抓 EMBED_BACKEND={state:板端, url:http://198.18.31.0:11434, model:nomic-embed-text, consecutive_fail:0}。
 - 挂账（下批打包窗口）：xiaoju3.iss/spec 把 agent_state/plugins 仓库托管插件纳入分发（覆盖安装即刷新），防此类「源码有、包里无」三度复发；注意保留用户自改插件的处理策略。
 - 全仓 4177 passed / 0 failed；push 实抓 14a812b..42d7fa9 main -> main。
+
+## 2026-11-17 批170 续（last_ok_ts 可见性：真嵌入已通，字段露出需随下包）
+- 生产真实链验证：摄取 smoke.md 入库 ✓（1 块）→ 检索命中带「语义」标签 ✓——语义检索成立=生产进程真实经板端 Ollama 生成了向量，嵌入链路全通。
+- 新坑：embed_status 的 last_ok_ts 仍 null——dashboard 是 PYZ 内嵌，根目录热修拷贝不生效；状态读取走文件兜底实例（重新 exec），活实例的健康度露出必须随包。已在源码修为「优先读 plugin_loader 活实例，无则回退文件」（219 passed），进 2.5.3.29。
+- 教训：PYZ 内嵌模块的根目录散件热修无效（与 bs4 同类坑），上产验证必须打生产端点而非看根目录文件。
+- 插件分发窟窿（批170 挂账）与 secretaries 要求的 plugins.local 策略一并进 2.5.3.29。

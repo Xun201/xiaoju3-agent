@@ -2967,8 +2967,15 @@ def api_pool_status():
 
 
 def _embed_backend_status():
-    """批166：知识库嵌入后端状态（读 doc_ingest.embed_status，失败不炸状态接口）。"""
+    """批166：知识库嵌入后端状态——优先读运行中的插件实例（plugin_loader
+    里的健康度才是活值），loader 没有再回退读文件；失败不炸状态接口。"""
     try:
+        import plugin_loader
+        rec = plugin_loader.loaded_plugins().get("doc_ingest")
+        mod = (rec or {}).get("module")
+        if mod is not None and hasattr(mod, "embed_status"):
+            return mod.embed_status()
+        # 兜底：插件未装载（测试哨兵关插件等场景）直接读文件
         import importlib.util as _iu
         _p = os.path.join(AGENT_STATE_DIR, "plugins", "doc_ingest.py")
         spec = _iu.spec_from_file_location("doc_ingest_status", _p)
