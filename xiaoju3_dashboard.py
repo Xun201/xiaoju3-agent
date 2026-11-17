@@ -2327,6 +2327,8 @@ def api_status():
             # 批156 可选面板开关（前端据此隐藏工具卡片）
             "pool_enabled": _panel_enabled("XIAOJU3_POOL_ENABLED"),
             "brainstorm_enabled": _panel_enabled("XIAOJU3_BRAINSTORM_ENABLED"),
+            # 批166：知识库嵌入后端状态（板端/本机/不可用——不许静默失败）
+            "embed_backend": _embed_backend_status(),
         }
     })
 
@@ -2962,6 +2964,19 @@ def api_pool_status():
             "battery_floor": compute_pool.BATTERY_FLOOR_PCT}})
     except Exception as e:
         return jsonify({"code": 500, "error": str(e)}), 500
+
+
+def _embed_backend_status():
+    """批166：知识库嵌入后端状态（读 doc_ingest.embed_status，失败不炸状态接口）。"""
+    try:
+        import importlib.util as _iu
+        _p = os.path.join(AGENT_STATE_DIR, "plugins", "doc_ingest.py")
+        spec = _iu.spec_from_file_location("doc_ingest_status", _p)
+        mod = _iu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.embed_status()
+    except Exception as e:
+        return {"state": "未知", "error": str(e)[:120]}
 
 
 def _panel_enabled(key):

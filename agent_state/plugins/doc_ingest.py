@@ -16,6 +16,7 @@
 隔离：全部操作 try/except 落 ❌ 串；检索只读；入库幂等（同文档重摄=替换）。
 """
 import os  # noqa: E402
+import time  # noqa: E402
 import threading  # noqa: E402
 import sqlite3  # noqa: E402
 
@@ -430,17 +431,52 @@ def _unpack_vec(blob):
     return struct.unpack(f"{len(blob) // 4}f", blob)
 
 
+# 嵌入健康度（批166附页，秘书要求：不许静默失败）——连续失败 ≥3 次打显式
+# 降级日志并计数，状态经 /api/status 暴露给控制台（板端/本机/不可用）。
+_embed_health = {"fail": 0, "last_ok_ts": None, "last_err": ""}
+
+
+def embed_status():
+    """知识库嵌入后端状态（/api/status 消费）：板端 / 本机 / 不可用。"""
+    import socket as _s
+    try:
+        from urllib.parse import urlparse as _up
+        host = _up(_OLLAMA_URL).hostname or ""
+    except Exception:
+        host = ""
+    if _embed_health["fail"] >= 3:
+        state = "不可用"
+    elif host and host not in ("localhost", "127.0.0.1"):
+        state = "板端"
+    else:
+        state = "本机"
+    return {"url": _OLLAMA_URL, "model": _EMBED_MODEL, "state": state,
+            "consecutive_fail": _embed_health["fail"],
+            "last_ok_ts": _embed_health["last_ok_ts"],
+            "last_err": _embed_health["last_err"][:160]}
+
+
 def _ollama_embed_batch(texts):
     """批量调 Ollama /api/embed → float32 BLOB 列表。非 200/长度不符皆抛异常。"""
     import requests
-    resp = requests.post(
-        _OLLAMA_URL.rstrip("/") + "/api/embed",
-        json={"model": _EMBED_MODEL, "input": list(texts)}, timeout=300)
-    resp.raise_for_status()
-    embs = resp.json().get("embeddings") or []
-    if len(embs) != len(texts):
-        raise RuntimeError(
-            f"Ollama 返回 {len(embs)} 条向量，期望 {len(texts)} 条")
+    try:
+        resp = requests.post(
+            _OLLAMA_URL.rstrip("/") + "/api/embed",
+            json={"model": _EMBED_MODEL, "input": list(texts)}, timeout=300)
+        resp.raise_for_status()
+        embs = resp.json().get("embeddings") or []
+        if len(embs) != len(texts):
+            raise RuntimeError(
+                f"Ollama 返回 {len(embs)} 条向量，期望 {len(texts)} 条")
+    except Exception as e:
+        _embed_health["fail"] += 1
+        _embed_health["last_err"] = str(e)
+        if _embed_health["fail"] == 3:   # 恰在第 3 次跨过阈值时喊一声（不刷屏）
+            print(f"[embed] 降级：{_OLLAMA_URL} 不可达（连续 {_embed_health['fail']} 次）"
+                  f"，知识检索暂无向量结果，恢复后自动回切", flush=True)
+        raise
+    _embed_health["fail"] = 0
+    _embed_health["last_ok_ts"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     return [_pack_vec(e) for e in embs]
 
 

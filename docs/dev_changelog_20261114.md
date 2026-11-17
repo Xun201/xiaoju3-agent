@@ -344,3 +344,9 @@
 - 产出：交付中心/汇报资料/批169_企业级邻居发现与HA架构设计草案_20261117.md。
 - 核心结论：①XNDP/1 TLV 报文草案（必选 chassis/role/addr/ttl 对齐 LLDP 802.1AB 强制集，可选 caps/load/battery/link 对齐组织自定义 TLV 思路，bye 帧+seq 序列号为自加）；②HA 状态机（Holddown 连续丢 3 帧→SUSPECT 冻结派发，再丢 2 帧→OFFLINE 才热迁移；Preempt Delay 5min 稳定期+抖动指数惩罚；bye=优雅下线不迁移）——修 compute_pool「WiFi 抖动即误迁移」P1 缺陷；③亲和性调度（有线/GPU/电量/同网段四类系数）；④取舍：必做件 ~1.5 工作日（防抖+seq+bye），TLV 拓扑全家桶 +2~2.5 天为演示增益，mDNS 暂缓。
 - 查证依据：华为 LLDP/VRRP 百科、Cisco HSRP 文档（草案文末链接）。零主线代码。
+
+## 2026-11-17 批166附页2（嵌入健康度可视化：不许静默失败）
+- 秘书指出的架构问题成立：嵌入切板端后，板子挂掉=知识检索静默变笨，违反「不许静默失败」铁律。
+- 修正：doc_ingest.py 加 _embed_health（连续失败计数/last_err/last_ok_ts）——恰第 3 次失败打显式降级日志「[embed] 降级：<url> 不可达…恢复后自动回切」；embed_status() 三态（板端/本机/不可用）；/api/status 新字段 embed_backend（懒加载读板端插件，失败不炸状态接口）。
+- 锚 5 条：env 覆盖/默认值/无硬编码 11434/失败计数与状态三态/连续失败≥3。
+- 定向测试 doc_ingest 33 passed。PC 嵌入 env 翻转（XIAOJU3_OLLAMA_URL→板端）等板端 Ollama /api/version（秘书负责）。

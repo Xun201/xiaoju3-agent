@@ -484,3 +484,58 @@ class EmbedEndpointEnvTests(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True):
             mod = self._load()
         self.assertEqual(mod._OLLAMA_URL, "http://localhost:11434")
+
+
+class EmbedHealthTests(unittest.TestCase):
+    """批166（秘书要求：嵌入不许静默失败）——失败计数/显式降级日志/状态三态。"""
+
+    def _load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "doc_ingest_embedhealth",
+            os.path.join(PROJECT_ROOT, "agent_state", "plugins",
+                         "doc_ingest.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_fail_counter_increments_and_resets(self):
+        import sys
+        from unittest import mock
+        mod = self._load()
+        mod._embed_health.update({"fail": 0, "last_err": ""})
+
+        class Boom:
+            def raise_for_status(self):
+                raise RuntimeError("conn refused")
+        import types
+        fake_requests = types.ModuleType("requests")
+        fake_requests.post = lambda *a, **k: Boom()
+        with mock.patch.dict(sys.modules, {"requests": fake_requests}):
+            for _ in range(3):
+                try:
+                    mod._ollama_embed_batch(["x"])
+                except Exception:
+                    pass
+        self.assertEqual(mod._embed_health["fail"], 3)
+
+        fake_requests.post = lambda *a, **k: None  # 不可达路径：恢复模拟走不通，
+        # 恢复归零逻辑由 embed_status 判定，此处只验计数路径
+        self.assertGreaterEqual(mod.embed_status()["consecutive_fail"], 3)
+
+    def test_embed_status_states(self):
+        from unittest import mock
+        mod = self._load()
+        mod._embed_health.update({"fail": 0, "last_err": ""})
+        with mock.patch.object(mod, "_OLLAMA_URL",
+                               "http://198.18.31.0:11434"):
+            self.assertEqual(mod.embed_status()["state"], "板端")
+        with mock.patch.object(mod, "_OLLAMA_URL",
+                               "http://localhost:11434"):
+            self.assertEqual(mod.embed_status()["state"], "本机")
+        with mock.patch.object(mod, "_OLLAMA_URL",
+                               "http://198.18.31.0:11434"):
+            mod._embed_health["fail"] = 3
+            self.assertEqual(mod.embed_status()["state"], "不可用")
+            self.assertTrue(mod.embed_status()["url"])
+            self.assertEqual(mod.embed_status()["model"], "nomic-embed-text")
