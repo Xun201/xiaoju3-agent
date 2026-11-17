@@ -350,3 +350,10 @@
 - 修正：doc_ingest.py 加 _embed_health（连续失败计数/last_err/last_ok_ts）——恰第 3 次失败打显式降级日志「[embed] 降级：<url> 不可达…恢复后自动回切」；embed_status() 三态（板端/本机/不可用）；/api/status 新字段 embed_backend（懒加载读板端插件，失败不炸状态接口）。
 - 锚 5 条：env 覆盖/默认值/无硬编码 11434/失败计数与状态三态/连续失败≥3。
 - 定向测试 doc_ingest 33 passed。PC 嵌入 env 翻转（XIAOJU3_OLLAMA_URL→板端）等板端 Ollama /api/version（秘书负责）。
+
+## 2026-11-17 批166 收口（知识库嵌入切板端，env 翻转+真值验证）
+- 板端 Ollama 0.40.16（Docker --restart unless-stopped，模型 274MB 落 /home/orangepi/xj3-ollama-models）由秘书部署；PC→板 11434 跨机可达。
+- 两侧 .env 加 XIAOJU3_OLLAMA_URL=http://198.18.31.0:11434（均 .bak-20261117-embedurl）。
+- 真值验证：doc_ingest._ollama_embed_batch 打板端实拿 768 维向量（前3值实抓），embed_status=板端/fail=0。
+- 诚实限定（秘书要求）：与 PC 侧历史向量「逐值一致」未验证（验证时 PC Ollama down）——同模型同维度、检索可用，但旧索引如出现维度不符会按现有纪律跳过待重嵌。
+- 生产仍按约 down（等老板打完方舟说一声拉起），env 于下次启动生效。
