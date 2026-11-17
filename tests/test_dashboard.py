@@ -3606,5 +3606,5 @@ class EmbedBackendSourceTests(unittest.TestCase):
         self.assertIn('st["source"] = "运行态（plugin_loader 活实例）"', src)
         self.assertIn('st["source"] = "文件兜底（非运行态）"', src)
         # 顺序约束：兜底分支必须在活实例分支之后（先活实例）
-        self.assertLess(src.find("运行态（plugin_loader"),
-                        src.find("文件兜底（非运行态）"))
+        self.assertLess(src.find('st["source"] = "运行态'),
+                        src.find('st["source"] = "文件兜底'))
