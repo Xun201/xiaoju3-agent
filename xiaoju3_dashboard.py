@@ -5455,6 +5455,21 @@ def serve():
         print(f"🔐 [P0-1] LAN 访问码: {_masked}（完整码见电脑端 .env 的 "
               f"XIAOJU3_LAN_AUTH_CODE；浏览器访问 http://<电脑IP>:5003/auth?code=<码> 一次即可）")
 
+    # 📡 LAN 发现应答器（批165）：哨兵等局域网节点 UDP 广播探针即得本机
+    # 地址，根治 PC IP 漂移导致的失联；纯 stdlib 零新依赖，env 可关。
+    try:
+        import discovery_responder
+        if discovery_responder.discovery_enabled():
+            discovery_responder.start_discovery_responder(
+                get_info=lambda: {"port": DASHBOARD_PORT,
+                                  "version": XIAOJU3_VERSION})
+            print("📡 [discovery] LAN 发现应答器已启动（UDP %d）"
+                  % discovery_responder.DISCOVER_PORT)
+        else:
+            print("[discovery] 已按 XIAOJU3_DISCOVERY_ENABLED 关闭")
+    except Exception as _disc_e:
+        print(f"⚠️ [discovery] 发现应答器启动失败（不影响主流程）: {_disc_e}")
+
     app.run(host="0.0.0.0", port=DASHBOARD_PORT, debug=False, threaded=True)
 
 

@@ -3552,3 +3552,44 @@ class PanelSwitchTests(unittest.TestCase):
             resp = self.client.post("/api/brainstorm/evaluate",
                                     json={"selected": ["x"]})
         self.assertEqual(resp.status_code, 403)
+
+
+class DiscoveryResponderTests(unittest.TestCase):
+    """批165：UDP 探针-应答服务发现（PC IP 漂移根治，零新依赖）。"""
+
+    def _start(self, **kw):
+        import discovery_responder as dr
+        return dr.start_discovery_responder(**kw)
+
+    def test_probe_gets_reply_with_ip_and_info(self):
+        import discovery_responder as dr
+        import socket
+        t = self._start(get_info=lambda: {"port": 5003, "version": "t"},
+                        port=0 if False else dr.DISCOVER_PORT + 1)
+        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        c.settimeout(5)
+        c.sendto(b"XIAOJU_DISCOVER", ("127.0.0.1", dr.DISCOVER_PORT + 1))
+        data, _ = c.recvfrom(512)
+        c.close()
+        info = json.loads(data.decode("utf-8"))
+        self.assertTrue(info["ip"])
+        self.assertEqual(info["port"], 5003)
+        self.assertEqual(info["version"], "t")
+
+    def test_non_probe_payload_ignored(self):
+        import discovery_responder as dr
+        import socket
+        self._start(port=dr.DISCOVER_PORT + 2)
+        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        c.settimeout(1.5)
+        c.sendto(b"random-noise", ("127.0.0.1", dr.DISCOVER_PORT + 2))
+        with self.assertRaises(socket.timeout):
+            c.recvfrom(512)
+        c.close()
+
+    def test_discovery_enabled_env_switch(self):
+        import discovery_responder as dr
+        with mock.patch.dict(os.environ, {"XIAOJU3_DISCOVERY_ENABLED": "0"}):
+            self.assertFalse(dr.discovery_enabled())
+        with mock.patch.dict(os.environ, {"XIAOJU3_DISCOVERY_ENABLED": "1"}):
+            self.assertTrue(dr.discovery_enabled())

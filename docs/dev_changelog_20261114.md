@@ -322,3 +322,9 @@
 - 卡点修正：PC IP 夜间 DHCP 漂移 .25→.190（板端 curl 000 实锚），服务 ExecStart 改指 .190 后重启。
 - 设计如实：哨兵预热满 60 格（60 分钟）才发首跳——不拿半窗硬判（夜班诚实设计）；sense_state 回传终验挂后台延迟任务（约 09:56 首跳后收证）。
 - 风险移交：PC 走 DHCP 仍会再漂，建议老板给 PC 做静态 IP/DHCP 保留（或板端改 mDNS 主机名）。
+
+## 2026-11-17 批165（IP 漂移代码根治：UDP 广播发现，v2.5.3.27）
+- 方案决策：盘点发现 _dev/relay/discovery.py 既有 mDNS 主轨+UDP 暗桩资产；主线上 UDP 广播嗅探轨（纯 stdlib 零新依赖——zeroconf 是新 pip 依赖按批147 纪律不引；mDNS 留 _dev 参考）。
+- PC：新模块 discovery_responder.py（UDP 50035 探针-应答线程，回 ip/port/version 极小 JSON，同 IP 限速 1 次/秒；XIAOJU3_DISCOVERY_ENABLED 可关）；dashboard serve() 启动接线（失败不影响主流程）。锚 3 条（探针应答/噪声忽略/开关）。
+- 板端：哨兵 --pc auto（UDP 广播 <broadcast>/255.255.255.255/198.18.31.0 三目标探针，解析 ip:port，失败每轮心跳前重试自愈；备份 .bak-20261117-mdns）；systemd 服务 ExecStart 改 --pc auto，active。
+- 升版 2.5.3.26→2.5.3.27（第四位补丁规，不报批）。PC 重打包装上产后哨兵首跳走动态发现（warmup 约 60 分钟，诚实不伪造半窗数据）。
