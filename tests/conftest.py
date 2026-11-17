@@ -48,6 +48,8 @@ TEST_ISOLATION = {
     "HA_URL": "http://127.0.0.1:1",
     "LOCAL_URL": "http://127.0.0.1:1",
     "LOCAL_PROBE_URL": "http://127.0.0.1:1",
+    # 批166：嵌入端点（生产指香橙派；测试态黑洞化防真连板子）
+    "XIAOJU3_OLLAMA_URL": "http://127.0.0.1:1",
     "XIAOJU3_TUNNEL_URL": "wss://127.0.0.1:1",
     "XIAOJU3_TUNNEL_LOCAL_BASE": "http://127.0.0.1:1",
     # —— token/key/secret → 假值（真值连进程都不该有） ——

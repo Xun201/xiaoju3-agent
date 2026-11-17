@@ -139,7 +139,7 @@ class StatusApiTests(unittest.TestCase):
                          {"cpu", "memory", "mem_used", "mem_total", "disk", "disk_used",
                          "disk_total", "disks", "battery", "temperature",
                          "timestamp", "tts_voice", "creator", "version", "test_build",
-                         "cert_alert", "pool_enabled", "brainstorm_enabled"})  # 契约扩展：#222+证书告警+批156面板开关
+                         "cert_alert", "pool_enabled", "brainstorm_enabled", "embed_backend"})  # 契约扩展：#222+证书告警+批156面板开关
         self.assertEqual(data["cpu"], 32.5)
         self.assertEqual(data["memory"], 61.2)
         self.assertEqual(data["temperature"], 52.3)  # 取首个可用温度
@@ -169,7 +169,7 @@ class StatusApiTests(unittest.TestCase):
                          {"cpu", "memory", "mem_used", "mem_total", "disk", "disk_used",
                          "disk_total", "disks", "battery", "temperature",
                          "timestamp", "tts_voice", "creator", "version", "test_build",
-                         "cert_alert", "pool_enabled", "brainstorm_enabled"})  # 契约扩展：#222+证书告警+批156面板开关
+                         "cert_alert", "pool_enabled", "brainstorm_enabled", "embed_backend"})  # 契约扩展：#222+证书告警+批156面板开关
         self.assertEqual(data["cpu"], 0.0)
         self.assertEqual(data["memory"], 0.0)
         # 组 C 新口径：温度读取链全失败返回字符串占位（替换旧恒 0.0）

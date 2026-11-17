@@ -357,3 +357,7 @@
 - 真值验证：doc_ingest._ollama_embed_batch 打板端实拿 768 维向量（前3值实抓），embed_status=板端/fail=0。
 - 诚实限定（秘书要求）：与 PC 侧历史向量「逐值一致」未验证（验证时 PC Ollama down）——同模型同维度、检索可用，但旧索引如出现维度不符会按现有纪律跳过待重嵌。
 - 生产仍按约 down（等老板打完方舟说一声拉起），env 于下次启动生效。
+
+## 2026-11-17 批170（v2.5.3.28：嵌入健康度上产 + 隔离锚补齐）
+- 内容：embed_backend 健康度（批166附页2）进生产包；conftest TEST_ISOLATION 补 XIAOJU3_OLLAMA_URL 黑洞映射（防漂移主锚逮住，批166 env 翻转的欠账）；/api/status 契约锚补 embed_backend 字段。
+- 升版 2.5.3.27→2.5.3.28（第四位补丁规）。全仓 4177 passed / 0 failed 后打包。
