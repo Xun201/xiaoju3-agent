@@ -328,3 +328,9 @@
 - PC：新模块 discovery_responder.py（UDP 50035 探针-应答线程，回 ip/port/version 极小 JSON，同 IP 限速 1 次/秒；XIAOJU3_DISCOVERY_ENABLED 可关）；dashboard serve() 启动接线（失败不影响主流程）。锚 3 条（探针应答/噪声忽略/开关）。
 - 板端：哨兵 --pc auto（UDP 广播 <broadcast>/255.255.255.255/198.18.31.0 三目标探针，解析 ip:port，失败每轮心跳前重试自愈；备份 .bak-20261117-mdns）；systemd 服务 ExecStart 改 --pc auto，active。
 - 升版 2.5.3.26→2.5.3.27（第四位补丁规，不报批）。PC 重打包装上产后哨兵首跳走动态发现（warmup 约 60 分钟，诚实不伪造半窗数据）。
+
+## 2026-11-17 批165 上产终验
+- v2.5.3.27 部署：静默安装 rc=0，install_gate [PASS]，/api/status=2.5.3.27；发现应答器随包上线。
+- 发现链路三重实抓：本机探针回 127.0.0.1 ✓；PC 广播探针回 198.18.31.0:5003 v2.5.3.27 ✓；板端跨机广播（198.18.31.0:50035）回 198.18.31.0 ✓——防火墙未拦 UDP 50035。
+- 板端哨兵已切 --pc auto（active），warmup 重计，首跳约 09:57，sense_state 终验挂后台延迟任务。
+- push 实抓 9e4418f..04750f1 main -> main；全仓 4176 passed / 0 failed。
