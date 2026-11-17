@@ -442,3 +442,45 @@ if __name__ == "__main__":
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmbedEndpointEnvTests(unittest.TestCase):
+    """批166（PC 嵌入改指香橙派）：端点必须走 XIAOJU3_OLLAMA_URL env 覆盖，
+    且模块内不许硬编码本机 11434（除 env 默认值一处）。"""
+
+    def test_no_hardcoded_11434_outside_default(self):
+        import os
+        path = os.path.join(PROJECT_ROOT, "agent_state", "plugins",
+                            "doc_ingest.py")
+        lines = open(path, encoding="utf-8").read().splitlines()
+        hits = [i + 1 for i, l in enumerate(lines)
+                if "11434" in l and "XIAOJU3_OLLAMA_URL" not in l]
+        self.assertEqual(hits, [],
+                         "11434 出现在非 env 默认行 %s——嵌入端点被硬编码" % hits)
+
+    def _load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "doc_ingest_embedenv",
+            os.path.join(PROJECT_ROOT, "agent_state", "plugins", "doc_ingest.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_env_override_takes_effect(self):
+        from unittest import mock
+        import os
+        env = dict(os.environ)
+        env["XIAOJU3_OLLAMA_URL"] = "http://198.18.31.0:11434"
+        with mock.patch.dict(os.environ, env, clear=True):
+            mod = self._load()
+        self.assertEqual(mod._OLLAMA_URL, "http://198.18.31.0:11434")
+
+    def test_default_is_local_ollama(self):
+        from unittest import mock
+        import os
+        env = {k: v for k, v in os.environ.items()
+               if k != "XIAOJU3_OLLAMA_URL"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            mod = self._load()
+        self.assertEqual(mod._OLLAMA_URL, "http://localhost:11434")
