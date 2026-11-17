@@ -98,6 +98,13 @@ def external_dir():
     return os.path.join(xiaoju3.AGENT_STATE_DIR, "plugins")
 
 
+def _local_dir():
+    """plugins.local 覆盖目录（批170）：用户自改/自建插件放这里——同名以
+    local 为准，随包分发的仓库插件不会被覆盖安装吞掉改动。"""
+    import xiaoju3
+    return os.path.join(xiaoju3.AGENT_STATE_DIR, "plugins.local")
+
+
 def rejected_plugins():
     """拒载详情只读视图（plugin_debug 消费）。"""
     return list(_rejected)
@@ -118,20 +125,23 @@ def scan():
     """扫描外部插件目录：返回 [(name, 路径, origin)]，sorted 稳定序。
 
     单文件 *.py 与目录包（含 __init__.py）均算；下划线开头（_草稿）与
-    无 PLUGIN 声明的文件跳过。目录不存在=空列表（零插件零成本）。"""
-    root = external_dir()
-    if not os.path.isdir(root):
-        return []
-    found = []
-    for entry in sorted(os.listdir(root)):
-        if entry.startswith("_"):
+    无 PLUGIN 声明的文件跳过。目录不存在=空列表（零插件零成本）。
+    批170：plugins.local/ 覆盖目录——同名插件以 local 版为准（用户自改
+    走这里，覆盖安装永不吞改动）；local 独有插件同样收录。"""
+    entries = {}
+    for root in (external_dir(), _local_dir()):   # local 后处理=local 优先
+        if not os.path.isdir(root):
             continue
-        path = os.path.join(root, entry)
-        if entry.endswith(".py") and os.path.isfile(path):
-            found.append((entry[:-3], path, "file"))
-        elif os.path.isdir(path) and os.path.isfile(os.path.join(path, "__init__.py")):
-            found.append((entry, path, "package"))
-    return found
+        for entry in sorted(os.listdir(root)):
+            if entry.startswith("_"):
+                continue
+            path = os.path.join(root, entry)
+            if entry.endswith(".py") and os.path.isfile(path):
+                entries[entry[:-3]] = (entry[:-3], path, "file")
+            elif os.path.isdir(path) and os.path.isfile(
+                    os.path.join(path, "__init__.py")):
+                entries[entry] = (entry, path, "package")
+    return sorted(entries.values())
 
 
 def _validate(plugin, source, seen_names):

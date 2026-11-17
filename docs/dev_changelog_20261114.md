@@ -379,3 +379,9 @@
 - brainstorm.py 加 XIAOJU3_BRAINSTORM_URL env（发散地址独立指板端，缺省回退 brain.LOCAL_URL——主脑档不被连带搬家）；锚 2 条（env 覆盖打板端地址/缺省回退本机）。
 - console.js 脑暴生成提示文案改「本地慢思考中，约 1~2 分钟（板端发散，零云端消耗）」（秘书实测 3b 热态 66s/冷态 151s，必须预告防误判卡死）。
 - 生产 env 待翻转：BRAINSTORM_MODEL=qwen2.5:3b + XIAOJU3_BRAINSTORM_URL=http://198.18.31.0:11434——需 2.5.3.29 打包窗口（brainstorm.py 在 PYZ），窗口到即收：预热一次→生产端点两轮（端到端耗时+条数≥5+全对题+完整原文）。
+
+## 2026-11-17 批170续3（2.5.3.29 攒批件实现：插件随包分发 + plugins.local 覆盖策略）
+- xiaoju3.iss [Files] 增两条：agent_state\plugins\*.py 与 qq_lifemate 包随包分发（ignoreversion 覆盖刷新）；插件数据目录（doc_ingest/knowledge.db 等）不在通配范围，运行时数据永不被安装器触碰。
+- plugin_loader.scan() 改双目录汇聚：base(plugins/) 先扫、plugins.local/ 后扫=同名 local 优先（用户自改永不被覆盖安装吞掉），local 独有插件同样收录；新增 _local_dir()。
+- 锚：tests/test_plugin_local_override.py（同名 local 胜出/local 独有收录，tmp 隔离零生产依赖）。61 passed（含 doc_ingest/compute_pool 回归）。
+- 负向自查：第一版 local 先扫被 base 后写覆盖——锚当场打脸，改序修复（锚防假绿又立功）。

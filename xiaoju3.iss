@@ -1,4 +1,4 @@
-﻿; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
+; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
 ; 铁律：
 ;   用户数据目录（xiaoju3_data / agent_state）由程序首启生成、绝不整体打包；
 ;   唯一例外=#373 隧道三件套随包分发：中继信任锚 relay_cert.pem（纯公钥
@@ -43,6 +43,12 @@ Source: "QUICKSTART.md"; DestDir: "{app}"; Flags: ignoreversion
 ;   （tunnel_client.resolve_cafile_path 三级解析缺省命中）；secret 不随包、
 ;   identity 首启自动生成（relay_crypto.load_or_create_identity）
 Source: "_dev\relay\cloud\relay_cert.pem"; DestDir: "{app}\xiaoju3_data\relay"; Flags: ignoreversion
+; 批170：仓库托管插件随包分发（机箱原则——「源码有、包里没有」坑根治）。
+; 只发 *.py 与 qq_lifemate 包；doc_ingest/ 等插件数据目录（knowledge.db）
+; 不在通配范围，运行时数据永不被安装器触碰。用户自改走 agent_state\plugins.local\
+; （loader 优先级更高，安装器永不写入该目录）。
+Source: "agent_state\plugins\*.py"; DestDir: "{app}\agent_state\plugins"; Flags: ignoreversion
+Source: "agent_state\plugins\qq_lifemate\*"; DestDir: "{app}\agent_state\plugins\qq_lifemate"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 ; 批141：显式 IconFilename——不再依赖 exe PE 图标资源的缓存解释，
