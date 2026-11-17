@@ -1,4 +1,4 @@
-; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
+﻿; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
 ; 铁律：
 ;   用户数据目录（xiaoju3_data / agent_state）由程序首启生成、绝不整体打包；
 ;   唯一例外=#373 隧道三件套随包分发：中继信任锚 relay_cert.pem（纯公钥
@@ -50,7 +50,6 @@ Source: "_dev\relay\cloud\relay_cert.pem"; DestDir: "{app}\xiaoju3_data\relay"; 
 Source: "agent_state\plugins\*.py"; DestDir: "{app}\agent_state\plugins"; Flags: ignoreversion
 Source: "agent_state\plugins\qq_lifemate\*"; DestDir: "{app}\agent_state\plugins\qq_lifemate"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "agent_state\plugins.local\README.txt"; DestDir: "{app}\agent_state\plugins.local"; Flags: ignoreversion
-
 [Icons]
 ; 批141：显式 IconFilename——不再依赖 exe PE 图标资源的缓存解释，
 ; 快捷方式直指包内多尺寸 ico（16-256 全尺寸+Alpha 透明），杜绝
