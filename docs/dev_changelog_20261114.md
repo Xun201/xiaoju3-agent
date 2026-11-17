@@ -390,3 +390,4 @@
 ## 2026-11-17 批171（v2.5.3.29 上产：攒批五件一次干净打，老板放行）
 - 内容：①脑暴接板端 3b（XIAOJU3_BRAINSTORM_URL 独立 env+慢思考 UI 文案）；②embed_backend 读活实例+source 三态标签；③插件随包分发（iss 两条+plugins.local README）；④plugins.local 覆盖策略（loader 双目录汇聚 local 优先）；⑤生产 env 翻转 BRAINSTORM_MODEL=qwen2.5:3b + XIAOJU3_BRAINSTORM_URL=板端。
 - 升版 2.5.3.28→2.5.3.29（第四位补丁规）。验收清单（秘书列死六条）随部署逐条实抓。
+（批171生产验证补丁，内容直替 2.5.3.29——批141 先例）生产脑暴切板端 3b 实测：预热 8 条 81.8s 过，但正式轮 502 实锚=generate 默认 timeout=90s < 板端 A55 单轮 66~151s。修：timeout 90→300。锚无变化（26 passed）。

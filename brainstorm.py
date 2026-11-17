@@ -130,8 +130,10 @@ def _one_call(topic, base_url, model, post, timeout, options):
     return _parse_ideas(content)
 
 
-def generate(topic, base_url=None, model=None, post=None, timeout=90):
-    """本地发散：返回点子字符串列表（解析失败返回空列表，绝不编造）。"""
+def generate(topic, base_url=None, model=None, post=None, timeout=300):
+    """本地发散：返回点子字符串列表（解析失败返回空列表，绝不编造）。
+    timeout 缺省 300s（批170续2：板端 A55 跑 3b 单轮实测 66~151s，
+    90s 超时线让慢轮次必炸 502——生产实锚后放宽覆盖冷态）。"""
     if post is None:
         def post(url, payload, timeout):
             return requests.post(url, json=payload, timeout=timeout).json()
