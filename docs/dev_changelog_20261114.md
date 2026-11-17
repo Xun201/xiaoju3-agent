@@ -315,3 +315,10 @@
 - 本地实测：qwen2.5:1.5b 扮演信徒/杠精全部守角色（2.2-3.2s/次，4 轮零串戏）；r1:1.5b 空输出/英文漂移不可用——再次坐实扮演类任务用 qwen 小杯。
 - 架构结论：council.py 纯函数编排（复用 LOCAL_URL/BRAINSTORM_MODEL/ask_cloud/面板开关模式），零新依赖约 1 工作日；云端只发 ≤600 字摘要，Token 省 85-90%。
 - 红线遵守：零主线代码；探针只打本地 11434 keep_alive=0；云端法官未实调不烧 token。
+
+## 2026-11-17 批164续（香橙派哨兵常驻部署：LAN码固化+systemd）
+- PC 生产 .env L175 XIAOJU3_LAN_AUTH_CODE 原位改 xj3_orange_3b（备份 .bak-20261117-lancode），生产重启后 3 进程 /api/status=2.5.3.26。
+- 板端：哨兵脚本补 X-Auth 头（env XJ3_LAN_CODE 读码，备份 .bak-20261117-lan）；/etc/systemd/system/xj3-sentinel.service 落位（Restart=always/User=orangepi/Environment 带码），enable+start=active。
+- 卡点修正：PC IP 夜间 DHCP 漂移 .25→.190（板端 curl 000 实锚），服务 ExecStart 改指 .190 后重启。
+- 设计如实：哨兵预热满 60 格（60 分钟）才发首跳——不拿半窗硬判（夜班诚实设计）；sense_state 回传终验挂后台延迟任务（约 09:56 首跳后收证）。
+- 风险移交：PC 走 DHCP 仍会再漂，建议老板给 PC 做静态 IP/DHCP 保留（或板端改 mDNS 主机名）。
