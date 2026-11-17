@@ -137,7 +137,10 @@ def generate(topic, base_url=None, model=None, post=None, timeout=90):
             return requests.post(url, json=payload, timeout=timeout).json()
     if base_url is None:
         import brain
-        base_url = brain.LOCAL_URL
+        # 批170续：发散地址可独立指板端（XIAOJU3_BRAINSTORM_URL），
+        # 缺省回退主脑 LOCAL_URL——主脑档不被连带搬家
+        base_url = (os.environ.get("XIAOJU3_BRAINSTORM_URL", "").strip()
+                    or brain.LOCAL_URL)
         # 批155：发散专用模型（BRAINSTORM_MODEL env 可覆盖），不跟主脑档走
         model = model or BRAINSTORM_MODEL
     ideas = _one_call(topic, base_url, model, post, timeout, BRAINSTORM_OPTIONS)

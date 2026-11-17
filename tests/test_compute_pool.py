@@ -272,3 +272,40 @@ class BrainstormModelKeyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrainstormBaseUrlTests(unittest.TestCase):
+    """批170续：发散地址独立 env（XIAOJU3_BRAINSTORM_URL）——脑暴可切板端
+    而主脑档不被连带搬家；缺省回退 brain.LOCAL_URL。"""
+
+    def test_env_base_url_override(self):
+        import brain
+        captured = {}
+        def post(url, payload, timeout):
+            captured["url"] = url
+            return {"message": {"content":
+                    '["智能插座省电", "LED 灯调光", "空调调温", "待机断电", '
+                    '"光伏照明"]'}}
+        with mock.patch.dict(os.environ, {
+                "XIAOJU3_BRAINSTORM_URL": "http://198.18.31.0:11434",
+                "BRAINSTORM_MODEL": "qwen2.5:3b"}), \
+                mock.patch.object(brain, "LOCAL_URL", "http://127.0.0.1:1"):
+            ideas = brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(captured["url"], "http://198.18.31.0:11434")
+        self.assertGreaterEqual(len(ideas), 5)
+
+    def test_default_falls_back_to_local_url(self):
+        import brain
+        captured = {}
+        def post(url, payload, timeout):
+            captured["url"] = url
+            return {"message": {"content":
+                    '["智能插座省电", "LED 灯调光", "空调调温", "待机断电", '
+                    '"光伏照明"]'}}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("XIAOJU3_BRAINSTORM_URL", "BRAINSTORM_MODEL")}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(brain, "LOCAL_URL",
+                                  "http://127.0.0.1:11434"):
+            brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(captured["url"], "http://127.0.0.1:11434")

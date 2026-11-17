@@ -374,3 +374,8 @@
 - 新坑：embed_status 的 last_ok_ts 仍 null——dashboard 是 PYZ 内嵌，根目录热修拷贝不生效；状态读取走文件兜底实例（重新 exec），活实例的健康度露出必须随包。已在源码修为「优先读 plugin_loader 活实例，无则回退文件」（219 passed），进 2.5.3.29。
 - 教训：PYZ 内嵌模块的根目录散件热修无效（与 bs4 同类坑），上产验证必须打生产端点而非看根目录文件。
 - 插件分发窟窿（批170 挂账）与 secretaries 要求的 plugins.local 策略一并进 2.5.3.29。
+
+## 2026-11-17 批170续2（脑暴切板端 3b：地址独立 env + UI 慢思考文案，随 2.5.3.29）
+- brainstorm.py 加 XIAOJU3_BRAINSTORM_URL env（发散地址独立指板端，缺省回退 brain.LOCAL_URL——主脑档不被连带搬家）；锚 2 条（env 覆盖打板端地址/缺省回退本机）。
+- console.js 脑暴生成提示文案改「本地慢思考中，约 1~2 分钟（板端发散，零云端消耗）」（秘书实测 3b 热态 66s/冷态 151s，必须预告防误判卡死）。
+- 生产 env 待翻转：BRAINSTORM_MODEL=qwen2.5:3b + XIAOJU3_BRAINSTORM_URL=http://198.18.31.0:11434——需 2.5.3.29 打包窗口（brainstorm.py 在 PYZ），窗口到即收：预热一次→生产端点两轮（端到端耗时+条数≥5+全对题+完整原文）。

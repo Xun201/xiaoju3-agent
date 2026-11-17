@@ -9510,7 +9510,7 @@ _smartScroll();
             const topic = topicInput.value.trim();
             if (!topic) { showToast('先填脑暴主题'); return; }
             genBtn.disabled = true;
-            ideaBox.textContent = '本地模型发散中（零云端消耗）…';
+            ideaBox.textContent = '本地慢思考中，约 1~2 分钟（板端发散，零云端消耗），请勿关闭面板…';
             fetch('/api/brainstorm/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
