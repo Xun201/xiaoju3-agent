@@ -63,8 +63,8 @@ def _user_prompt(topic):
 def _strip_item(s):
     """剥掉小模型 JSON 残片里的引号/逗号/前缀符号（批155 续4）。"""
     s = str(s).strip()
-    s = re.sub(r"^[-*\d.、\)\（\(\"\[\"'“”'，,。；;\s]+", "", s)
-    s = re.sub(r"[\"\]\"'“”'，,。；;\s]+$", "", s)
+    s = re.sub(r"^[-*\d.、\)\（\(\"\[\{\"'“”'，,。；;\s]+", "", s)
+    s = re.sub(r"[\"\]\"'“”'，,。；;\}\s]+$", "", s)
     return s.strip()
 
 
@@ -87,6 +87,9 @@ def _relevance_filter(topic, ideas):
 
 def _parse_ideas(content):
     text = str(content).strip()
+    # 批171：3b 实锚粘连形态——10 条以 \"},{\" 连在一行，先展开为换行再走
+    # 统一切分（生产端点真串样本，Run2 2026-11-17）
+    text = re.sub(r'\"\s*\}\s*,\s*\{\s*\"', '\n', text)
     # 去掉 markdown 代码块围栏（小模型常画蛇添足加 ```json ... ```）
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)

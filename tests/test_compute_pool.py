@@ -309,3 +309,30 @@ class BrainstormBaseUrlTests(unittest.TestCase):
                                   "http://127.0.0.1:11434"):
             brainstorm.generate("让家里更省电", post=post)
         self.assertEqual(captured["url"], "http://127.0.0.1:11434")
+
+
+class BraceBlobTests(unittest.TestCase):
+    """批171 生产实锚：3b 把多条以 {"…"},{"…" 连成一行时必须正确拆分。"""
+
+    BLOB = ('{"智能饮食系统，根据宠物年龄和健康状况调整食物量"},'
+            '{"宠物远程健康监测装置，通过无线信号监控宠物健康"},'
+            '{"宠物自适应运动游戏机，结合AI调节运动强度"},'
+            '{"宠物智能睡眠监控系统，监测睡眠质量调整作息时间"},'
+            '{"宠物情绪识别眼镜，通过宠物眼底判断情绪健康状态"},'
+            '{"宠物自动运动轨迹规划设备，结合GPS和AI设计最佳运动路线"}')
+
+    def test_brace_blob_splits_into_independent_items(self):
+        ideas = brainstorm._parse_ideas(self.BLOB)
+        self.assertEqual(len(ideas), 6)
+        for it in ideas:
+            self.assertNotIn("{", it)
+            self.assertNotIn("}", it)
+            self.assertNotIn('"', it)
+
+    def test_brace_blob_via_generate_topic_relevant(self):
+        def post(url, payload, timeout):
+            return {"message": {"content": self.BLOB}}
+        ideas = brainstorm.generate("帮宠物更健康", post=post)
+        self.assertGreaterEqual(len(ideas), 5)
+        for it in ideas:
+            self.assertIn("宠物", it)
