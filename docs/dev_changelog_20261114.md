@@ -339,3 +339,8 @@
 - P1 缺陷（秘书实锚）：哨兵写死「攒满 60 分钟才发首帧」→ 重启即隐形一小时；旧 l0_sentinel/xj3_l0_agent 两 agent 并存且 CLOSE-WAIT 断链 26 分钟。
 - 修正：①心跳与判定解耦——每轮无条件发帧，预热期 sense_state 只标 warming（绝不因半窗离线）；②首帧=启动即刻（≤60s 锚达成：stale 13s 实抓）；③双源收敛——旧两 agent user 级 systemd 单元 disable --now（Removed wants 实锚）+进程清零 NO_OLD_AGENTS，设备号统一 orangepi-3b（与注册表既有条目收敛，假节点消除）；④post_json 加 Connection: close；⑤验收锚：/api/mesh/devices 实抓 online=true stale=13 sense_state warming。
 - 板端备份链：.bak-20261117-lan/.bak-20261117-mdns/.bak-20261117-hbfix。满窗 sense_state（label/probs）终验挂后台延迟任务（约 10:25 窗口满后收证）。
+
+## 2026-11-17 批169（企业级邻居发现与HA侦查，只出方案不写码）
+- 产出：交付中心/汇报资料/批169_企业级邻居发现与HA架构设计草案_20261117.md。
+- 核心结论：①XNDP/1 TLV 报文草案（必选 chassis/role/addr/ttl 对齐 LLDP 802.1AB 强制集，可选 caps/load/battery/link 对齐组织自定义 TLV 思路，bye 帧+seq 序列号为自加）；②HA 状态机（Holddown 连续丢 3 帧→SUSPECT 冻结派发，再丢 2 帧→OFFLINE 才热迁移；Preempt Delay 5min 稳定期+抖动指数惩罚；bye=优雅下线不迁移）——修 compute_pool「WiFi 抖动即误迁移」P1 缺陷；③亲和性调度（有线/GPU/电量/同网段四类系数）；④取舍：必做件 ~1.5 工作日（防抖+seq+bye），TLV 拓扑全家桶 +2~2.5 天为演示增益，mDNS 暂缓。
+- 查证依据：华为 LLDP/VRRP 百科、Cisco HSRP 文档（草案文末链接）。零主线代码。
