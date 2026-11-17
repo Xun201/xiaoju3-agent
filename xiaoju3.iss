@@ -49,6 +49,7 @@ Source: "_dev\relay\cloud\relay_cert.pem"; DestDir: "{app}\xiaoju3_data\relay"; 
 ; （loader 优先级更高，安装器永不写入该目录）。
 Source: "agent_state\plugins\*.py"; DestDir: "{app}\agent_state\plugins"; Flags: ignoreversion
 Source: "agent_state\plugins\qq_lifemate\*"; DestDir: "{app}\agent_state\plugins\qq_lifemate"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "agent_state\plugins.local\README.txt"; DestDir: "{app}\agent_state\plugins.local"; Flags: ignoreversion
 
 [Icons]
 ; 批141：显式 IconFilename——不再依赖 exe PE 图标资源的缓存解释，
