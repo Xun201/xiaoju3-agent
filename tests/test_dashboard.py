@@ -3593,3 +3593,18 @@ class DiscoveryResponderTests(unittest.TestCase):
             self.assertFalse(dr.discovery_enabled())
         with mock.patch.dict(os.environ, {"XIAOJU3_DISCOVERY_ENABLED": "1"}):
             self.assertTrue(dr.discovery_enabled())
+
+
+class EmbedBackendSourceTests(unittest.TestCase):
+    """批170（秘书纪律）：embed_backend 状态不许来自伪装运行态的兜底实例
+    ——活实例标 source=运行态，文件兜底必须显式标「非运行态」。"""
+
+    def test_source_labels_exist_in_dashboard(self):
+        import io
+        src = io.open(os.path.join(PROJECT_ROOT, "xiaoju3_dashboard.py"),
+                      encoding="utf-8").read()
+        self.assertIn('st["source"] = "运行态（plugin_loader 活实例）"', src)
+        self.assertIn('st["source"] = "文件兜底（非运行态）"', src)
+        # 顺序约束：兜底分支必须在活实例分支之后（先活实例）
+        self.assertLess(src.find("运行态（plugin_loader"),
+                        src.find("文件兜底（非运行态）"))

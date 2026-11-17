@@ -2968,22 +2968,27 @@ def api_pool_status():
 
 def _embed_backend_status():
     """批166：知识库嵌入后端状态——优先读运行中的插件实例（plugin_loader
-    里的健康度才是活值），loader 没有再回退读文件；失败不炸状态接口。"""
+    里的健康度才是活值）；loader 没有时回退读文件，但必须显式标注
+    source=文件兜底（非运行态）——不许让兜底值伪装成运行态（批170 纪律）。"""
     try:
         import plugin_loader
         rec = plugin_loader.loaded_plugins().get("doc_ingest")
         mod = (rec or {}).get("module")
         if mod is not None and hasattr(mod, "embed_status"):
-            return mod.embed_status()
+            st = mod.embed_status()
+            st["source"] = "运行态（plugin_loader 活实例）"
+            return st
         # 兜底：插件未装载（测试哨兵关插件等场景）直接读文件
         import importlib.util as _iu
         _p = os.path.join(AGENT_STATE_DIR, "plugins", "doc_ingest.py")
         spec = _iu.spec_from_file_location("doc_ingest_status", _p)
         mod = _iu.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.embed_status()
+        st = mod.embed_status()
+        st["source"] = "文件兜底（非运行态）"
+        return st
     except Exception as e:
-        return {"state": "未知", "error": str(e)[:120]}
+        return {"state": "未知", "source": "异常", "error": str(e)[:120]}
 
 
 def _panel_enabled(key):
