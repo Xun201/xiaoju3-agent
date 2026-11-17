@@ -385,3 +385,8 @@
 - plugin_loader.scan() 改双目录汇聚：base(plugins/) 先扫、plugins.local/ 后扫=同名 local 优先（用户自改永不被覆盖安装吞掉），local 独有插件同样收录；新增 _local_dir()。
 - 锚：tests/test_plugin_local_override.py（同名 local 胜出/local 独有收录，tmp 隔离零生产依赖）。61 passed（含 doc_ingest/compute_pool 回归）。
 - 负向自查：第一版 local 先扫被 base 后写覆盖——锚当场打脸，改序修复（锚防假绿又立功）。
+（批170续3补）设计意图明确化：plugins\ 下的仓库插件是「随包分发、覆盖安装即刷新」——自改请放 plugins.local\（同名优先、永不吞改），随包 README.txt 提示用户（iss 已加分发条目）。
+
+## 2026-11-17 批171（v2.5.3.29 上产：攒批五件一次干净打，老板放行）
+- 内容：①脑暴接板端 3b（XIAOJU3_BRAINSTORM_URL 独立 env+慢思考 UI 文案）；②embed_backend 读活实例+source 三态标签；③插件随包分发（iss 两条+plugins.local README）；④plugins.local 覆盖策略（loader 双目录汇聚 local 优先）；⑤生产 env 翻转 BRAINSTORM_MODEL=qwen2.5:3b + XIAOJU3_BRAINSTORM_URL=板端。
+- 升版 2.5.3.28→2.5.3.29（第四位补丁规）。验收清单（秘书列死六条）随部署逐条实抓。
