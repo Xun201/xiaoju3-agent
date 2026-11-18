@@ -408,3 +408,4 @@
 - 关键查证：hindsight-api 1.2.1 PyPI 轮子为 py3-none-any 纯 Python（aarch64 可装）；生产 venv config.py L153 实锚支持 HINDSIGHT_API_DATABASE_URL 外部数据库。PC 组件体积实抓（pg0 145.7MB/models 399.2MB/venv 1936MB 不搬）。
 - 方案要点：板端 Docker postgres + 纯 py 轮子 + bge 模型拷贝 ≈0.6~0.9GB 内存（板余 3.1GB 可容，做成按需启停）；数据走每日 pg_dump 管线导入；回滚=一条 stop 命令，PC 零影响；三批合计 2.5~3 天，步骤② aarch64 依赖为唯一中风险点。
 （批170续5 方案修订，秘书实锚前置条件后由套餐修订文档）记忆库接管路线改 Docker Python 3.11 容器：hindsight-api 要求 Python≥3.11 而板子系统 3.8.10（哨兵占用不可动）——「板端 pip 直装」作废，改容器内装（依赖 cp311 aarch64 轮子秘书实查齐备）；风险表同步改「已核、需实装验证」。批①（板端数据库+导备份）归秘书执行中。
+（批170续5 方案同步）板端数据库镜像改 pgvector/pgvector:pg16（备份含 vector/pg_trgm/btree_gin 三扩展，普通镜像恢复必失败——秘书批①实锚）；批①验收口径=25 表齐+memory_units 342 条+抽 20 条检索比对。方案文档已同步。
