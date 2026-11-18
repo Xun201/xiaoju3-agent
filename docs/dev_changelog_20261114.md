@@ -397,3 +397,8 @@
 - 生产 env 终态：BRAINSTORM_MODEL=qwen2.5:3b、XIAOJU3_BRAINSTORM_URL=http://198.18.31.0:11434/api/chat（注意：必须带 /api/chat 全端点——brain.LOCAL_URL 语义即全端点，裸主机地址会 POST 到根路径炸 JSON 解析，502「Extra data」实锚）。
 - 内容直替三次（同版 2.5.3.29，批141 先例）：177a1ed 超时、ff6a5b9 粘连解析；插件随包分发首次实战即生效（DOC_INGEST_REFRESH=True SHA 一致实抓）。
 - 终验：install_gate [PASS]、/api/status=2.5.3.29、3 进程、embed_backend.source=运行态+last_ok_ts 实值（15:43:54 语义检索真实嵌入）、plugins.local/README 随包落地、doc_ingest.py SHA=仓库版。生产脑暴端点两轮终验：RUN1 5 条（省电主题）/RUN2 9 条（宠物主题），全部独立成条零括号残片、全部对题、条数≥5 达标；端到端 103.8s/131.7s。全仓 4185 passed / 0 failed。push 至 8a465c2。
+
+## 2026-11-18 批170续4（内容直替：慢思考文案上产 + 状态巡检）
+- console.js「本地慢思考中，约 1~3 分钟」随 2.5.3.29 内容直替上产（包级指纹 54dbc70，install_gate rc=0）。实锚：生产实际服务的 _internal\console.js（603406B）含新文案 True；根目录 console.js（505511B）是旧手工拷贝残留、非服务份（记入待清理观察项，勿误判）。
+- 状态巡检：生产 2.5.3.29 三进程健康；embed_backend source=运行态、last_ok_ts=2026-11-18T21:49:35（真实语义检索触发，非兜底假值）；板端哨兵进程当日有重启（warmup 5/60 重计，心跳按批165修正持续流动，约 1 小时后满窗出 label）。
+- 老板令遵办记录：夜间/后台任务提前报备规矩已收到并执行（本批直替为日间操作、中断约 2 分钟）。
