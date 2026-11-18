@@ -402,3 +402,8 @@
 - console.js「本地慢思考中，约 1~3 分钟」随 2.5.3.29 内容直替上产（包级指纹 54dbc70，install_gate rc=0）。实锚：生产实际服务的 _internal\console.js（603406B）含新文案 True；根目录 console.js（505511B）是旧手工拷贝残留、非服务份（记入待清理观察项，勿误判）。
 - 状态巡检：生产 2.5.3.29 三进程健康；embed_backend source=运行态、last_ok_ts=2026-11-18T21:49:35（真实语义检索触发，非兜底假值）；板端哨兵进程当日有重启（warmup 5/60 重计，心跳按批165修正持续流动，约 1 小时后满窗出 label）。
 - 老板令遵办记录：夜间/后台任务提前报备规矩已收到并执行（本批直替为日间操作、中断约 2 分钟）。
+
+## 2026-11-18 批170续5（记忆库接管方案，只出方案不写码）
+- 产出：交付中心/汇报资料/批170续5_记忆库接管方案_20261118.md。
+- 关键查证：hindsight-api 1.2.1 PyPI 轮子为 py3-none-any 纯 Python（aarch64 可装）；生产 venv config.py L153 实锚支持 HINDSIGHT_API_DATABASE_URL 外部数据库。PC 组件体积实抓（pg0 145.7MB/models 399.2MB/venv 1936MB 不搬）。
+- 方案要点：板端 Docker postgres + 纯 py 轮子 + bge 模型拷贝 ≈0.6~0.9GB 内存（板余 3.1GB 可容，做成按需启停）；数据走每日 pg_dump 管线导入；回滚=一条 stop 命令，PC 零影响；三批合计 2.5~3 天，步骤② aarch64 依赖为唯一中风险点。
