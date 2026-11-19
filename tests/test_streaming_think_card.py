@@ -284,9 +284,9 @@ class UiMicroPolishTests(unittest.TestCase):
 
     def test_layered_soft_shadow(self):
         """多层柔和阴影：--shadow-card 三层叠加（细锐+中景+大模糊光感），
-        双主题各一份。"""
+        白色 / 深色 / 橘色 三套各一份。"""
         html = self.html
-        self.assertEqual(html.count("0 10px 28px rgba("), 2)
+        self.assertEqual(html.count("0 10px 28px rgba("), 3)
         self.assertIn("0 1px 2px rgba(31, 41, 55, 0.05), 0 2px 6px rgba(31, 41, 55, 0.04)",
                       html)
 

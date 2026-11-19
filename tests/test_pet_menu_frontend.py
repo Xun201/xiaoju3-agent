@@ -70,12 +70,19 @@ class ConsoleBridgeTests(unittest.TestCase):
         self.assertIn("function toggleTheme()", self.js)
 
     def test_about_minimal_and_quit_stub(self):
-        """关于卡=极简拍板（版本回退+一句话+Apache 2.0）；退出=第①批 stub
-        （真弹窗随第③批，stub 内注明）。"""
+        """关于卡=极简拍板（版本回退+一句话+许可口径）；退出=第①批 stub
+        （真弹窗随第③批，stub 内注明）。
+
+        2026-11-19 老板拍板「哪个最稳搞哪个」：仓库 LICENSE 由 MIT 改为
+        专有许可（保留所有权利），关于卡同步——断言从旧的 "Apache License 2.0"
+        改为现行口径，并锁「作者落款在位」。
+        """
         about = self.js[self.js.index("function openAbout()"):
                         self.js.index("function quitApp()")]
         self.assertIn("about-overlay", about)
-        self.assertIn("Apache License 2.0", about)
+        self.assertIn("保留所有权利", about)
+        self.assertNotIn("Apache License 2.0", about)   # 旧许可口径退役
+        self.assertIn("设计与开发 XUN", about)            # 作者落款（版权留证口径）
         self.assertIn("v1.0.4", about)          # header-version 缺失时的回退
         # B2d④：quitApp 已由 stub 换真实现（调统一弹窗），stub 文案禁绝
         stub = self.js[self.js.index("function quitApp()"):]

@@ -2458,16 +2458,17 @@ var qrcode = function() {
     window.__xj3JsReady = true;   // [批30] 初始化完成哨兵（心跳检查用）
 
     // ==================== 0. 外观（明暗）/ 音效开关（localStorage 记忆） ====================
-    // 2026-11-19 老板拍板：深蓝改名「白色」、橘色皮肤删除，新增「深色」与「跟随系统」。
+    // 2026-11-19 老板拍板：深蓝改名「白色」，新增「深色」与「跟随系统」。
+    // 橘色皮肤保留（老板只要求黑白切换按钮，未要求删皮肤）。
     // 落地口径：<html data-appearance="light|dark">，system 由 matchMedia 实时解析。
-    const THEME_KEY = 'xiaoju3_theme';            // 键名沿用：旧值 'orange' 迁移为 light
+    const THEME_KEY = 'xiaoju3_theme';            // 键名沿用：light / dark / system / orange
     const APPEARANCE_MODES = ['light', 'dark', 'system'];
     const DARK_MQ = (window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null);
 
     function getStoredTheme() {
         try {
             var v = localStorage.getItem(THEME_KEY);
-            if (v === 'orange') { return 'light'; }              // 旧橘色用户迁移到白色
+            if (v === 'orange') { return 'orange'; }            // 橘色皮肤保留，不再迁移
             return APPEARANCE_MODES.indexOf(v) >= 0 ? v : 'system';
         } catch (e) { return 'system'; }
     }
@@ -2480,6 +2481,13 @@ var qrcode = function() {
 
     // 名字沿用 applyTheme（桌宠菜单桥与前端测试锚共用），语义改为「明暗外观」
     function applyTheme(theme) {
+        // orange = 皮肤层（data-theme）+ 白色外观；其余值走浅/深/system
+        if (theme === 'orange') {
+            document.documentElement.setAttribute('data-appearance', 'light');
+            document.documentElement.setAttribute('data-theme', 'orange');
+            return;
+        }
+        document.documentElement.removeAttribute('data-theme');
         var mode = APPEARANCE_MODES.indexOf(theme) >= 0 ? theme : 'system';
         var resolved = resolveAppearance(mode);
         document.documentElement.setAttribute('data-appearance', resolved);
@@ -7060,7 +7068,8 @@ _smartScroll();
         const themeSel = document.createElement('select');
         themeSel.className = 'settings-input';
         themeSel.id = 'ui-pref-theme';
-        [['light', '白色'], ['dark', '深色'], ['system', '跟随系统']].forEach(function (pair) {
+        [['light', '白色'], ['dark', '深色'], ['system', '跟随系统'],
+         ['orange', '橘色（旧皮肤）']].forEach(function (pair) {
             const o = document.createElement('option');
             o.value = pair[0];
             o.textContent = pair[1];

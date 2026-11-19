@@ -216,18 +216,38 @@ class BrainstormTests(unittest.TestCase):
         self.assertEqual(captured.get("keep_alive"), 0)
 
     def test_generate_uses_local_url_only(self):
-        """零云端红线锚：默认 base_url 必须取自 brain.LOCAL_URL（本地）。"""
+        """零云端红线锚：没有专门配置时 base_url 必须取 brain.LOCAL_URL（本地）。
+
+        2026-11-19：批170 起发散地址可独立指板端（XIAOJU3_BRAINSTORM_URL），
+        本机 .env 里已配成 `http://198.18.31.0:11434/api/chat`——旧写法不隔离
+        env，断言默认值会被真实配置打破（假红）。改为显式清空该 env 再测回退，
+        另加一支测 env 优先级，两条分支都锁住。
+        """
         import brain
         captured = {}
         def post(url, payload, timeout):
             captured["url"] = url
             return {"message": {"content": "- 测试用脑洞样例内容"}}
-        with mock.patch.object(brain, "LOCAL_URL", "http://127.0.0.1:11434/api/chat"), \
+        with mock.patch.dict(os.environ, {"XIAOJU3_BRAINSTORM_URL": ""}), \
+             mock.patch.object(brain, "LOCAL_URL", "http://127.0.0.1:11434/api/chat"), \
              mock.patch.object(brain, "LOCAL_MODEL", "qwen3:8b"), \
              mock.patch.object(brain, "LOCAL_MODEL_SMALL", None):
             ideas = brainstorm.generate("测试", post=post)
         self.assertTrue(captured["url"].startswith("http://127.0.0.1:11434"))
         self.assertEqual(ideas, ["测试用脑洞样例内容"])
+
+    def test_brainstorm_url_env_takes_precedence(self):
+        """批170 锚：配了 XIAOJU3_BRAINSTORM_URL 时以它为准（主脑档不被连带搬家）。"""
+        import brain
+        captured = {}
+        def post(url, payload, timeout):
+            captured["url"] = url
+            return {"message": {"content": "样例"}}
+        with mock.patch.dict(os.environ,
+                             {"XIAOJU3_BRAINSTORM_URL": "http://192.0.2.9:11434/api/chat"}), \
+             mock.patch.object(brain, "LOCAL_URL", "http://127.0.0.1:11434/api/chat"):
+            brainstorm.generate("测试", post=post)
+        self.assertEqual(captured["url"], "http://192.0.2.9:11434/api/chat")
 
     def test_evaluate_payload_trims_and_caps(self):
         sel = ["长" * 200, "短点子"]

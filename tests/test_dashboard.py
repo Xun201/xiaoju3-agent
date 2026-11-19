@@ -2015,6 +2015,9 @@ class ThinkCardFrontendTests(unittest.TestCase):
                  "proactive-summary-text", "proactive-arrow", "queue-bar",
                  "xj3-link-banner", "xj3-err-bar", "mesh-test-btn",   # showToast/关于卡（#264 B2d）/开发者开关行（#264 B2c）/主动性审计框（#271③ Phase 1）/探活横幅（10-30 深夜批）/[批30] P0 错误上屏条/[批43] 调度中心测试按钮 首次调用时 createElement 自建
                  "dev-admin-items"}   # [批52 乙] 14 项管理员设置容器，buildDevSwitchRow 首次展开时 createElement 自建
+        # 2026-11-19：外观下拉由 console.js 在设置页运行时 createElement 后赋 id
+        # （见 buildSettingsPane 的 themeSel.id = 'ui-pref-theme'），index.html 里没有静态节点。
+        dynamic_ids |= {"ui-pref-theme"}
         missing = js_ids - dynamic_ids - html_ids
         self.assertEqual(missing, set(),
                          msg="console.js 引用了 index.html 不存在的 id: %s" % missing)

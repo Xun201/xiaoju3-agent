@@ -44,8 +44,13 @@ def _fn_body(src, name):
 
 
 def _css_rule(css, selector):
-    """提取 CSS 规则体（selector { ... }，取首个命中）。"""
-    m = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
+    """提取 CSS 规则体（selector { ... }，取库内「独立的」首条规则）。
+
+    2026-11-19：改为要求选择器出现在行首（前面只有缩进），否则会误抓
+    「[data-appearance="dark"] #sidebar-resizer {...}」这类带前缀的覆盖规则，
+    而那条只有 background、没有 cursor/flex——拿它断言必然假红。
+    """
+    m = re.search(r"(?m)^[ \t]*" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
     if not m:
         raise AssertionError("CSS 规则未找到: %s" % selector)
     return m.group(1)

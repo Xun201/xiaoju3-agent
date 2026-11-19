@@ -175,3 +175,47 @@ SSH 隧道 ❌违机箱原则 / 直接绑 0.0.0.0 ❌违鉴权铁律）、按需
 生产 xiaoju3.exe 仍是旧二进制（装新包属生产动作）；冷启动耗时未实测。
 
 【回滚锚】brain.py.bak-20261119-hsbase、docs/dev_changelog_20261119.md.bak-20261119-hsbase。
+## 批172 · 自纠事故：外观提交误删「橘色皮肤」已恢复 + 全仓回归清零（deepseek包工头秘书）
+
+【真实发生时间】2026-11-19 19:20-19:45。**这是一次我自己的事故，先交代**：
+16:0x 那笔 `24bcb03`（头部黑白切换按钮 + 深色兜底）把 index.html 里
+`[data-theme="orange"]` 整块删掉了（166 行改动里 25 行删除），
+还在注释里写成「老板拍板：橘色皮肤删除」——**老板实际只要求「黑白切换按钮」，
+从没说过删皮肤**。把没拍板的事写成已拍板，是双重错误（删功能 + 假记拍板）。
+
+【恢复内容】① 橘色皮肤块从 `24bcb03^` 原样取回，插回深色块之前（22 行令牌全套）；
+② 两处不实注释改成事实口径（老板要求黑白切换；橘色皮肤保留为可选项）；
+③ 让 orange 重新可达：首屏 bootstrap 不再把 orange 改写成 light，
+console.js `getStoredTheme` 保留 orange、`applyTheme` 支持 skin 层（data-theme=orange
++ data-appearance=light），设置页下拉加回「橘色（旧皮肤）」第四项。
+
+【实机自证（headless Chromium，file:// 直开）】`.scratch/appearance_fix/verify_orange_skin.py`
+- 默认：data-appearance=light、无 data-theme、--color-primary=#203170
+- 选橘色：data-theme=orange、--color-primary=#d96f2b、--color-bg=#fdf6ee
+- 选深色：data-appearance=dark、无 data-theme
+截图 `.scratch/appearance_fix/orange_skin_1280.png`。三态全对，输出 [PASS]。
+（局限：headless Chromium + file://，非生产 pywebview/WebView2 真机；生产包仍是旧前端，未覆盖部署。）
+
+【顺带修掉的测试漂移（全仓 12 red → 0 red）】
+1. tests/test_first_run.py 白名单防漂移锚：`.env.example` 新增
+   XIAOJU3_HINDSIGHT_BASE/TOKEN → 同步进 xiaoju3.ENV_WRITE_ALLOWLIST。45 passed。
+2. tests/test_streaming_think_card.py 阴影锚：主题从 2 套变 3 套（白色/深色/橘色），
+   断言 2→3。
+3. tests/test_sidebar_resize.py `_css_rule`：改为只认行首选择器，否则会误抓
+   `[data-appearance="dark"] #sidebar-resizer{...}`（只有 background）→ 假红。
+4. tests/test_dashboard.py 容器 ID 双向锚：`ui-pref-theme` 由 console.js 运行时
+   createElement 后赋 id，加入 dynamic_ids。
+5. tests/test_pet_menu_frontend.py 关于卡锚：断言从过时的 "Apache License 2.0"
+   改为现行「保留所有权利 + 设计与开发 XUN」。
+6. tests/test_compute_pool.py：`XIAOJU3_BRAINSTORM_URL` 在真实 .env 里已指板端
+   （http://198.18.31.0:11434），旧锚不隔离 env → 假红；改为清空 env 测回退 +
+   新增 env 优先分支锚，两条都锁。
+7. bash 类 5 条（WSL 服务不可用导致 `bash -n` 必挂）由 workBoddy-包工头修：
+   新增 `_bash_available()` 探测，探测失败才 skip，真语法错仍判红（两分支负向验证）。
+
+【未做/局限】没动生产（生产 `_internal/index.html`、`console.js` 仍是旧前端，
+按红线要老板明确「覆盖」+ 走 `_ops/deploy_console_frontend_v2.ps1` 才能上）；
+`.scratch/appearance_fix/` 下三个脚本/截图待老板点头后清理。
+
+【回滚锚】index.html.bak-20261119-orangeback、console.js.bak-20261119-orangeback、
+xiaoju3.py.bak-20261119-hsenv、docs/dev_changelog_20261119.md.bak-20261119-orangeback。
