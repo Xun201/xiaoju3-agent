@@ -8582,6 +8582,91 @@ _smartScroll();
             .catch(function () { box.textContent = '履职记录获取失败，稍后再看。'; });
     }
 
+    // 批176 阶段二：作息画像渲染（小工具面板卡片用）——只读 /api/rhythm/profile，
+    // 展示一律摘要级（学到的静默/活跃时段 + 此刻是否该打扰），不逐条罗列窗口。
+    function renderRhythmInto(box) {
+        box.textContent = '正在读取作息画像…';
+        fetch('/api/rhythm/profile')
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                var d = (j && j.data) || j || {};
+                var wrap = document.createElement('div');
+                wrap.style.cssText = 'background:var(--v0-card,#fff);border:1px solid var(--v0-n200);'
+                    + 'border-radius:14px;padding:14px 16px;max-width:768px;';
+                function line(txt, css) {
+                    var el = document.createElement('div');
+                    el.style.cssText = css;
+                    el.textContent = txt;
+                    wrap.appendChild(el);
+                }
+                if (!d.ok) {
+                    line(d.reason || '还没学到你的作息，样本不够。',
+                        'font-size:13px;color:var(--v0-n700);');
+                    box.textContent = '';
+                    box.appendChild(wrap);
+                    return;
+                }
+                var q = d.quiet_hours || [];
+                var a = d.active_hours || [];
+                line('学过 ' + (d.days || 0) + ' 天的作息', 'font-size:15px;font-weight:600;color:var(--v0-n900);margin-bottom:6px;');
+                if (q.length) {
+                    line('静默时段 ' + q.join('、') + ' 点——这两段它不打扰你',
+                        'font-size:13px;color:var(--v0-n800);padding:2px 0;');
+                }
+                if (a.length) {
+                    line('活跃时段 ' + a.join('、') + ' 点',
+                        'font-size:13px;color:var(--v0-n700);padding:2px 0;');
+                }
+                var now = d.now || {};
+                line(now.allow ? '此刻可以找你说话' : '此刻安静着，不打扰',
+                    'font-size:12px;color:var(--v0-n500);margin-top:8px;');
+                if (now.reason) { line(now.reason, 'font-size:12px;color:var(--v0-n500);'); }
+                box.textContent = '';
+                box.appendChild(wrap);
+            })
+            .catch(function () { box.textContent = '作息画像获取失败，稍后再看。'; });
+    }
+
+    // 批176 阶段二：记忆备份台账渲染——只读 /api/memory/sync/status，只展示台账末行，
+    // 界面上绝不触发写入（回传是 ops 脚本的事，界面只报账）。
+    function renderMemorySyncInto(box) {
+        box.textContent = '正在读取记忆备份台账…';
+        fetch('/api/memory/sync/status')
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                var d = (j && j.data) || j || {};
+                var wrap = document.createElement('div');
+                wrap.style.cssText = 'background:var(--v0-card,#fff);border:1px solid var(--v0-n200);'
+                    + 'border-radius:14px;padding:14px 16px;max-width:768px;';
+                function line(txt, css) {
+                    var el = document.createElement('div');
+                    el.style.cssText = css;
+                    el.textContent = txt;
+                    wrap.appendChild(el);
+                }
+                if (!d.ok) {
+                    line(d.reason || '还没跑过备份，台账是空的。',
+                        'font-size:13px;color:var(--v0-n700);');
+                    box.textContent = '';
+                    box.appendChild(wrap);
+                    return;
+                }
+                var last = d.last || {};
+                line('上次备份：' + String(last.ts || '').replace('T', ' ').slice(0, 16),
+                    'font-size:15px;font-weight:600;color:var(--v0-n900);margin-bottom:6px;');
+                line('从 ' + (last.source || '本机库') + ' 往 ' + (last.target || '总库')
+                    + '，这次写进去 ' + (last.written || 0) + ' 条',
+                    'font-size:13px;color:var(--v0-n800);padding:2px 0;');
+                line('本机 ' + (d.source_total || 0) + ' 条 · 总库 ' + (d.target_total || 0) + ' 条',
+                    'font-size:12px;color:var(--v0-n500);margin-top:6px;');
+                line('只读台账，界面不会触发写入。',
+                    'font-size:12px;color:var(--v0-n500);');
+                box.textContent = '';
+                box.appendChild(wrap);
+            })
+            .catch(function () { box.textContent = '备份台账获取失败，稍后再看。'; });
+    }
+
     function renderProactiveInto(bodyEl) {
         // 面板版主动性监控：三层视图（limit=2000 跨天聚合）
         fetch('/api/proactive/recent?limit=2000')
@@ -9812,6 +9897,34 @@ _smartScroll();
             }));
         overlay.appendChild(proBody);
         proBody.hidden = true;
+        var rhythmBody = document.createElement('div');
+        rhythmBody.style.cssText = 'margin:10px 0 20px;';
+        rhythmBody.hidden = true;
+        g1.appendChild(buildToolCard('作息', '它学到的静默时段 / 此刻会不会打扰你',
+            function () {
+                if (rhythmBody.hidden) {
+                    rhythmBody.hidden = false;
+                    renderRhythmInto(rhythmBody);
+                } else {
+                    rhythmBody.hidden = true;
+                    rhythmBody.textContent = '';
+                }
+            }));
+        overlay.appendChild(rhythmBody);
+        var memSyncBody = document.createElement('div');
+        memSyncBody.style.cssText = 'margin:10px 0 20px;';
+        memSyncBody.hidden = true;
+        g1.appendChild(buildToolCard('记忆备份', '上次备份到总库的时间与条数（只读）',
+            function () {
+                if (memSyncBody.hidden) {
+                    memSyncBody.hidden = false;
+                    renderMemorySyncInto(memSyncBody);
+                } else {
+                    memSyncBody.hidden = true;
+                    memSyncBody.textContent = '';
+                }
+            }));
+        overlay.appendChild(memSyncBody);
         // 批156：面板开关（env 关闭时隐藏卡片，默认显示）
         var __panels = window.__xj3Panels || {};
         if (__panels.pool !== false) {
