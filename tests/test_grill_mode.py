@@ -128,6 +128,51 @@ class GrillModeTests(unittest.TestCase):
         self.assertNotIn("拷问模式", prompts.SYSTEM_PROMPT["content"])
 
 
+    # ---------- 第二阶段：Hindsight 过滤（能查到的不问） ----------
+
+    def test_memory_context_returns_block_when_recall_hits(self):
+        gm.start("图片压缩功能")
+        import types
+        fake_brain = types.SimpleNamespace(
+            _hindsight_recall=lambda q, limit=5:
+                ["版本号纪律：第四位随便改", "TTS 已定 edge-tts"])
+        with mock.patch.dict(sys.modules, {"brain": fake_brain}):
+            ctx = gm.session_context()
+        self.assertIn("已知事实", ctx)
+        self.assertIn("edge-tts", ctx)
+        self.assertIn("不要问老板", ctx)
+
+    def test_memory_context_silent_when_no_brain_or_error(self):
+        gm.start("图片压缩功能")
+        import types
+        def boom(q, limit=5):
+            raise RuntimeError("hindsight down")
+        fake_brain = types.SimpleNamespace(_hindsight_recall=boom)
+        with mock.patch.dict(sys.modules, {"brain": fake_brain}):
+            self.assertEqual(gm.memory_context(), "")
+        # 无 brain 模块同样空串不炸
+        self.assertEqual(gm.memory_context(), "")
+
+    def test_memory_cache_invalidates_on_new_answers(self):
+        gm.start("图片压缩功能")
+        calls = []
+        import types
+        fake_brain = types.SimpleNamespace(
+            _hindsight_recall=lambda q, limit=5:
+                (calls.append(q) or ["事实A"]))
+        with mock.patch.dict(sys.modules, {"brain": fake_brain}):
+            gm.session_context()
+            gm.session_context()          # 同状态 → 走缓存，不重查
+            self.assertEqual(len(calls), 1)
+            gm.note_user_answers("Q1: 用推荐")   # 已答数变化 → 失效重取
+            gm.session_context()
+            self.assertEqual(len(calls), 2)
+            self.assertIn("用推荐", calls[-1])   # 查询串带上已答摘要
+
+    def test_memory_context_empty_when_idle(self):
+        self.assertEqual(gm.memory_context(), "")
+
+
 class ConsoleHookTests(unittest.TestCase):
     """console_cloud_chat 接线锚：拦截/注入/收尾只验分支行为，不发真请求。"""
 

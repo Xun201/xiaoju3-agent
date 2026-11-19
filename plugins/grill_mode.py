@@ -66,8 +66,46 @@ _state = {
 }
 
 
+# ==================== 第二阶段：Hindsight 过滤（能查到的不问） ====================
+
+_memory_cache = None   # 本会话检索缓存（(requirement, len(answered)) 失效重取）
+
+
+def memory_context():
+    """查本地 Hindsight 工程记忆，返回「已知事实」注入块（纯本地、零云端）。
+
+    - 查询串=需求原文 + 最近已答摘要（让检索跟着会话推进）；
+    - 复用 brain._hindsight_recall（与主注入链同一入口，含 env 开关）；
+    - 任何异常返回空串——记忆检索失败绝不阻塞拷问；
+    - 会话内缓存：需求不变且已答数不变时直接复用，避免每轮重查。
+    """
+    global _memory_cache
+    if not _state["active"]:
+        return ""
+    key = (_state["requirement"], len(_state["answered"]))
+    if _memory_cache is not None and _memory_cache[0] == key:
+        return _memory_cache[1]
+    block = ""
+    try:
+        import brain   # 延迟导入：测试环境无 brain 依赖时不炸
+        query = _state["requirement"]
+        if _state["answered"]:
+            query += "；已决：" + "；".join(v for _, v in _state["answered"][-3:])
+        texts = brain._hindsight_recall(query, limit=5) or []
+        if texts:
+            block = ("【已知事实（来自本地工程记忆，这些一律不要问老板，直接当"
+                     "已定前提使用）】\n"
+                     + "\n".join(f"· {t}" for t in texts))
+    except Exception:
+        block = ""
+    _memory_cache = (key, block)
+    return block
+
+
 def reset():
     """清空会话（测试与收尾共用）。"""
+    global _memory_cache
+    _memory_cache = None
     _state.update(active=False, phase="IDLE", requirement="", rounds=0,
                   questions=0, answered=[], started_at=None)
 
@@ -120,6 +158,9 @@ def session_context():
     if _state["answered"]:
         last = _state["answered"][-3:]
         ctx += "\n最近已决：" + "；".join(f"Q{k}:{v}" for k, v in last)
+    mem = memory_context()
+    if mem:
+        ctx += "\n\n" + mem
     return ctx
 
 
