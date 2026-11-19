@@ -2,14 +2,24 @@
 <html lang="zh-CN">
 <head>
     <script>(function(){try{if((window.innerWidth<=768||screen.width<=768)&&!window.Capacitor){location.replace('/console/mobile.html');}}catch(e){}})();</script>
+    <!-- 外观首屏防闪（2026-11-19）：在样式绘制前定好 light/dark，避免先亮后暗 -->
+    <script>(function(){try{
+        var m = localStorage.getItem('xiaoju3_theme');
+        if (m === 'orange') { m = 'light'; }
+        if (m !== 'light' && m !== 'dark') { m = 'system'; }
+        var sysDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var r = (m === 'dark') ? 'dark' : (m === 'light') ? 'light' : (sysDark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-appearance', r);
+    }catch(e){}})();</script>
     <meta charset="UTF-8">
     <!-- 移动端适配（界面文档 §7 规划落地）：无 viewport meta 为文档已知缺失 -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>小橘3号控制台</title>
     <style>
         /* ==================== 设计令牌表（界面文档 §1.3 重构为 CSS 变量） ==================== */
-        /* 默认深蓝主题（保持文档"默认深蓝"现状不变） */
+        /* 默认「白色」外观（2026-11-19 老板拍板：原"深蓝"更名"白色"，橘色皮肤删除） */
         :root {
+            --color-text: #1f2937;             /* 正文主色（深色外观下覆盖） */
             --color-primary: #203170;          /* 主色：面板标题、用户气泡底色、发送按钮 */
             --color-primary-hover: #2f4488;    /* 主色悬停 */
             --color-bg: #f4f6f9;               /* 页面底色 */
@@ -33,28 +43,64 @@
             --shadow-sidebar: 2px 0 10px rgba(0,0,0,0.02);  /* 侧栏单向阴影（文档令牌） */
             --shadow-card: 0 1px 2px rgba(31, 41, 55, 0.05), 0 2px 6px rgba(31, 41, 55, 0.04), 0 10px 28px rgba(31, 41, 55, 0.05);   /* UI 微操：三层柔和阴影（细锐定边界+中景+大模糊光感） */
         }
-        /* 橘色主题（界面文档 §10.1 皮肤系统基础）：与狐狸娘形象同源暖橙色系，
-           主色/悬停/底色/卡片/次级文字/进度/警示全套成体系；右上角按钮切换，
-           localStorage 记忆，默认仍为深蓝主题。 */
-        [data-theme="orange"] {
-            --color-primary: #d96f2b;          /* 主色·暖橘（狐毛同源） */
-            --color-primary-hover: #e8853f;    /* 悬停·亮橘 */
-            --color-bg: #fdf6ee;               /* 页面底色·奶油橘白 */
-            --color-bg-chat: #fffaf3;          /* 聊天区分层背景 */
-            --color-card: #fffdf9;             /* 卡片底色 */
-            --color-border: #f0e0cb;           /* 分隔线·浅棕 */
-            --color-text-secondary: #a9683a;   /* 次级文字·棕橘 */
-            --color-text-hint: #d3ae87;        /* 提示文字·浅棕 */
-            --color-progress-track: #f7ebdb;   /* 进度底槽 */
-            --color-success: #3f9e63;          /* 成功色（适配暖底微调） */
-            --color-danger: #e0433f;           /* 警示色保持通用红 */
-            --color-like: #e0433f;             /* 点赞激活·暖红 */
-            --color-like-bg: #fdeeea;
-            --color-dislike: #b07a4a;          /* 点踩激活·棕橘（替代冷蓝） */
-            --color-dislike-bg: #faf0e2;
-            --shadow-sidebar: 2px 0 10px rgba(217, 111, 43, 0.08);
-            --shadow-card: 0 1px 2px rgba(217, 111, 43, 0.08), 0 2px 6px rgba(217, 111, 43, 0.06), 0 10px 28px rgba(217, 111, 43, 0.08);
+        /* 深色外观（2026-11-19 老板拍板：白色 / 深色 / 跟随系统三选一；橘色皮肤已删除）。
+           口径：只覆盖设计令牌 + 少数硬编码面，避免逐条重写既有规则。 */
+        [data-appearance="dark"] {
+            --color-text: #e6e9ef;             /* 正文主色·浅灰白 */
+            --color-primary: #4f7cff;          /* 主色·亮蓝（深底上可读） */
+            --color-primary-hover: #6b90ff;
+            --color-bg: #16181d;               /* 页面底色·深灰 */
+            --color-bg-chat: #1b1e24;          /* 聊天区分层 */
+            --color-card: #22262e;             /* 卡片底色 */
+            --color-border: #2f3540;           /* 分隔线 */
+            --color-text-secondary: #9aa7bd;   /* 次级文字 */
+            --color-text-hint: #6b7688;        /* 提示文字 */
+            --color-progress-track: #2a303a;   /* 进度底槽 */
+            --color-success: #3fbb6a;
+            --color-danger: #ef5f5b;
+            --color-like: #ff6b6b;
+            --color-like-bg: #3a2222;
+            --color-dislike: #5b9bff;
+            --color-dislike-bg: #1e2a3d;
+            --shadow-sidebar: 2px 0 10px rgba(0,0,0,0.45);
+            --shadow-card: 0 1px 2px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.35), 0 10px 28px rgba(0,0,0,0.45);
         }
+        /* 深色下的硬编码面兜底：正文、输入框、AI 气泡、侧栏与面板底色 */
+        [data-appearance="dark"] body { background: var(--color-bg); color: var(--color-text); }
+        [data-appearance="dark"] .sidebar,
+        [data-appearance="dark"] .left-panel { background: var(--color-card); border-color: var(--color-border); }
+        [data-appearance="dark"] .chat-area,
+        [data-appearance="dark"] .chat-history { background: var(--color-bg-chat); color: var(--color-text); }
+        [data-appearance="dark"] textarea,
+        [data-appearance="dark"] input[type="text"],
+        [data-appearance="dark"] input[type="search"],
+        [data-appearance="dark"] select { background: #262b34; color: var(--color-text); border-color: var(--color-border); }
+        [data-appearance="dark"] textarea::placeholder,
+        [data-appearance="dark"] input::placeholder { color: var(--color-text-hint); }
+        [data-appearance="dark"] .message .bubble,
+        [data-appearance="dark"] .bot-message .bubble { background: #262b34; color: var(--color-text); }
+        [data-appearance="dark"] .user-message,
+        [data-appearance="dark"] .message.user-message { color: #ffffff; }
+        /* 深色兜底（逐屏走查 2026-11-19）：以下选择器在原样式里写死了白底/深字，
+           不覆盖会在深色下出现刺眼白卡。 */
+        [data-appearance="dark"] #sidebar-resizer { background: var(--color-border); }
+        [data-appearance="dark"] .xj3-modal-card,
+        [data-appearance="dark"] .input-dock-menu,
+        [data-appearance="dark"] .dock-popover,
+        [data-appearance="dark"] .dash-card,
+        [data-appearance="dark"] .stat-item.todos-card,
+        [data-appearance="dark"] .system-card,
+        [data-appearance="dark"] .v0-disk-menu,
+        [data-appearance="dark"] .attach-chip,
+        [data-appearance="dark"] .v0-chip { background: var(--color-card); border-color: var(--color-border); color: var(--color-text); }
+        [data-appearance="dark"] .collab-bubble { background: #262b34; border-color: var(--color-border); color: var(--color-text); }
+        [data-appearance="dark"] .collab-hitl { background: #3a3320; border-color: var(--color-border); }
+        [data-appearance="dark"] .chat-header { background: var(--color-bg-chat); border-color: var(--color-border); }
+        [data-appearance="dark"] .message.bot-message .bubble-content { background: #262b34; color: var(--color-text); }
+        [data-appearance="dark"] .toggle-slider::before { background: #d5dae3; }
+        [data-appearance="dark"] .msg-tools,
+        [data-appearance="dark"] .settings-group-title,
+        [data-appearance="dark"] .first-run-field span { color: var(--color-text-secondary); }
 
         /* ==================== 基础重置 ==================== */
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1801,6 +1847,74 @@
             #tts-voice-select { display: none; }   /* 非核心，让位标题 */
             .composer { width: 100%; max-width: 100%; }   /* 现役输入区容器 */
         }
+
+        /* ============================================================
+           深色外观 · 第二遍兜底（2026-11-19 逐屏走查实测补）
+           第一版只覆盖设计令牌，但 v0 换肤层（在样式表后段定义）把中性色
+           写死成 #fafafa / #fffdf9 / #1f2937，且部分节点用 id 选择器，
+           令牌覆盖压不住 → 深色下出现刺眼白卡与看不见的深色字。
+           本段统一加 html[data-appearance="dark"] 前缀提高特异性，并放在
+           样式表末尾，确保压过前面所有既有规则。
+           ============================================================ */
+        html[data-appearance="dark"] {
+            --v0-n950: #0b0d10;
+            --v0-n900: #e6e9ef;      /* v0 的「墨色」在深色下反转为浅灰白 */
+            --v0-n500: #9aa7bd;
+            --v0-n400: #6b7688;
+            --v0-n300: #3a4150;
+            --v0-n200: #2f3540;
+            --v0-n100: #262b34;
+            --v0-n50: #22262e;
+            --v0-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+        }
+        html[data-appearance="dark"] body { background: #16181d; color: #e6e9ef; }
+        /* 左栏系统状态：温度/负载/磁盘/电池/待办计数写死了深字 */
+        html[data-appearance="dark"] .panel-header,
+        html[data-appearance="dark"] .header-title,
+        html[data-appearance="dark"] .stat-value,
+        html[data-appearance="dark"] #weather-temp,
+        html[data-appearance="dark"] .v0-fc-temp,
+        html[data-appearance="dark"] .v0-metric-val,
+        html[data-appearance="dark"] #cpu-text,
+        html[data-appearance="dark"] #mem-text,
+        html[data-appearance="dark"] #disk-text,
+        html[data-appearance="dark"] #disk-letter,
+        html[data-appearance="dark"] #disk-trigger,
+        html[data-appearance="dark"] #battery-text,
+        html[data-appearance="dark"] #todos-count-text,
+        html[data-appearance="dark"] #fuse-btn-text { color: #e6e9ef; }
+        html[data-appearance="dark"] .stat-bar-bg { background: #2a303a; }
+        /* 快捷指令三枚白卡 */
+        html[data-appearance="dark"] .dash-quick-btn { background: #22262e; border-color: #2f3540; color: #e6e9ef; }
+        html[data-appearance="dark"] .dash-quick-btn:hover { background: #2c323c; }
+        /* 输入区容器与输入框 */
+        html[data-appearance="dark"] .chat-input-area { background: #1b1e24; }
+        html[data-appearance="dark"] .composer { background: #22262e; border-color: #2f3540; }
+        html[data-appearance="dark"] .composer input { background: transparent; color: #e6e9ef; }
+        /* 上下文标签、设置页下拉（class 选择器压过元素选择器） */
+        html[data-appearance="dark"] .context-tag--link { background: #262b34; color: #e6e9ef; }
+        html[data-appearance="dark"] .context-tag--link:hover { background: #2f3540; color: #e6e9ef; }
+        html[data-appearance="dark"] select.settings-input { background: #262b34; color: #e6e9ef; border-color: #2f3540; }
+        /* 待办优先级徽章（浅红底在深色下刺眼） */
+        html[data-appearance="dark"] .todo-pr-badge.todo-pr-p0 { background: #4a2626; color: #ffa39e; }
+        /* AI 协作总线：三种角色的头像/气泡是浅色硬编码 */
+        html[data-appearance="dark"] .collab-msg.role-secretary .collab-avatar { background: #1e2a3d; color: #8fb3ff; }
+        html[data-appearance="dark"] .collab-msg.role-zcode .collab-avatar { background: #262b34; color: #9aa7bd; }
+        html[data-appearance="dark"] .collab-msg.role-boss .collab-avatar { background: #1e3a28; color: #6ee7a0; }
+        html[data-appearance="dark"] .collab-msg.role-secretary .collab-bubble { background: #1e2633; border-color: #2f3540; }
+        html[data-appearance="dark"] .collab-msg.role-zcode .collab-bubble { background: #22262e; border-color: #2f3540; }
+        html[data-appearance="dark"] .collab-msg.role-boss .collab-bubble { background: #1c2b22; border-color: #2b4635; }
+        /* 协作总线里由 console.js 拼内联 style 的设备卡/状态胶囊（内联只能 !important 压） */
+        html[data-appearance="dark"] [style*="#f8fafc"],
+        html[data-appearance="dark"] [style*="#f0fdf4"],
+        html[data-appearance="dark"] [style*="#fafafa"],
+        html[data-appearance="dark"] [style*="#f1f5f9"],
+        html[data-appearance="dark"] [style*="#dcfce7"] { background: #262b34 !important; }
+        /* 头部外观切换按钮：白色显示月亮，深色显示太阳 */
+        #appearance-toggle { display: inline-flex; align-items: center; justify-content: center; }
+        #appearance-toggle .xj3-icon-sun { display: none; }
+        html[data-appearance="dark"] #appearance-toggle .xj3-icon-moon { display: none; }
+        html[data-appearance="dark"] #appearance-toggle .xj3-icon-sun { display: block; }
     </style>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon_32.png?v=2">
     <link rel="apple-touch-icon" sizes="192x192" href="/favicon_192.png?v=2">
@@ -1976,8 +2090,10 @@
                 <button id="clear-history" class="header-btn" title="清空聊天记录"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg></button>
                 <button id="sound-toggle" class="header-btn" title="音效开关"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
                 <button id="auto-tts-toggle" class="header-btn" title="自动朗读开关（AI 回复自动播报，与音效独立）"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg></button>
-                <!-- 主题切换入口（#264 B2b 微调）：头部 🦊 按钮已删（与桌宠菜单
-                     「切换主题」+设置页「界面偏好」双入口冗余），toggleTheme 保留 -->
+                <!-- 外观切换（2026-11-19 老板令：界面上要有看得见的黑白切换按钮，
+                     不能只藏在设置里）。点一下在「白色 / 深色」之间翻转；
+                     「跟随系统」仍在设置页「界面偏好」里三选一。 -->
+                <button id="appearance-toggle" class="header-btn" type="button" title="外观：白色 / 深色（点击切换）"><svg class="xj3-icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><svg class="xj3-icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
                 <!-- 密钥管理入口（#264 B2b，方案 A）：LV3+ 可见（探针 403 时
                      hidden），掩码只写不读——设计稿第五节铁律 -->
                 <button id="keys-entry" class="header-btn" title="密钥管理" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg></button>

@@ -2457,35 +2457,76 @@ var qrcode = function() {
     console.log('小橘3号控制台逻辑已启动');
     window.__xj3JsReady = true;   // [批30] 初始化完成哨兵（心跳检查用）
 
-    // ==================== 0. 主题 / 音效开关（localStorage 记忆） ====================
-    // 皮肤系统基础（界面文档 §10.1）：data-theme="orange" 橘色主题，默认深蓝不变。
-    const THEME_KEY = 'xiaoju3_theme';
+    // ==================== 0. 外观（明暗）/ 音效开关（localStorage 记忆） ====================
+    // 2026-11-19 老板拍板：深蓝改名「白色」、橘色皮肤删除，新增「深色」与「跟随系统」。
+    // 落地口径：<html data-appearance="light|dark">，system 由 matchMedia 实时解析。
+    const THEME_KEY = 'xiaoju3_theme';            // 键名沿用：旧值 'orange' 迁移为 light
+    const APPEARANCE_MODES = ['light', 'dark', 'system'];
+    const DARK_MQ = (window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null);
 
+    function getStoredTheme() {
+        try {
+            var v = localStorage.getItem(THEME_KEY);
+            if (v === 'orange') { return 'light'; }              // 旧橘色用户迁移到白色
+            return APPEARANCE_MODES.indexOf(v) >= 0 ? v : 'system';
+        } catch (e) { return 'system'; }
+    }
+
+    function resolveAppearance(mode) {
+        if (mode === 'dark') { return 'dark'; }
+        if (mode === 'light') { return 'light'; }
+        return (DARK_MQ && DARK_MQ.matches) ? 'dark' : 'light';
+    }
+
+    // 名字沿用 applyTheme（桌宠菜单桥与前端测试锚共用），语义改为「明暗外观」
     function applyTheme(theme) {
-        if (theme === 'orange') {
-            document.documentElement.setAttribute('data-theme', 'orange');
-        } else {
-            document.documentElement.removeAttribute('data-theme');  // 默认深蓝主题
+        var mode = APPEARANCE_MODES.indexOf(theme) >= 0 ? theme : 'system';
+        var resolved = resolveAppearance(mode);
+        document.documentElement.setAttribute('data-appearance', resolved);
+        return mode;
+    }
+
+    // 把当前外观同步到「头部切换按钮」与「设置页下拉」两处入口（2026-11-19 老板令：
+    // 界面上必须有看得见的黑白切换按钮，设置页三选一保留给「跟随系统」）
+    function syncAppearanceUi() {
+        const mode = getStoredTheme();
+        const resolved = resolveAppearance(mode);
+        const btn = document.getElementById('appearance-toggle');
+        if (btn) {
+            btn.title = resolved === 'dark' ? '当前：深色（点击切到白色）' : '当前：白色（点击切到深色）';
+            btn.setAttribute('aria-label', btn.title);
+            btn.setAttribute('aria-pressed', resolved === 'dark' ? 'true' : 'false');
         }
+        const sel = document.getElementById('ui-pref-theme');
+        if (sel && sel.value !== mode) { sel.value = mode; }
+    }
+
+    // 手动在「白色 / 深色」之间翻转（处于跟随系统时，翻成与当前相反的那个明确值）
+    function toggleTheme() {
+        const next = resolveAppearance(getStoredTheme()) === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* 不可用时仅本次会话生效 */ }
+        applyTheme(next);
+        syncAppearanceUi();
+        showToast(next === 'dark' ? '已切换到深色' : '已切换到白色');
+    }
+
+    // 跟随系统：系统明暗变化时实时重绘（仅 system 模式生效）
+    if (DARK_MQ && DARK_MQ.addEventListener) {
+        DARK_MQ.addEventListener('change', function () {
+            if (getStoredTheme() === 'system') { applyTheme('system'); }
+        });
     }
     applyTheme(getStoredTheme());
 
-    function getStoredTheme() {
-        try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; }
-    }
-
-    // 主题切换函数（头部 🦊 按钮已删——#264 B2b 微调拍板：与桌宠菜单
-    // 「切换主题」+设置页「界面偏好」双入口冗余）；toggleTheme 保留供
-    // 桌宠菜单桥与设置页主题选择器共用
-    function toggleTheme() {
-        const next = getStoredTheme() === 'orange' ? '' : 'orange';
-        try {
-            if (next) localStorage.setItem(THEME_KEY, next);
-            else localStorage.removeItem(THEME_KEY);
-        } catch (e) { /* localStorage 不可用时仅本次会话生效 */ }
-        applyTheme(next);
-        showToast(next === 'orange' ? '已切换到橘色主题 🦊' : '已切换到深蓝主题');
-    }
+    // 头部外观切换按钮接线（2026-11-19 老板令）：点一下在白色 / 深色之间翻转。
+    // 脚本在 body 末尾加载，此时按钮已解析；取不到就静默跳过（不影响其余功能）。
+    (function bindAppearanceToggle() {
+        const btn = document.getElementById('appearance-toggle');
+        if (btn) {
+            btn.addEventListener('click', function () { toggleTheme(); });
+        }
+        syncAppearanceUi();
+    })();
 
     // 矢量图标表（2026-10-29 队长要求去 Emoji 凑数）：状态按钮经 innerHTML
     // 换图标（textContent 会抹掉 SVG 露白）；路径=Lucide/Feather 线性风，
@@ -4153,6 +4194,12 @@ _smartScroll();
         const userMsg = document.createElement('div');
         userMsg.className = 'message user-message';
         userMsg.textContent = text;   // textContent 注入，无 XSS 风险
+        /* 2026-11-19 修：此前只 createElement 从不 appendChild，用户气泡永远不进 DOM
+         * ——电脑端只剩小橘的回复、看不到自己说的话（老板真机报障，history_console.json
+         * 里 user 消息实际都在，证实是渲染缺失非数据丢）。调用方两处（loadHistory /
+         * 发送路径）都只用返回值补 class，没人 append，故此处统一挂载。 */
+        history.appendChild(userMsg);
+        _smartScroll();
         return userMsg;
     }
 
@@ -7008,25 +7055,22 @@ _smartScroll();
         const themeField = document.createElement('label');
         themeField.className = 'first-run-field settings-field';
         const themeCap = document.createElement('span');
-        themeCap.textContent = '主题色';
+        themeCap.textContent = '外观（白色 / 深色 / 跟随系统）';
         themeField.appendChild(themeCap);
         const themeSel = document.createElement('select');
         themeSel.className = 'settings-input';
         themeSel.id = 'ui-pref-theme';
-        [['', '深蓝（默认）'], ['orange', '暖橘 🦊']].forEach(function (pair) {
+        [['light', '白色'], ['dark', '深色'], ['system', '跟随系统']].forEach(function (pair) {
             const o = document.createElement('option');
             o.value = pair[0];
             o.textContent = pair[1];
             themeSel.appendChild(o);
         });
-        themeSel.value = getStoredTheme() || '';
+        themeSel.value = getStoredTheme();
         themeSel.addEventListener('change', function () {
-            applyTheme(themeSel.value);   // 复用既有主题设施（data-theme 切换）
-            try {
-                if (themeSel.value) localStorage.setItem(THEME_KEY, themeSel.value);
-                else localStorage.removeItem(THEME_KEY);
-            } catch (e) { /* localStorage 不可用时仅本次会话生效 */ }
-            showToast('主题已切换');
+            applyTheme(themeSel.value);   // 复用既有入口（data-appearance 切换）
+            try { localStorage.setItem(THEME_KEY, themeSel.value); } catch (e) { /* 仅本次会话 */ }
+            showToast('外观已切换');
         });
         themeField.appendChild(themeSel);
         settingsListEl.appendChild(themeField);
@@ -8054,7 +8098,7 @@ _smartScroll();
     initFirstRun();
 
     // ==================== 关于卡 + 退出 stub + 桥（#264 B2d 第①批） ====================
-    // 关于卡=极简拍板（名称+版本+一句话+Apache 2.0）；退出=stub 占位（双方法
+    // 关于卡=极简拍板（名称+版本+一句话+版本归属声明）；退出=stub 占位（双方法
     // 确认弹窗+js_api 全退链随第③批界面偏好组落地，设计稿第五节）；桥=桌宠
     // 右键菜单跨 IIFE 调用入口（镜像 __xiaoju3Pet 反向桥模式，方法缺失时
     // desktop-pet.js 侧 console.warn 兜底）。
@@ -8081,8 +8125,14 @@ _smartScroll();
         const desc = document.createElement('div');
         desc.textContent = '长期主线的本地优先智能体——桌宠+控制台+QQ 三通道。';
         desc.style.cssText = 'margin-bottom:10px;';
+        // 作者落款（2026-11-19 老板令）：只作声明与溯源标识，可被他人删除，
+        // 真正的举证靠外部时间戳与产物哈希，见 _ops/provenance.md
+        const author = document.createElement('div');
+        author.className = 'about-author';
+        author.textContent = '© 2026 XUN · 设计与开发 XUN';
+        author.style.cssText = 'font-size:12px;opacity:.7;margin-bottom:10px;letter-spacing:.02em;';
         const lic = document.createElement('div');
-        lic.textContent = '开源许可：Apache License 2.0';
+        lic.textContent = '版权所有 © 2026 XUN · 保留所有权利';
         lic.style.cssText = 'font-size:12px;opacity:.65;margin-bottom:14px;';
         const closeBtn = document.createElement('button');
         closeBtn.className = 'header-btn';
@@ -8091,6 +8141,7 @@ _smartScroll();
         card.appendChild(logo);
         card.appendChild(ver);
         card.appendChild(desc);
+        card.appendChild(author);
         card.appendChild(lic);
         card.appendChild(closeBtn);
         overlay.appendChild(card);
