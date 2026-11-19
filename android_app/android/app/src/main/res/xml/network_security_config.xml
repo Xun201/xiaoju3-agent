@@ -20,6 +20,9 @@
         <trust-anchors>
             <certificates src="system"/>
             <certificates src="@raw/relay_cert"/>
+            <!-- 2026-11-19 板端中继自签证书（CN=xiaoju3-relay，SAN=IP:198.18.31.0,IP:198.18.6.73）：
+                 家里局域网直连板端中继用；旧证书保留，云端入口继续可用。 -->
+            <certificates src="@raw/relay_cert_lan"/>
         </trust-anchors>
     </base-config>
 </network-security-config>
