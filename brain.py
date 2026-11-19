@@ -2050,8 +2050,16 @@ def _memory_v2_enabled():
 _HINDSIGHT_BASE = (os.environ.get("XIAOJU3_HINDSIGHT_BASE",
                                   "http://127.0.0.1:9077").strip()
                    .rstrip("/") or "http://127.0.0.1:9077")
-_HINDSIGHT_URL = (_HINDSIGHT_BASE
-                  + "/v1/default/banks/xiaoju3-project/memories/recall")
+# 🗂️ 一总多分（2026-11-19 老板拍板）：各端各用一份「分记忆」bank 在外干活，
+# 总记忆另用一个 bank、只由回传器合并写入（定案见
+# 交付中心/汇报资料/记忆架构_一总多分_20261119.md）。缺省 bank 名保持不变，
+# 不配置 = 与旧行为完全一致。
+_HINDSIGHT_BANK = (os.environ.get("XIAOJU3_HINDSIGHT_BANK",
+                                  "xiaoju3-project").strip() or "xiaoju3-project")
+_HINDSIGHT_TOTAL_BANK = (os.environ.get("XIAOJU3_HINDSIGHT_TOTAL_BANK",
+                                        "").strip() or _HINDSIGHT_BANK)
+_HINDSIGHT_URL = (_HINDSIGHT_BASE + "/v1/default/banks/"
+                  + _HINDSIGHT_BANK + "/memories/recall")
 _HINDSIGHT_TIMEOUT = 3          # 秒：服务挂≠对话挂，超时静默跳过
 _HINDSIGHT_MIN_SEMANTIC = 0.35  # 质量地板：拦弱关联噪音（实测强相关 0.87+）
 _hindsight_health_until = 0.0   # 健康探测缓存（不在线→5 分钟内不再试）

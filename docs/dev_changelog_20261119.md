@@ -219,3 +219,29 @@ console.js `getStoredTheme` 保留 orange、`applyTheme` 支持 skin 层（data-
 
 【回滚锚】index.html.bak-20261119-orangeback、console.js.bak-20261119-orangeback、
 xiaoju3.py.bak-20261119-hsenv、docs/dev_changelog_20261119.md.bak-20261119-orangeback。
+## 批172 · 记忆架构定案「一总多分」（老板拍板）+ 分记忆 bank 可配（deepseek包工头秘书）
+
+【真实发生时间】2026-11-19 19:45-20:05。老板定案：**记忆一总多分——总记忆完全不动，
+分记忆在外干活，定时完全回传**；来源自述为模仿《开局地摊卖大力》的硅基生物设定。
+
+【侦查如实结论】北极星原文**没有**这条：`_dev/northstar_reevaluation_20261009.md`（14 层蓝图）
+与 `_dev/northstar_layer3_practice.md` 里记忆只涉及「权重衰减/固化回放/联想召回」，
+grep 30 条匹配无「总/分/回传」字样。原著设定原文也**没查到可靠出处**（搜索只回百科目录页
+与无关章节），不引用未核实细节，以老板口述为准（已入群记忆）。
+
+【架构落档】交付中心/汇报资料/记忆架构_一总多分_20261119.md：
+总记忆=专属 bank（建议 xiaoju3-total）只由回传器合并写入；分记忆=各端各一 bank
+（xiaoju3-pc / -phone / -board / 将来 -home）；检索「先分后总+合并去重」；回传器
+增量→幂等去重→条数+哈希对账→台账。同时把《记忆库接管方案_20261119.md》§三-3 的
+「单一真身/双写二选一」标注作废并指向新定案（避免两份文档打架）。
+
+【代码（阶段 A 第 1 步，零行为变化）】brain.py：新增 `XIAOJU3_HINDSIGHT_BANK`（分记忆
+bank，缺省 xiaoju3-project 不变）与 `XIAOJU3_HINDSIGHT_TOTAL_BANK`（总记忆 bank，
+留空=跟随分库=旧行为）；`.env.example` 与 xiaoju3.ENV_WRITE_ALLOWLIST 同步两键。
+新增 3 锚（缺省不变/分库可换/总库独立），与 S2+first_run 合跑 **64 passed**。
+
+【没做】没写回传器、没改检索为「先分后总」、没动板端、没起反代、没上线定时任务
+（定时须先报备）。生产 exe 仍是旧二进制。
+
+【回滚锚】docs/dev_changelog_20261119.md.bak-20261119-yizongduofen、
+brain.py.bak-20261119-hsbase、xiaoju3.py.bak-20261119-hsenv。

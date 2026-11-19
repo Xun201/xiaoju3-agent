@@ -56,6 +56,8 @@ ENV_WRITE_ALLOWLIST = frozenset({
     # [批172 2026-11-19] 记忆库接管前置：记忆服务地址与鉴权令牌可配
     # （电脑端将来指向板端只改 .env 一行，不用重打包）
     "XIAOJU3_HINDSIGHT_BASE", "XIAOJU3_HINDSIGHT_TOKEN",
+    # [批172 2026-11-19] 一总多分：分记忆 bank 名 + 总记忆 bank 名
+    "XIAOJU3_HINDSIGHT_BANK", "XIAOJU3_HINDSIGHT_TOTAL_BANK",
     # [M3 批41] LAN 访问码固定（香橙派 mesh agent 与手机浏览器共用）
     "XIAOJU3_LAN_AUTH_CODE",
     # [批47] 造物主内部身份ID（凭证——控制台 Header/中继 token 判据）

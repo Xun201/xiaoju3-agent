@@ -24,13 +24,18 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 
-def _load_brain(base=None, modname="brain_hs_cfg_probe"):
+def _load_brain(base=None, modname="brain_hs_cfg_probe", **envs):
     """按给定 env 载入 brain 模块（不污染已导入的 brain）。"""
-    old = os.environ.get("XIAOJU3_HINDSIGHT_BASE")
-    if base is None:
-        os.environ.pop("XIAOJU3_HINDSIGHT_BASE", None)
-    else:
+    keys = ("XIAOJU3_HINDSIGHT_BASE", "XIAOJU3_HINDSIGHT_BANK",
+            "XIAOJU3_HINDSIGHT_TOTAL_BANK")
+    old = {k: os.environ.get(k) for k in keys}
+    os.environ.pop("XIAOJU3_HINDSIGHT_BASE", None)
+    os.environ.pop("XIAOJU3_HINDSIGHT_BANK", None)
+    os.environ.pop("XIAOJU3_HINDSIGHT_TOTAL_BANK", None)
+    if base is not None:
         os.environ["XIAOJU3_HINDSIGHT_BASE"] = base
+    for k, v in envs.items():
+        os.environ[k] = v
     try:
         spec = importlib.util.spec_from_file_location(modname, BRAIN)
         mod = importlib.util.module_from_spec(spec)
@@ -38,10 +43,11 @@ def _load_brain(base=None, modname="brain_hs_cfg_probe"):
         spec.loader.exec_module(mod)
         return mod
     finally:
-        if old is None:
-            os.environ.pop("XIAOJU3_HINDSIGHT_BASE", None)
-        else:
-            os.environ["XIAOJU3_HINDSIGHT_BASE"] = old
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
         sys.modules.pop(modname, None)
 
 
@@ -70,6 +76,36 @@ class HindsightEndpointConfigTests(unittest.TestCase):
         """空串/纯空白配置按没配处理，回落本机 9077（防手滑写成空值）。"""
         mod = _load_brain("   ", "brain_hs_cfg_blank")
         self.assertEqual(mod._HINDSIGHT_BASE, "http://127.0.0.1:9077")
+
+
+class HindsightBankConfigTests(unittest.TestCase):
+    """一总多分（2026-11-19）：分记忆 bank 可配，总记忆 bank 缺省跟随分记忆。"""
+
+    def test_default_bank_unchanged(self):
+        mod = _load_brain(None, "brain_hs_bank_default")
+        self.assertEqual(mod._HINDSIGHT_BANK, "xiaoju3-project")
+        self.assertEqual(mod._HINDSIGHT_TOTAL_BANK, "xiaoju3-project")
+        self.assertIn("/banks/xiaoju3-project/memories/recall",
+                      mod._HINDSIGHT_URL)
+
+    def test_branch_bank_env(self):
+        """各端分记忆各自一个 bank（PC/手机/板端互不污染）。"""
+        mod = _load_brain(None, "brain_hs_bank_pc",
+                          XIAOJU3_HINDSIGHT_BANK="xiaoju3-pc")
+        self.assertEqual(mod._HINDSIGHT_BANK, "xiaoju3-pc")
+        self.assertIn("/banks/xiaoju3-pc/memories/recall", mod._HINDSIGHT_URL)
+        # 没配总库 → 总库跟随分库（= 旧行为，不影响现有部署）
+        self.assertEqual(mod._HINDSIGHT_TOTAL_BANK, "xiaoju3-pc")
+
+    def test_total_bank_independent(self):
+        """配了总库 → 总库独立于分库（回传器写它，日常读分库）。"""
+        mod = _load_brain(None, "brain_hs_bank_total",
+                          XIAOJU3_HINDSIGHT_BANK="xiaoju3-phone",
+                          XIAOJU3_HINDSIGHT_TOTAL_BANK="xiaoju3-total")
+        self.assertEqual(mod._HINDSIGHT_BANK, "xiaoju3-phone")
+        self.assertEqual(mod._HINDSIGHT_TOTAL_BANK, "xiaoju3-total")
+        self.assertIn("/banks/xiaoju3-phone/memories/recall", mod._HINDSIGHT_URL)
+        self.assertNotIn("xiaoju3-total", mod._HINDSIGHT_URL)
 
 
 if __name__ == "__main__":
