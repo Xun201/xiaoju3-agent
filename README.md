@@ -188,4 +188,6 @@ bash install.sh    # 自动检测 Python 版本：3.8 → requirements-py38.txt�
 
 ## License
 
-本项目采用 **Apache License 2.0** 许可，详见 [LICENSE](./LICENSE) 文件。
+本项目为**专有软件，保留所有权利**（Proprietary, All Rights Reserved）。著作权归 **XUN** 所有；
+未经著作权人书面许可，不得复制、修改、分发、反向工程或商用。
+第三方开源依赖仍适用其各自的许可协议。详见 [LICENSE](./LICENSE) 文件。

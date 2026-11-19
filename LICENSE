@@ -1,34 +1,51 @@
-MIT License
+小橘3号 · 专有软件许可声明
+Copyright (C) 2026 XUN. All rights reserved.
+版权所有 © 2026 XUN，保留所有权利。
 
-Copyright (c) 2026 Xun201 (小橘3号)
+一、权利归属
+本软件（含全部源代码、可执行文件、界面设计、文档、图标、提示词与灵魂包等
+衍生内容）的著作权及相关权利均归 XUN 所有。依《中华人民共和国著作权法》，
+本软件自创作完成之日起自动产生著作权，无需登记。本声明用于明确权利归属，
+不构成对任何第三方的授权。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+二、未经书面许可禁止的行为
+任何个人或组织不得：
+1. 复制、传播、发布、出售、出租、许可或以其他方式向第三方提供本软件的
+   全部或部分；
+2. 修改、改编、翻译、反向工程、反编译或创作衍生作品；
+3. 移除、遮盖或篡改本软件中的版权声明、作者署名、许可声明或任何权属标识；
+4. 将本软件或其衍生作品用于商业用途。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+三、第三方组件
+本软件使用的第三方开源组件分别适用其各自的许可协议（见各依赖包自带许可
+文件与本仓库相关说明）；本声明不改变上述组件的许可，也不主张对上述组件
+的权利。
+
+四、免责
+本软件按「现状」提供，不附带任何明示或默示担保。
+
+如需授权，请联系著作权人。
+
+--------------------------------------------------------------------
+
+Xiaoju3 — Proprietary Software License Notice
+Copyright (C) 2026 XUN. All rights reserved.
+
+This software, including all source code, binaries, UI designs, documentation,
+icons, prompts and derivative content (collectively "the Software"), is the
+exclusive property of XUN. Copyright subsists automatically upon creation of
+the work under the applicable law.
+
+Without prior written permission from the copyright holder, no person or
+entity may: (a) copy, distribute, publish, sell, rent, sublicense or otherwise
+make the Software available to any third party, in whole or in part;
+(b) modify, adapt, translate, reverse engineer, decompile or create derivative
+works of the Software; (c) remove, obscure or alter any copyright,
+attribution or license notice in the Software; or (d) use the Software or any
+derivative work for commercial purposes.
+
+Third-party open-source components remain under their respective licenses,
+which this notice does not alter.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-------------------------------------------------------------------
-附加条款（Additional Terms，批148 老板拍板 · 对本仓库与源码形态生效）：
-
-以下内容为本项目专属资产，MIT 许可不覆盖其商业使用权——未经权利人书面
-许可，不得用于商业用途，不得移除或改换标识后二次分发：
-1. 「小橘3号」名称与品牌标识（含 Logo 与狐狸女孩视觉形象）；
-2. 核心感知引擎（proactive.py 及其派生的主动感知/张力模型实现）；
-3. HITL 密码学执行链（hitl_token.py 票据状态机与确认协议）；
-4. 多端调度协议（M7-A/M7-B 隐私分流与租约认领机制、PROTOCOL_VERSION 契约）。
-
-个人学习、研究与非商业使用依 MIT 条款自由进行；商业授权咨询见
-COMMERCIAL_TERMS.md。
+IMPLIED.
