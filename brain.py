@@ -2044,7 +2044,14 @@ def _memory_v2_enabled():
 # 工程记忆（决策/坑点/项目事件），强相关条目以 <memory_data> 围栏注入
 # 上下文（与 #297 state_manager 注入同款围栏——TOTP 硬门联动自动生效）。
 # 开关 XIAOJU3_HINDSIGHT_RAG 缺省关（记忆 V2 同款 .env 手动发布口径）。
-_HINDSIGHT_URL = "http://127.0.0.1:9077/v1/default/banks/xiaoju3-project/memories/recall"
+# 🗄️ 记忆库接管（2026-11-19 秘书）：服务地址改由 XIAOJU3_HINDSIGHT_BASE 配置，
+# 缺省仍是本机 127.0.0.1:9077（行为零变化）。将来电脑端指向板端记忆服务时
+# 只改 .env 一行，不用重打包；鉴权走已有的 XIAOJU3_HINDSIGHT_TOKEN。
+_HINDSIGHT_BASE = (os.environ.get("XIAOJU3_HINDSIGHT_BASE",
+                                  "http://127.0.0.1:9077").strip()
+                   .rstrip("/") or "http://127.0.0.1:9077")
+_HINDSIGHT_URL = (_HINDSIGHT_BASE
+                  + "/v1/default/banks/xiaoju3-project/memories/recall")
 _HINDSIGHT_TIMEOUT = 3          # 秒：服务挂≠对话挂，超时静默跳过
 _HINDSIGHT_MIN_SEMANTIC = 0.35  # 质量地板：拦弱关联噪音（实测强相关 0.87+）
 _hindsight_health_until = 0.0   # 健康探测缓存（不在线→5 分钟内不再试）

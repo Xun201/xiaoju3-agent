@@ -154,3 +154,24 @@ Windows PowerShell 转发时把这层引号吃掉，远端实际收到 `grep -q 
 
 【未做/局限】未跑真实部署（会重启云端 relay=生产动作，须老板授权）；只读 --verify 已证
 L0/L1/L2 全过。板端 8443 仍是云端中继（accounts:0），切换脚本仍等 root。
+## 批172 · 记忆库接管前置：Hindsight 地址可配（deepseek包工头秘书）
+
+【真实发生时间】2026-11-19 19:05-19:20。主线第①项「记忆库接管」的**可执行前置**落地：
+`brain.py` 里记忆服务地址原为写死 `http://127.0.0.1:9077/v1/default/banks/
+xiaoju3-project/memories/recall`，将来指出板端必须重打包 exe。现改为
+`XIAOJU3_HINDSIGHT_BASE` 可配，缺省值不变（不配=完全等价旧行为），末尾斜杠自动吸收，
+空值回落本机；鉴权令牌 `XIAOJU3_HINDSIGHT_TOKEN` 本就支持，补进 .env.example 并写明
+「板端跨机访问必须配，裸暴露=违鉴权铁律」。
+
+【新增测试】tests/test_hindsight_endpoint_config.py 4 条（缺省本机/配置生效/尾斜杠吸收/
+空值回落）；与新加 `test_s2_parallel_recall.py` 合跑 **20 passed**。
+
+【方案落档】交付中心/汇报资料/记忆库接管方案_20261119.md：现状实抓（板端 xj3-hindsight
+只绑 127.0.0.1:9077，LAN 不可达；PC 9077 healthy）、三条暴露路径对比（反代+token ✅ /
+SSH 隧道 ❌违机箱原则 / 直接绑 0.0.0.0 ❌违鉴权铁律）、按需启停冷启动耗时要实测、
+以及**须老板拍板的一点**：记忆真身放板端（秘书建议单一真身+电脑端只读）还是双写。
+
+【没做/局限】没动板端（不开端口、不起反代、不迁数据）；brain.py 改动只在仓库，
+生产 xiaoju3.exe 仍是旧二进制（装新包属生产动作）；冷启动耗时未实测。
+
+【回滚锚】brain.py.bak-20261119-hsbase、docs/dev_changelog_20261119.md.bak-20261119-hsbase。
