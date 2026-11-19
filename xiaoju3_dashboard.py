@@ -3388,6 +3388,99 @@ def api_duty_today():
     return jsonify({"code": 200, "data": data})
 
 
+# ==================== 阶段二 · 界面可见性补齐（只读接口） ====================
+# 作息画像 / 记忆回传对账两张卡的数据面。红线：两个接口只读，
+# 界面上不许触发任何同步写入；无画像/台账缺失 → ok:false + 人话 reason，不 500。
+
+
+def _rhythm_payload(profile, hour):
+    """作息画像 → 前端卡数据（纯函数，测试锚用）。"""
+    import rhythm_learn as _rl
+    allow, why = _rl.should_interrupt(profile, hour=hour)
+    base = {
+        "ok": bool(profile and profile.get("ok")),
+        "days": int((profile or {}).get("days") or 0),
+        "per_day": (profile or {}).get("per_day") or [0] * 24,
+        "quiet_hours": (profile or {}).get("quiet_hours") or [],
+        "active_hours": (profile or {}).get("active_hours") or [],
+        "reason": (profile or {}).get("reason") or "还没学到你的作息（数据不足 3 天），先不打扰你",
+        "now": {"allow": allow, "reason": why},
+    }
+    return base
+
+
+def _memory_sync_payload(last_line, source_total, target_total):
+    """回传台账末行 + 两库条数 → 前端卡数据（纯函数，测试锚用）。"""
+    import json as _json
+    if not last_line:
+        return {"ok": False, "last": None, "source_total": source_total,
+                "target_total": target_total,
+                "reason": "还没有回传记录（台账不存在），记忆尚未备份到总库"}
+    try:
+        last = _json.loads(last_line)
+    except (ValueError, TypeError):
+        return {"ok": False, "last": None, "source_total": source_total,
+                "target_total": target_total,
+                "reason": "回传台账末行损坏（不是合法 JSON），请白天找包工头修复"}
+    keep = {k: last.get(k) for k in
+            ("ts", "source", "target", "written", "target_after")}
+    return {"ok": True, "last": keep, "source_total": source_total,
+            "target_total": target_total, "reason": ""}
+
+
+def _hindsight_bank_total(base, bank):
+    """Hindsight list 接口只读拉某库条数；失败返回 None（不抛）。"""
+    try:
+        import urllib.request
+        url = base.rstrip("/") + "/v1/default/banks/" + bank + \
+            "/memories/list?limit=1"
+        with urllib.request.urlopen(url, timeout=3.0) as r:
+            j = json.loads(r.read().decode("utf-8", "ignore"))
+        return int(j.get("total") or 0)
+    except Exception:
+        return None
+
+
+@app.route("/api/rhythm/profile")
+def api_rhythm_profile():
+    """作息画像只读卡：学了什么 + 此刻该不该打扰你。零写入。"""
+    try:
+        import rhythm_learn
+        profile = rhythm_learn.load_profile()
+    except Exception:
+        profile = None
+    hour = datetime.now().hour
+    return jsonify({"code": 200,
+                    "data": _rhythm_payload(profile, hour)})
+
+
+@app.route("/api/memory/sync/status")
+def api_memory_sync_status():
+    """记忆回传对账只读卡：台账末行 + 分库/总库条数。零写入。"""
+    ledger = os.path.join("_ops", "memory_sync_ledger.jsonl")
+    last_line = None
+    try:
+        if os.path.exists(ledger):
+            with open(ledger, encoding="utf-8", errors="ignore") as f:
+                lines = [ln for ln in f.read().splitlines() if ln.strip()]
+            last_line = lines[-1] if lines else None
+    except Exception:
+        last_line = None
+    last = None
+    try:
+        import json as _json
+        last = _json.loads(last_line) if last_line else None
+    except (ValueError, TypeError):
+        last = None
+    src_total = tgt_total = None
+    if isinstance(last, dict) and last.get("base") and last.get("target"):
+        src_total = _hindsight_bank_total(last["base"], str(
+            last.get("source") or "xiaoju3-project"))
+        tgt_total = _hindsight_bank_total(last["base"], str(last["target"]))
+    data = _memory_sync_payload(last_line, src_total, tgt_total)
+    return jsonify({"code": 200, "data": data})
+
+
 @app.route("/api/events")
 def api_events():
     """页面级 UI 事件 SSE 长连接（#348 三期推模式）：后台任务（插件转写等）

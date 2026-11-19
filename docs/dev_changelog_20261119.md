@@ -287,3 +287,8 @@ brain.py.bak-20261119-hsbase、xiaoju3.py.bak-20261119-hsenv。
 - 验包闸 check_pyz_bs4 PASS（PYZ 模块 6787，bs4 在）；install_gate --check 装前 FAIL（预期，旧 2.5.3.29 在跑）→ 停旧三进程 → 静默安装 /DIR=F:\\XUNandxiaoju3（exit 0）→ 装后 [PASS] 已装=2.5.3.30 全机唯一。
 - 三进程拉起（21:42:10/14/17），实抓 /api/status version=2.5.3.30；/api/duty/today HTTP 200（今日 counts 全 0，summary「今天小橘：安静待命，没打扰你」）。
 - 未验证：面板前端 DOM/人眼效果归老板点「今日履职」验收；构建 job 退出码 1 但 [OK] build done 且产物完整实抓，疑为 bat 末段返回码，已用产物+双闸实抓覆盖判定。
+
+## 批176·阶段二（夜班）：界面可见性补齐后端半边（2026-11-19 23:2x，zcode-包工头（套餐））
+- xiaoju3_dashboard.py 新增两个只读接口：/api/rhythm/profile（作息画像+此刻该不该打扰，复用 rhythm_learn.load_profile/should_interrupt）、/api/memory/sync/status（回传台账末行+分库/总库条数，Hindsight list 只读拉 total）。红线：零写入；无画像/台账缺失/坏行 → ok:false+人话 reason，不 500。改前备份 xiaoju3_dashboard.py.bak-20261119-rhythmapi。
+- 纯函数 _rhythm_payload/_memory_sync_payload/_hindsight_bank_total 路由零逻辑；新增 tests/test_visibility_apis.py 4 锚（无画像/静默判定/台账缺失/坏行与好行白名单字段）。
+- 验证：定向 8 passed（4 新锚+4 旧 duty 锚）；Flask test_client 冒烟两接口均 200，rhythm ok:false 带人话、sync ok:true。
