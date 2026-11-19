@@ -31,7 +31,8 @@ DECAY_PER_HOUR = 0.85   # 张力时间衰减系数/小时（design §七；自�
 CLAMP_MAX = 1.0         # 张力上限
 FIRE_THRESHOLD = 0.6    # 出手阈值（自检看分布再调）
 COOLDOWN_SECONDS = 1800  # 刚找过冷却（design §五③ 默认 30 分钟）
-QUIET_HOURS = (23, 7)   # 深夜起止（23:00–7:00 跨零点；design §五①）
+QUIET_HOURS = (23, 8)   # 深夜起止（23:00–8:00 跨零点）。2026-11-19 老板亲令
+                        # 「23:00-8:00 别发东西」——原为 7 点止，按令延长到 8 点。
 LOG_KEEP = 2000         # 审计日志滚动保留（relationship_event_log 同款）
 FOCUS_WINDOW_MIN = 15   # [M5-1] 专注期窗：控制台近 15min 活跃=禁推
 

@@ -20,6 +20,37 @@ MIN_DAYS = 3            # 少于此天数不学（不足以下结论）
 SLEEP_RATIO = 0.15      # 某小时事件量 < 该小时峰值×0.15 → 视为"静默/睡眠"
 QUIET_MAX_EVENTS = 2    # 该小时总事件数低于此 → 直接算静默
 
+# 老板 2026-11-19 明确令：「23:00-8:00 别发东西」——这是硬规则，优先于学到的画像。
+# 可用 env XIAOJU3_QUIET_HOURS="23-8" 调整（跨零点区间写法：起-止）。
+QUIET_WINDOW_ENV = "XIAOJU3_QUIET_HOURS"
+DEFAULT_QUIET_WINDOW = "23-8"
+
+
+def parse_quiet_window(spec):
+    """把 "23-8" 解析成 (起, 止)。非法/缺失 → 回落默认。"""
+    text = (spec or DEFAULT_QUIET_WINDOW).strip()
+    try:
+        a, b = text.split("-")
+        start, end = int(a), int(b)
+        if not (0 <= start <= 23 and 0 <= end <= 23):
+            raise ValueError
+        return start, end
+    except Exception:
+        a, b = DEFAULT_QUIET_WINDOW.split("-")
+        return int(a), int(b)
+
+
+def in_quiet_window(hour=None, spec=None):
+    """是否落在老板规定的硬静默时段（可跨零点）。"""
+    hour = time.localtime().tm_hour if hour is None else int(hour)
+    spec = spec if spec is not None else os.environ.get(QUIET_WINDOW_ENV)
+    start, end = parse_quiet_window(spec)
+    if start == end:
+        return False
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end     # 跨零点：23 点起，8 点止
+
 
 def _profile_path(state_dir=None):
     if state_dir:
@@ -130,11 +161,18 @@ def load_profile(state_dir=None):
 def should_interrupt(profile, hour=None):
     """此刻该不该主动打扰？返回 (bool, 人话原因)。
 
-    保守口径：没有画像 / 画像无效 → (False, "还没学到你的作息，不打扰")。
+    判定顺序（老板令优先于学习结果）：
+      ① 硬静默时段（默认 23:00–8:00，老板 2026-11-19 亲令）→ 一律不打扰
+      ② 没有画像 / 画像无效 → 保守不打扰
+      ③ 学到该小时是静默 → 不打扰
+      ④ 其余 → 允许
     """
+    hour = time.localtime().tm_hour if hour is None else int(hour)
+    if in_quiet_window(hour):
+        start, end = parse_quiet_window(os.environ.get(QUIET_WINDOW_ENV))
+        return False, "%d 点在你定的静默时段（%02d:00–%02d:00），不发东西" % (hour, start, end)
     if not profile or not profile.get("ok"):
         return False, "还没学到你的作息，先不打扰你"
-    hour = time.localtime().tm_hour if hour is None else int(hour)
     if hour in (profile.get("quiet_hours") or []):
         return False, "%d 点这个时间你一般在休息或不在电脑前" % hour
     return True, "%d 点是你平时在的时候" % hour

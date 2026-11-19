@@ -81,7 +81,7 @@ class BuildProfileAnchors(unittest.TestCase):
         ok, why = R.should_interrupt(prof, hour=15)
         self.assertTrue(ok)
         self.assertIn("15 点", why)
-        ok2, why2 = R.should_interrupt(prof, hour=4)
+        ok2, why2 = R.should_interrupt(prof, hour=10)   # 10 点不在硬静默窗，靠学习判静默
         self.assertFalse(ok2)
         self.assertIn("休息", why2)
 
@@ -99,6 +99,50 @@ class PersistenceAnchors(unittest.TestCase):
     def test_load_missing_returns_none(self):
         tmp = tempfile.mkdtemp()
         self.assertIsNone(R.load_profile(state_dir=tmp))
+
+
+class QuietWindowAnchors(unittest.TestCase):
+    """老板 2026-11-19 亲令：「23:00-8:00 别发东西」——硬规则，优先于学到的画像。"""
+
+    def test_parse_and_default(self):
+        self.assertEqual(R.parse_quiet_window("23-8"), (23, 8))
+        self.assertEqual(R.parse_quiet_window(None), (23, 8))
+        self.assertEqual(R.parse_quiet_window("垃圾"), (23, 8), "非法值必须回落默认")
+
+    def test_window_crosses_midnight(self):
+        self.assertTrue(R.in_quiet_window(23, "23-8"))
+        self.assertTrue(R.in_quiet_window(0, "23-8"))
+        self.assertTrue(R.in_quiet_window(7, "23-8"))
+        self.assertFalse(R.in_quiet_window(8, "23-8"), "8 点整必须恢复")
+        self.assertFalse(R.in_quiet_window(15, "23-8"))
+
+    def test_quiet_window_overrides_learned_profile(self):
+        counts = [0] * 24
+        for h in range(11, 22):
+            counts[h] = 100
+        prof = R.build_profile(counts, day_count=10)
+        ok, why = R.should_interrupt(prof, hour=1)
+        self.assertFalse(ok, "凌晨 1 点即使画像说活跃也不许发")
+        self.assertIn("静默时段", why)
+
+
+class ProactiveQuietHoursAligned(unittest.TestCase):
+    """主动关怀的静默窗必须与老板令一致（23:00–8:00），防被改回 7 点。"""
+
+    def test_proactive_quiet_hours_is_23_to_8(self):
+        import proactive
+        self.assertEqual(proactive.QUIET_HOURS, (23, 8),
+                         "主动关怀静默窗被改动：老板令是 23:00–8:00")
+
+    def test_in_quiet_hours_boundaries(self):
+        import datetime as _dt
+        import proactive
+        yes = [_dt.datetime(2026, 11, 19, h, 0) for h in (23, 0, 3, 7)]
+        no = [_dt.datetime(2026, 11, 19, h, 0) for h in (8, 12, 22)]
+        for d in yes:
+            self.assertTrue(proactive.in_quiet_hours(d), "%d 点应在静默窗内" % d.hour)
+        for d in no:
+            self.assertFalse(proactive.in_quiet_hours(d), "%d 点不应静默" % d.hour)
 
 
 if __name__ == "__main__":
