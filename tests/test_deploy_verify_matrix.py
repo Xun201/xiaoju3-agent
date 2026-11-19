@@ -65,6 +65,37 @@ class DeployVerifyMatrixAnchors(unittest.TestCase):
         self.assertIn('for k in ("devices", "capabilities", "data")',
                       self.src)
 
+    def test_l1_health_parsed_locally_not_by_remote_grep(self):
+        """批172 回归：健康帧禁止在远端 shell grep（PowerShell 吃引号→必挂）。
+
+        2026-11-19 实锤：远端收到 `grep -q "ok": true` 变成两个参数，
+        每次都 `grep: true: No such file or directory`；手工 curl 0.5s 回 ok，
+        --verify 却 100% 失败，部署还会因此误回滚。
+        """
+        fn = self._func("verify_matrix")
+        body = ast.get_source_segment(self.src, fn)
+        self.assertIn("_wait_health()", body)
+        helper = self._func("_wait_health")
+        self.assertIsNotNone(helper, "_wait_health 缺失")
+        hbody = ast.get_source_segment(self.src, helper)
+        self.assertIn("json.loads", hbody, "健康帧未在本机解析 JSON")
+        self.assertIn("/health", hbody)
+        # 只看真正下发的远端命令串（跳过 docstring），里面不许再有 grep
+        doc = helper.body[0].value if (helper.body
+                                       and isinstance(helper.body[0], ast.Expr)
+                                       and isinstance(helper.body[0].value,
+                                                      ast.Constant)) else None
+        checked = 0
+        for node in ast.walk(helper):
+            if node is doc or not isinstance(node, ast.Constant):
+                continue
+            if not isinstance(node.value, str) or "curl" not in node.value:
+                continue
+            checked += 1
+            self.assertNotIn("grep", node.value,
+                             "健康帧仍用远端 grep 判定，跨 shell 转义必挂")
+        self.assertGreaterEqual(checked, 1, "未找到 /health 的 curl 命令串")
+
 
 if __name__ == "__main__":
     unittest.main()

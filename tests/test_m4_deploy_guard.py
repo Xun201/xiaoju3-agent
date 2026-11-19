@@ -24,6 +24,9 @@ def _load():
 class DeployGuardTests(unittest.TestCase):
     def setUp(self):
         self.dep = _load()
+        # [批172] 健康等待改本机 JSON 解析后单次间隔可调，测试里归零免空等
+        self.dep.HEALTH_INTERVAL = 0
+        self.dep.HEALTH_ATTEMPTS = 2
 
     def test_success_path_uploads_both_files_and_checks_both(self):
         calls = []
@@ -42,13 +45,14 @@ class DeployGuardTests(unittest.TestCase):
                 return 0, "SYNTAX_OK"
             if "pgrep -af" in cmd:
                 return 0, "/usr/bin/python3 server.py --host"
-            if "HEALTH_OK" in cmd:
-                return 0, "HEALTH_OK(第1次): {\"ok\": true}"
-            # [批87] #374 断言矩阵新闸：verify_matrix 的 L1 循环/L2 capabilities
+            # [批172] 健康帧改「远端只 curl、本机解析 JSON」：回 json 体即可
+            if "/health" in cmd:
+                return 0, '{"ok": true, "service": "rs1-relay"}'
+            # [批87] #374 断言矩阵新闸：L2 capabilities（现行契约 tier/caps）
             if "/api/capabilities" in cmd:
-                return 0, '{"protocol_version": 1, "devices": []}'
-            if "for i in 1 2 3 4 5 6" in cmd:
-                return 0, '{"ok": true}'
+                return 0, ('{"ok": true, "service": "rs1-relay", "tier": "L2", '
+                           '"caps": {"cloud_relay": true, "push": false, '
+                           '"search": false}}')
             return 0, ""
 
         with mock.patch.object(self.dep, "run", fake_run), \
@@ -63,7 +67,8 @@ class DeployGuardTests(unittest.TestCase):
         self.assertEqual(len(syntax), 1)
         self.assertIn("server.py", syntax[0])
         self.assertIn("auth.py", syntax[0])
-        self.assertTrue(any("HEALTH_OK" in c[1] for c in calls if c[0] == "ssh"))
+        self.assertTrue(any("/health" in c[1] for c in calls if c[0] == "ssh"),
+                        "健康检查未真正下发 /health")
 
     def test_restart_failure_triggers_real_rollback(self):
         ssh_calls = []

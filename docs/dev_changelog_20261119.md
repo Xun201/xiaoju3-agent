@@ -113,3 +113,44 @@ brain._hindsight_recall（本地、零云端、异常静默返回空串），检
 (需求, 已答数) 失效重取。测试 14→18 锚（命中注入/异常降级/缓存失效/
 IDLE 空串），全绿实抓。push 1cb21ad（%G? 待查，见下）。
 未做：控制台 # 前缀自动补全（console.js 现为秘书单人写文件，待协调交接后再动）。
+
+## 批172 · 中继 L1 健康帧「偶发失败」定性并根治（deepseek包工头秘书）
+
+【真实发生时间】2026-11-19 18:40-18:55。挂账多日的主线第⑤项「中继 L1 健康帧断言
+偶发失败（须老板在场看 systemd 日志）」查实：**不是偶发、不是服务端问题**，而是
+`_dev/relay/deploy_cloud.py` 在远端 shell 里用 `grep -q "\"ok\": true"` 判定健康。
+Windows PowerShell 转发时把这层引号吃掉，远端实际收到 `grep -q "ok": true`
+（两个参数）→ 每次都 `grep: true: No such file or directory`。
+
+【实抓证据】
+- 手工：`curl -sk -m 4 https://127.0.0.1:8443/health` 三次全回
+  `{"ok": true, "service": "rs1-relay", "accounts": 1, "devices": 1}`，单次 0.5s。
+- 原脚本：`python _dev/relay/deploy_cloud.py --verify` →
+  `[verify] FAIL: ['L1 健康帧未过: ']`（原因串为空，把假红伪装成偶发），exit=1。
+- 手工复现那条远端循环：6 次全 `grep: true: No such file or directory`，耗时 31s。
+- 影响：不仅 --verify 必挂，`main()` 部署路径同一写法，健康判定必失败 →
+  每次真实部署都会「健康未过 → 自动回滚」，等于一键部署从未真正成功过。
+
+【修法】新增 `_wait_health()`：远端只 `curl`，`json.loads` 判定在本机 Python 做，
+彻底绕开跨 shell 引号转义；main() 第 5 步同样收编。
+同时修正 L2 恒定假红：旧闸要求 `protocol_version` + `devices|capabilities|data`，
+而 relay 的真实契约（`tests/test_m3_capabilities.py`）是
+`{ok, service, tier:"L2", caps:{cloud_relay,push,search}}` → 改为按真实契约校验
+（信封 ok:true + caps 三键 + tier 为 L 级），`protocol_version` 属 WSS register 帧
+口径不在 HTTP caps 强制。
+
+【验证】
+- `python -m pytest tests/test_deploy_verify_matrix.py tests/test_m3_capabilities.py
+  tests/test_m4_deploy_guard.py -q` → 13 passed。
+- 更宽：mobile_relay/pairing/m4_identity/m3_matrix/m3_stress → 74 passed, 2 skipped。
+- 真连云端：`--verify` → `[L0] SSH 连通 / [L1] 健康 OK / [L2] capabilities 契约 OK`
+  → `[verify] PASS`，exit=0。
+- 新增回归锚 `test_l1_health_parsed_locally_not_by_remote_grep`（只扫真正下发的远端
+  命令串，跳过 docstring，防"锚普通文本"误触）。
+- 副产物：`test_m4_deploy_guard` 里 `HEALTH_INTERVAL` 归零，该文件耗时 61s → 0.89s。
+
+【回滚锚】`_dev/relay/deploy_cloud.py.bak-20261119-l1`、
+`docs/dev_changelog_20261119.md.bak-20261119-l1fix`。
+
+【未做/局限】未跑真实部署（会重启云端 relay=生产动作，须老板授权）；只读 --verify 已证
+L0/L1/L2 全过。板端 8443 仍是云端中继（accounts:0），切换脚本仍等 root。
