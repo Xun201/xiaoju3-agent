@@ -28,6 +28,20 @@ LLOBOT_HINT_BAT = ("⚠️ QQ webhook 已迁移至 5003：请将 LLOneBot 的 HT
 KILL_REGEX = r"xiaoju3_dashboard\.py|xiaoju3_launcher\.py|desktop_launcher\.py"
 
 
+def _bash_available(bash: str) -> bool:
+    """探测 bash 是否真能执行（2026-11-19 WSL 服务不可用假红根治）。
+
+    system32/bash.exe 是 WSL 启动器：shutil.which 有值，但 WSL 服务挂时
+    任何调用都 exit 1（HCS_E_SERVICE_NOT_AVAILABLE）。只探测「能不能跑」，
+    真语法错仍由 bash -n 判红，不被这里吞掉。
+    """
+    try:
+        r = subprocess.run([bash, "-c", "exit 0"], capture_output=True, timeout=10)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 def read_bytes(path):
     with open(path, "rb") as f:
         return f.read()
@@ -70,6 +84,8 @@ class ShellScriptTest(unittest.TestCase):
         bash = shutil.which("bash")
         if bash is None:
             self.skipTest("bash 不可用，跳过语法检查")
+        if not _bash_available(bash):
+            self.skipTest("bash 存在但不可用（WSL 服务不可用），跳过语法检查")
         for path in (START_SH, RESTART_SH):
             with self.subTest(script=os.path.basename(path)):
                 # 路径参数对 bash 环境敏感：MSYS bash 吃反斜杠转义，WSL bash 看不见

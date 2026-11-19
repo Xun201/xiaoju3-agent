@@ -15,6 +15,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+def _bash_available(bash: str) -> bool:
+    """探测 bash 是否真能执行（2026-11-19 WSL 服务不可用假红根治）。
+
+    system32/bash.exe 是 WSL 启动器：shutil.which 有值，但 WSL 服务挂时
+    任何调用都 exit 1 并在 stdout 吐 UTF-16 的 HCS_E_SERVICE_NOT_AVAILABLE。
+    只探测「能不能跑」，不碰任何脚本语法——真语法错留给 bash -n 自己判红。
+    """
+    try:
+        r = subprocess.run([bash, "-c", "exit 0"], capture_output=True, timeout=10)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 def _bash_script_arg(bash: str, path: Path) -> str:
     """2026-11-10 存量红根治（假红≠真语法错）：system32/bash.EXE 是 WSL
     入口，Windows 路径 F:/... 对它是 Linux 路径必 127。WSL bash 用 wslpath
@@ -60,6 +74,8 @@ class TestScriptBasics(unittest.TestCase):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("环境中没有 bash，跳过 bash -n 语法检查")
+        if not _bash_available(bash):
+            self.skipTest("bash 存在但不可用（WSL 服务不可用），跳过 bash -n 检查")
         for name in SCRIPTS:
             with self.subTest(script=name):
                 result = subprocess.run(
@@ -255,6 +271,8 @@ class TestMakeManifestFunctional(unittest.TestCase):
         sha = shutil.which("sha256sum")
         if not bash or not sha:
             self.skipTest("环境中没有 bash/sha256sum，跳过功能测试")
+        if not _bash_available(bash):
+            self.skipTest("bash 存在但不可用（WSL 服务不可用），跳过功能测试")
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             # 必须创建核心清单内的文件（如 xiaoju3.py），否则清单为空会被正确拒绝
@@ -301,6 +319,8 @@ class TestInstaller(unittest.TestCase):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("环境中没有 bash，跳过 bash -n 语法检查")
+        if not _bash_available(bash):
+            self.skipTest("bash 存在但不可用（WSL 服务不可用），跳过 bash -n 检查")
         result = subprocess.run(
             [bash, "-n", _bash_script_arg(bash, ROOT / "install.sh")],
             capture_output=True,
@@ -484,6 +504,8 @@ class TestInstallerFunctional(unittest.TestCase):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("环境中没有 bash，跳过安装器集成测试")
+        if not _bash_available(bash):
+            self.skipTest("bash 存在但不可用（WSL 服务不可用），跳过安装器集成测试")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             stub_dir = _build_fake_project(root)
@@ -541,6 +563,8 @@ class TestInstallerFunctional(unittest.TestCase):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("环境中没有 bash，跳过安装器集成测试")
+        if not _bash_available(bash):
+            self.skipTest("bash 存在但不可用（WSL 服务不可用），跳过安装器集成测试")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             stub_dir = _build_fake_project(root)
