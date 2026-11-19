@@ -5008,6 +5008,50 @@ _smartScroll();
                 })
                 .catch(() => showToast('履职记录获取失败'));
         }
+        // 批174：今日履职渲染（小工具面板卡片用）——与 DOCK 弹层同一份后端数据，
+        // 但挂在工具面板里，老板一进面板就看见，不用记菜单在哪。
+        function renderDutyInto(box) {
+            box.textContent = '正在读取今天做了什么…';
+            fetch('/api/duty/today')
+                .then(res => res.json())
+                .then(res => {
+                    const d = res.data || {};
+                    const c = d.counts || {};
+                    const wrap = document.createElement('div');
+                    wrap.style.cssText = 'background:var(--v0-card,#fff);border:1px solid var(--v0-n200);'
+                        + 'border-radius:14px;padding:14px 16px;max-width:768px;';
+                    const lead = document.createElement('div');
+                    lead.style.cssText = 'font-size:15px;font-weight:600;color:var(--v0-n900);margin-bottom:6px;';
+                    lead.textContent = d.summary || '今天暂无记录';
+                    wrap.appendChild(lead);
+                    const tags = [
+                        ['把关高危操作', c.hitl], ['跨端任务', c.lease],
+                        ['避让画面', c.privacy], ['主动关怀', c.care]
+                    ].filter(x => x[1]).map(x => x[0] + ' ' + x[1] + ' 次');
+                    if (tags.length) {
+                        const t = document.createElement('div');
+                        t.style.cssText = 'font-size:12px;color:var(--v0-n500);margin-bottom:10px;';
+                        t.textContent = tags.join(' · ');
+                        wrap.appendChild(t);
+                    }
+                    const items = d.items || [];
+                    if (!items.length) {
+                        const e = document.createElement('div');
+                        e.style.cssText = 'font-size:13px;color:var(--v0-n500);';
+                        e.textContent = '今天还没有需要你操心的记录。';
+                        wrap.appendChild(e);
+                    }
+                    items.slice().reverse().forEach(function (it) {
+                        const row = document.createElement('div');
+                        row.style.cssText = 'font-size:13px;color:var(--v0-n800);padding:3px 0;';
+                        row.textContent = String(it.ts || '').slice(11, 16) + '　' + (it.text || '');
+                        wrap.appendChild(row);
+                    });
+                    box.textContent = '';
+                    box.appendChild(wrap);
+                })
+                .catch(function () { box.textContent = '履职记录获取失败，稍后再看。'; });
+        }
         var _dockDuty = document.getElementById('dock-duty');
         if (_dockDuty) { _dockDuty.addEventListener('click', function () { fetchDutyToday(); }); }
         // 插件行点击（事件委托绑 popover，重渲染不丢监听；2026-10-29 二次
@@ -9736,6 +9780,22 @@ _smartScroll();
         // 📊 小橘监控
         sectionLabel('小橘监控', ICON_SVGS.chart);
         const g1 = grid();
+        // 批174 主线一：今日履职——放在「小橘监控」第一张卡，老板一进小工具面板
+        // 就能看到（2026-11-19 老板真机反馈：原来藏在输入框三级菜单里找不到）。
+        const dutyBody = document.createElement('div');
+        dutyBody.style.cssText = 'margin:10px 0 20px;';
+        dutyBody.hidden = true;
+        g1.appendChild(buildToolCard('今日履职', '它今天替你挡了什么、避让了什么、关心了你几次',
+            function () {
+                if (dutyBody.hidden) {
+                    dutyBody.hidden = false;
+                    renderDutyInto(dutyBody);
+                } else {
+                    dutyBody.hidden = true;
+                    dutyBody.textContent = '';
+                }
+            }));
+        overlay.appendChild(dutyBody);
         const proBody = document.createElement('div');
         proBody.style.cssText = 'margin:10px 0 20px;';
         g1.appendChild(buildToolCard('主动性监控', '张力/配额/审计（跃迁日志）',

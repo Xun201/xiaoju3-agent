@@ -49,6 +49,19 @@ class DutyPanelUIAnchors(unittest.TestCase):
             self.assertNotIn(forbidden, body,
                              "前端复制了后端聚合口径（%s），会造成两套事实" % forbidden)
 
+    def test_tool_panel_card_exists(self):
+        """2026-11-19 老板真机反馈：入口藏在输入框三级菜单里找不到 → 必须在小工具
+        面板「小橘监控」里有一张卡，且排在第一位（一进面板就看见）。"""
+        js = _read("console.js")
+        self.assertIn("renderDutyInto", js, "面板渲染函数缺失")
+        self.assertIn("buildToolCard('今日履职'", js, "小工具面板缺「今日履职」卡片")
+        i_duty = js.index("buildToolCard('今日履职'")
+        i_pro = js.index("buildToolCard('主动性监控'")
+        self.assertLess(i_duty, i_pro,
+                        "今日履职必须排在主动性监控之前（一进面板第一眼就看到）")
+        # 卡片图标/结构复用现有 buildToolCard，不另造一套
+        self.assertIn("createElement('div')", js[i_duty - 400:i_duty])
+
     def test_human_readable_render(self):
         js = _read("console.js")
         i = js.index("function fetchDutyToday()")
