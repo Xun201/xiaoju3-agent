@@ -132,5 +132,21 @@ class ComposerColorAnchor(unittest.TestCase):
                              "输入区颜色被带偏：出现 %s（老板定案=纯白）" % bad)
 
 
+    def test_render_fn_is_top_level_scope(self):
+        """2026-11-19 老板真机「点不开」根因：renderDutyInto 原本定义在 DOCK 初始化的
+        内层作用域，工具面板点卡片调它 → ReferenceError，点了没反应。
+        锚：它必须是顶层函数（4 空格缩进），与 renderProactiveInto 同层。"""
+        js = _read("console.js")
+        m = re.search(r'(?m)^([ \t]*)function renderDutyInto\(', js)
+        self.assertIsNotNone(m, "renderDutyInto 未定义")
+        self.assertEqual(m.group(1), "    ",
+                         "renderDutyInto 必须在顶层作用域（4 空格缩进），"
+                         "否则工具面板点不开")
+        # 与主动性监控渲染函数必须同层
+        m2 = re.search(r'(?m)^([ \t]*)function renderProactiveInto\(', js)
+        self.assertIsNotNone(m2)
+        self.assertEqual(m.group(1), m2.group(1), "两者必须同层，否则一个是死引用")
+
+
 if __name__ == "__main__":
     unittest.main()
