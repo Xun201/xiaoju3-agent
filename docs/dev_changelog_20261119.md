@@ -102,3 +102,14 @@
 - 板端记忆服务回 1.2.1：`_ops/hs_run3_readonly.sh`（1.2.1 镜像仍在板上）。
 - 手机端：`_ops/apk_backups_20261119/`（NSC 原样）、`mobile_app.js` 走 git 回溯。
 - 中继：云端 `xiaoju-relay` 全程未停（`systemctl is-active` = active）；板端 `docker rm -f xj3-relay` 即撤。
+
+
+## 批172 · 拷问模式第二阶段（上）：Hindsight 过滤链（zcode-包工头（套餐））
+
+【真实发生时间】2026-11-19 18:10 前后。改动：plugins/grill_mode.py 新增
+memory_context()——拷问会话激活时把需求原文+最近已答摘要丢给
+brain._hindsight_recall（本地、零云端、异常静默返回空串），检索命中以
+「已知事实（不要问老板）」块注入 session_context；会话内缓存按
+(需求, 已答数) 失效重取。测试 14→18 锚（命中注入/异常降级/缓存失效/
+IDLE 空串），全绿实抓。push 1cb21ad（%G? 待查，见下）。
+未做：控制台 # 前缀自动补全（console.js 现为秘书单人写文件，待协调交接后再动）。
