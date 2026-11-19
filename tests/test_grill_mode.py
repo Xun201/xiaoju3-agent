@@ -90,13 +90,13 @@ class GrillModeTests(unittest.TestCase):
 
     # ---------- ③ 预算上限 ----------
 
-    def test_twelve_question_cap_forces_spec_directive(self):
+    def test_six_question_cap_forces_spec_directive(self):
+        """秘书初审 2026-11-19：默认预算压到 2 轮 / 6 题。"""
         gm.start("大需求")
         note = None
-        for _ in range(3):  # 每轮 5 题：3 轮 15 题 > 12 上限
+        for _ in range(3):  # 每轮 3 题：2 轮 6 题即触发上限
             note = gm.note_reply(
-                "❓ **Q1** 一\n❓ **Q2** 二\n❓ **Q3** 三\n❓ **Q4** 四\n"
-                "❓ **Q5** 五")
+                "❓ **Q1** 一\n❓ **Q2** 二\n❓ **Q3** 三")
             if note:
                 break
         self.assertTrue(note and "规格书" in note and "预算已用完" in note)
@@ -107,8 +107,8 @@ class GrillModeTests(unittest.TestCase):
     def test_round_cap_also_forces_spec(self):
         gm.start("大需求")
         note = None
-        for _ in range(4):
-            note = gm.note_reply("❓ **Q1** 一")  # 每轮 1 题，4 轮触发轮上限
+        for _ in range(2):
+            note = gm.note_reply("❓ **Q1** 一")  # 每轮 1 题，2 轮触发轮上限
         self.assertTrue(note and "预算已用完" in note)
 
     def test_spec_draft_requires_spec_header_before_confirm(self):
