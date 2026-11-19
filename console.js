@@ -4964,6 +4964,52 @@ _smartScroll();
                 .catch(() => showToast('自主边界获取失败'));
         }
         document.getElementById('dock-standing-orders').addEventListener('click', function () { fetchStandingOrders(); });
+        // 批174 主线一：今日履职（一屏感知）——只消费 /api/duty/today 的人话聚合，
+        // 数据全部来自已有事件库与 proactive.db，前端零计算、零新机制。
+        // 目的：让老板一眼看出「小橘今天很懂事」，而不是去翻里程碑文档。
+        function fetchDutyToday() {
+            fetch('/api/duty/today')
+                .then(res => res.json())
+                .then(res => {
+                    const d = res.data || {};
+                    const c = d.counts || {};
+                    const rows = [];
+                    rows.push('<div class="dp-row" style="font-weight:600;margin-bottom:6px">'
+                        + escapeHtml(d.summary || '今天暂无记录') + '</div>');
+                    const tags = [
+                        ['把关高危操作', c.hitl],
+                        ['跨端任务', c.lease],
+                        ['避让画面', c.privacy],
+                        ['主动关怀', c.care]
+                    ].filter(x => x[1]).map(x => x[0] + ' ' + x[1] + ' 次');
+                    if (tags.length) {
+                        rows.push('<div class="dp-sub">' + tags.join(' · ') + '</div>');
+                    }
+                    const items = d.items || [];
+                    if (!items.length) {
+                        rows.push('<div class="dp-sub" style="margin-top:6px">今天还没有需要你操心的记录。</div>');
+                    }
+                    items.slice().reverse().forEach(function (it) {
+                        const hhmm = String(it.ts || '').slice(11, 16);
+                        rows.push('<div class="dp-row">'
+                            + '<span class="dp-sub" style="margin-right:6px">' + escapeHtml(hhmm) + '</span>'
+                            + escapeHtml(it.text || '') + '</div>');
+                    });
+                    const notes = (d.proactive || {}).sense_notes || [];
+                    if (notes.length) {
+                        rows.push('<div class="dp-sub" style="margin:8px 0 2px;font-weight:600">它察觉到的（只记结论，不记画面）</div>');
+                        notes.slice(0, 8).forEach(function (n) {
+                            const txt = (typeof n === 'string') ? n
+                                : (n.note || n.text || n.reason || '');
+                            if (txt) { rows.push('<div class="dp-row">· ' + escapeHtml(String(txt)) + '</div>'); }
+                        });
+                    }
+                    showPopover('今天小橘做了什么', rows.join(''));
+                })
+                .catch(() => showToast('履职记录获取失败'));
+        }
+        var _dockDuty = document.getElementById('dock-duty');
+        if (_dockDuty) { _dockDuty.addEventListener('click', function () { fetchDutyToday(); }); }
         // 插件行点击（事件委托绑 popover，重渲染不丢监听；2026-10-29 二次
         // 拍板：不直发——触发词填入输入框+聚焦，用户可编辑后回车/点发送；
         // doc_ingest 无指令语义=转发 ＋ 菜单 upload 项弹文件选择）。

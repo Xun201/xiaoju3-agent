@@ -3289,6 +3289,105 @@ def api_roaming_state():
     return jsonify({"code": 200, "data": out})
 
 
+# ==================== 批174 · 今日履职（一屏感知，主线一） ====================
+# 数据源全部为既有组件的只读投影，不新增底层机制：
+#   ① HITL 熔断 / 租约派发 → _dev/agent_events.jsonl（hitl_token/lease_manager
+#      的 _log_event 统一 sink，只取当天日期行）；
+#   ② 隐私察觉（S2 脱敏结论，无窗口名——批135 红线）/ 主动关怀 → proactive.db
+#      （proactive_log 当天 decision + sense_notes）。
+# 异常一律降级为空段，绝不阻塞页面。
+
+
+def _duty_items_from_events(lines, today):
+    """agent_events.jsonl 当天行 → 人话履职条目（纯函数，测试锚用）。
+
+    只挑「老板能感知」的事件：HITL 熔断确认、租约认领/派发裁决。
+    其余（bug_fix/decision 等开发自用类）不进履职屏。"""
+    import json as _json
+    items = []
+    for raw in lines:
+        try:
+            ev = _json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        ts = str(ev.get("timestamp") or "")
+        if not ts.startswith(today):
+            continue
+        cat = str(ev.get("category") or "")
+        action = str(ev.get("action") or "")
+        result = str(ev.get("result") or "")
+        if cat == "hitl":
+            text = ("熔断确认：高危操作经你批准才执行" if result.startswith(
+                ("ok", "pass", "confirm")) else "熔断票据被拒（fail-closed）")
+            items.append({"ts": ts, "kind": "hitl", "text": text})
+        elif cat == "lease":
+            name = {"claim_granted": "跨端任务认领通过",
+                    "claim_rejected": "越权认领被拦下",
+                    "dispatch_rejected": "高危派发被熔断拦下",
+                    "renew_granted": "任务续期通过",
+                    "renew_rejected": "过期续期被拦下",
+                    "released": "任务归还"}.get(action)
+            if name:
+                items.append({"ts": ts, "kind": "lease", "text": name})
+    items.sort(key=lambda x: x["ts"])
+    return items
+
+
+def _duty_summary(items, proactive_block):
+    """人话汇总（纯函数）：结论一句话 + 分类计数。"""
+    counts = {"hitl": 0, "lease": 0, "privacy": 0, "care": 0}
+    for it in items:
+        counts[it["kind"]] = counts.get(it["kind"], 0) + 1
+    counts["privacy"] = int(proactive_block.get("sense_count") or 0)
+    counts["care"] = int(proactive_block.get("fire_count") or 0)
+    parts = []
+    if counts["hitl"]:
+        parts.append(f"替你把关了 {counts['hitl']} 次高危操作")
+    if counts["lease"]:
+        parts.append(f"处理了 {counts['lease']} 笔跨端任务")
+    if counts["privacy"]:
+        parts.append(f"察觉并避让了 {counts['privacy']} 次不该看的画面")
+    if counts["care"]:
+        parts.append(f"主动关怀了你 {counts['care']} 次")
+    summary = "今天小橘：" + ("；".join(parts) if parts else "安静待命，没打扰你。")
+    return {"counts": counts, "summary": summary}
+
+
+@app.route("/api/duty/today")
+def api_duty_today():
+    """今日履职一屏感知（批174 主线一）：现有数据的人话聚合，零新机制。"""
+    today = datetime.now().strftime("%Y-%m-%d")
+    items = []
+    try:
+        ev_path = os.path.join("_dev", "agent_events.jsonl")
+        if os.path.exists(ev_path):
+            with open(ev_path, encoding="utf-8", errors="ignore") as f:
+                items = _duty_items_from_events(
+                    f.read().splitlines()[-2000:], today)   # 只看尾部，防大文件
+    except Exception:
+        items = []
+    pro = {"sense_count": 0, "fire_count": 0, "sense_notes": [], "log": []}
+    try:
+        import proactive
+        proactive._connect().close()
+        con = sqlite3.connect(proactive._db_path(), timeout=3.0)
+        pro["fire_count"] = proactive._today_fire_count(con, today)
+        notes = proactive.get_sense_notes(limit=10)
+        pro["sense_notes"] = notes
+        pro["sense_count"] = len(notes)
+        pro["log"] = [{"ts": r[0], "decision": r[1], "reason": r[2]}
+                      for r in con.execute(
+                          "SELECT ts, action, decision, reason FROM"
+                          " proactive_log WHERE ts LIKE ? ORDER BY id"
+                          " DESC LIMIT 50", (today + "%",)).fetchall()]
+        con.close()
+    except Exception:
+        pass   # proactive 缺席/关引擎 → 空段降级
+    data = _duty_summary(items, pro)
+    data.update({"date": today, "items": items, "proactive": pro})
+    return jsonify({"code": 200, "data": data})
+
+
 @app.route("/api/events")
 def api_events():
     """页面级 UI 事件 SSE 长连接（#348 三期推模式）：后台任务（插件转写等）
