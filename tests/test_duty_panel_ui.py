@@ -95,5 +95,42 @@ class DutyBackendContractAnchors(unittest.TestCase):
             self.assertIn(key, summ, "_duty_summary 返回体缺 %s" % key)
 
 
+class ComposerColorAnchor(unittest.TestCase):
+    """输入区配色锚（2026-11-19 老板选 A）。
+
+    背景：输入框底色先后被纸色浮层（#fffdf9）与主题变量带偏过，老板两次问
+    「怎么颜色又变了」。定案=纯白 #ffffff（对标 DeepSeek），本锚防再漂。
+    """
+
+    def _composer_blocks(self):
+        """只取「行首就是 .composer」的规则块。
+
+        不能裸匹配 `.composer {`——深色模式规则是
+        `html[data-appearance="dark"] .composer { background:#22262e }`，
+        裸匹配会把它当成主口径（假红）。
+        """
+        html = _read("index.html")
+        return re.findall(r'(?m)^[ \t]*\.composer\s*\{[^}]*\}', html), html
+
+    def test_composer_is_pure_white(self):
+        blocks, _ = self._composer_blocks()
+        self.assertTrue(blocks, "找不到 .composer 样式块")
+        for blk in blocks:
+            if "background:" not in blk:
+                continue
+            m = re.search(r'background:\s*([^;]+);', blk)
+            val = m.group(1).strip()
+            self.assertEqual(val, "#ffffff",
+                             "输入区底色必须是纯白，实际=%s（老板定案 A）" % val)
+
+    def test_no_theme_var_or_legacy_color_leaks_into_composer(self):
+        blocks, _ = self._composer_blocks()
+        joined = "\n".join(blocks)
+        for bad in ("var(--v0-card", "var(--color-card", "#fffdf9",
+                    "#203170", "#d96f2b"):
+            self.assertNotIn(bad, joined,
+                             "输入区颜色被带偏：出现 %s（老板定案=纯白）" % bad)
+
+
 if __name__ == "__main__":
     unittest.main()
