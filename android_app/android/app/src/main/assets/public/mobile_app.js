@@ -48,32 +48,25 @@
     var drawerConnDot = $('#mDrawerConnDot');
     var drawerConnText = $('#mDrawerConnText');
 
-    /* ---------- P0 安装域钥匙（2026-11-09 老板令，隐私红线事故修复） ----------
-     * 覆盖安装不清 WebView localStorage → 旧 device_id/token/identity 全存活
-     * → 新包未扫码即自动连上旧主机。钥匙=APP_VERSION 常量（本文件唯一定义，
-     * build_apk.py --version-name 改写的就是这一处）：本构建号不在
-     * localStorage（新包首启）或与记录不符（覆盖安装/清数据）→ 清空全部
-     * xj3_* 键，强制回到扫码配对。清空后立刻回写本构建号；同一构建重开
-     * App 幂等不误清。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.1.7';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。安装域钥匙同源于本常量（2026-11-09 P0 修复） */
+    /* ---------- 构建号指纹（2026-11-19 老板令纠正，替换原「安装域钥匙」） ----------
+     * 历史：11-09 曾在此处置「版本号一变就清空全部 xj3_*」的门槛，理由是防旧身份
+     * 残留连带旧主机。副作用=每次覆盖安装都要重新扫码，老板 11-19 明确否掉：
+     * 对标微信电脑版「扫一次就一直用，升级不许再扫」。
+     * 现行口径：本函数只记录构建号，绝不触碰任何 xj3_* 凭证（device_id/token/
+     * identity/relay_url 全部跨版本保留）。要换主机或重新配对，走设置页
+     * 「扫码配对 / 重连主机」（showPairGate）或「清除本页数据并刷新」。 */
+    var APP_VERSION = '小橘3号手机端 v1.0.2.0';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
             var seen = localStorage.getItem(INSTALL_KEY) || '';
             if (seen !== APP_VERSION) {
-                var doomed = [];
-                for (var i = 0; i < localStorage.length; i++) {
-                    var k = localStorage.key(i);
-                    if (k && k.indexOf('xj3_') === 0) { doomed.push(k); }
-                }
-                for (var j = 0; j < doomed.length; j++) { localStorage.removeItem(doomed[j]); }
-                try { sessionStorage.clear(); } catch (e) { /* 忽略 */ }
                 localStorage.setItem(INSTALL_KEY, APP_VERSION);
-                /* 事故快照留痕（仅本次会话可见，供 vConsole 排查） */
-                try { window.__XJ3_INSTALL_WIPE = { from: seen || '(空)', wiped: doomed.length }; }
+                /* 仅留痕供 vConsole 排查版本切换，不做任何清理 */
+                try { window.__XJ3_INSTALL_VER = { from: seen || '(空)', to: APP_VERSION }; }
                 catch (e) { /* */ }
             }
-        } catch (e) { /* 隐私模式：清不了也比泄露强，后续逻辑按未配对走 */ }
+        } catch (e) { /* 隐私模式：忽略 */ }
     })();
 
     /* ---------- API 基址（单点；MA3 接候选切换） ----------
@@ -589,6 +582,16 @@
      * mBoot 遮罩过渡不闪白。高级层=FGS 开关（xj3_keepalive，默认关）。 */
     var bgPaused = false;
     var recoveringFromBg = false;
+    /* 2026-11-19 老板真机根治（二修）：切后台再回来会"卡很久"才连上，大退重开
+     * 反而秒连。根因=后台期间那条 WS 已被服务端/系统静默掐断，但客户端
+     * readyState 仍是 1（半开连接），旧逻辑据此判"还活着"直接返回、干等超时。
+     * 一修（v1.0.1.9）=回前台看"距上次入站帧多久"，超 8s 判死。老板真机实测
+     * 仍卡——该判据不成立：手机 ping 周期 30s（PHONE_PING_MS），8s 窗口比心跳
+     * 周期短得多，半死连接常被离开前刚收到的旧帧"救活"，于是跳过重连干等。
+     * 二修（本版）=主动探活：回前台立刻发一次 ping，RESUME_PROBE_MS 内收到任意
+     * 入站帧才算真活，零应答即强制重连。判据不依赖任何轮询周期，也不再看被动
+     * 时间戳。 */
+    var RESUME_PROBE_MS = 1500;   /* 回前台主动探活等待窗口（远小于 30s 心跳周期） */
     function pauseBackgroundTimers() {
         if (bgPaused) { return; }
         bgPaused = true;
@@ -625,31 +628,50 @@
         document.body.appendChild(b);
     }
     function resumeFromBackground() {
-        if (RELAY.on && RELAY.ws && RELAY.ws.readyState === 1 && !RELAY.degraded) {
-            /* WS 还活着（FGS 保活层生效）——只补探活+增量，不铺恢复动画 */
-            console.log('[bg] 回前台：WS 仍在线（保活层生效），直接增量刷新');
-            linkCheck();
-            return;
-        }
-        /* M2.11.2 队长令：2s 静默重连宽限——先默默重连，成功=无事发生；
-         * 宽限期过后仍断才亮温和横幅（黄条秒弹案根治）。
-         * M2.11.4：同时开 15s 快梯窗口（3s 一试）——黄条即便亮也是秒级退场。 */
-        RELAY.graceUntil = Date.now() + 2000;
-        RELAY.fastRetryUntil = Date.now() + 15000;
-        setTimeout(function () {
-            if (RELAY.on && !relayUsable() && !inGrace()) {
-                banner.hidden = false;
-                updateBannerText();
+        /* 死连接恢复分支：铺恢复动画 + 2s 宽限 + 15s 快梯 + 强制重连。 */
+        function hardRecover(staleSocket) {
+            if (staleSocket) {
+                console.log('[bg] 回前台：WS 显示在线但探活无应答（半开连接），强制重连');
             }
-        }, 2200);
-        recoveringFromBg = true;
-        showBootLoader('正在恢复连接…');
-        if (RELAY.on && (!RELAY.ws || RELAY.ws.readyState !== 1)
-            && !RELAY.degraded && !RELAY.protoMismatch) {
-            relayConnect();
+            /* M2.11.2 队长令：2s 静默重连宽限——先默默重连，成功=无事发生；
+             * 宽限期过后仍断才亮温和横幅（黄条秒弹案根治）。
+             * M2.11.4：同时开 15s 快梯窗口（3s 一试）——黄条即便亮也是秒级退场。 */
+            RELAY.graceUntil = Date.now() + 2000;
+            RELAY.fastRetryUntil = Date.now() + 15000;
+            setTimeout(function () {
+                if (RELAY.on && !relayUsable() && !inGrace()) {
+                    banner.hidden = false;
+                    updateBannerText();
+                }
+            }, 2200);
+            recoveringFromBg = true;
+            showBootLoader('正在恢复连接…');
+            if (RELAY.on && (staleSocket || !RELAY.ws || RELAY.ws.readyState !== 1)
+                && !RELAY.degraded && !RELAY.protoMismatch) {
+                relayConnect();   /* 自带旧连接清场（onclose/onerror 解绑后 close） */
+            }
+            linkCheck();
+            setTimeout(function () { hideBootLoader(); }, 3000);   /* M2.11 队长令：3s 内连不上撤罩进主界面，后台悄悄重连 */
         }
-        linkCheck();
-        setTimeout(function () { hideBootLoader(); }, 3000);   /* M2.11 队长令：3s 内连不上撤罩进主界面，后台悄悄重连 */
+        var socketOpen = !!(RELAY.on && RELAY.ws && RELAY.ws.readyState === 1 && !RELAY.degraded);
+        if (!socketOpen) { hardRecover(false); return; }
+        /* 主动探活：发一次 ping，看 RESUME_PROBE_MS 内有没有任何入站帧。
+         * 探活期间不铺遮罩（正常路径几十毫秒就回来，铺了反而白闪）；
+         * 探活通过 → 直接增量刷新；零应答 → 交给 hardRecover 铺恢复动画重连。 */
+        var probeMark = RELAY.lastAliveAt || 0;
+        var settled = false;
+        try { wsSend({ type: 'ping', ts: Date.now() / 1000 }); }
+        catch (e) { /* 发不出去 = 连接已死，下面必然走 hardRecover */ }
+        setTimeout(function () {
+            if (settled) { return; }
+            settled = true;
+            if ((RELAY.lastAliveAt || 0) > probeMark) {
+                console.log('[bg] 回前台：探活应答正常，直接增量刷新');
+                linkCheck();
+                return;
+            }
+            hardRecover(true);
+        }, RESUME_PROBE_MS);
     }
 
     /* ==================== 6.8 配对门（netfix：22b0d12 console.js 形态回迁） ====================
@@ -1148,7 +1170,10 @@
         reconnectFails: 0,                  /* M2.11：连续重连失败计数（3 次才许弹门） */
         degradeMsg: '',                     /* M2.11：降级文案单一声源（防双横幅） */
         graceUntil: 0,                      /* M2.11.2：回前台静默重连宽限截止（2s 内断连不亮横幅不 toast） */
-        fastRetryUntil: 0                   /* M2.11.4：回前台快梯重连窗口截止（15s 内 3s 一试） */
+        fastRetryUntil: 0,                  /* M2.11.4：回前台快梯重连窗口截止（15s 内 3s 一试） */
+        /* 2026-11-19 板端中继（局域网直连，走 @raw/relay_cert_lan 那张证书）：
+         * 云端连不上时先试一次家里板子，成功就一直用；失败则回原降级路径。 */
+        lanUrl: '', onLan: false, lanTried: false
     };
     /* M2.7①（三端同批纪律，AGENTS.md 版本治理立宪）：register 帧必带
      * protocol_version；不匹配服务器回 PROTOCOL_MISMATCH 错误帧——本端显式
@@ -1162,6 +1187,8 @@
             RELAY.url = (localStorage.getItem('xj3_relay_url') || '').trim();
             RELAY.deviceId = localStorage.getItem('xj3_relay_device') || '';
             RELAY.accountId = localStorage.getItem('xj3_relay_account') || 'xiaoju';
+            /* 2026-11-19：板端中继地址（家里局域网直连）。缺省=板子固定内网地址。 */
+            RELAY.lanUrl = (localStorage.getItem('xj3_relay_lan_url') || 'wss://198.18.31.0:8443').trim();
             if (!RELAY.url) { RELAY.on = false; }
             RELAY.state = RELAY.on ? 'init' : 'off';
         } catch (e) { RELAY.on = false; RELAY.state = 'off'; }
@@ -1778,9 +1805,10 @@
                 loadHistory();
             }
         }, 2000);
-        var wsUrl = RELAY.url.replace(/\/+$/, '');
+        var wsUrl = (RELAY.onLan && RELAY.lanUrl ? RELAY.lanUrl : RELAY.url).replace(/\/+$/, '');
         if (!/\/ws$/.test(wsUrl)) { wsUrl += '/ws'; }   /* server.py 路由=/ws */
         var ws;
+        var opened = false;   /* 2026-11-19：区分"从没连上"与"连上后掉线" */
         try { ws = new WebSocket(wsUrl); }
         catch (e) {
             RELAY.lastErr = 'WebSocket 构造失败: ' + e.message;
@@ -1796,6 +1824,8 @@
         }, 3000);   /* M2.11 队长令：重连超时 3s——连不上快速进主界面后台悄悄重试 */
         ws.onopen = function () {
             clearTimeout(failTimer);
+            opened = true;
+            RELAY.lanTried = false;   /* 连上了=网络可用，下次断线允许再试板子 */
             RELAY.waveRetry = 0;
             var reg = {
                 type: 'register', account_id: RELAY.accountId,
@@ -1819,6 +1849,7 @@
             startPhonePing();   /* M2.7③：注册即起 30s 主动 ping 心跳 */
         };
         ws.onmessage = function (ev) {
+            RELAY.lastAliveAt = Date.now();   /* 任何入站帧都算活性证据（回前台判死用） */
             try { relayOnFrame(JSON.parse(ev.data)); }
             catch (e) { RELAY.lastErr = '坏帧: ' + e.message; }
         };
@@ -1827,6 +1858,16 @@
             if (RELAY.ws === ws) { RELAY.ws = null; }
             if (RELAY.on) {
                 RELAY.lastErr = RELAY.lastErr || '连接关闭';
+                /* 2026-11-19 板端优先：云端一次都没连上（多半是不在家/云不可达）→
+                 * 先试家里板子一次；试过还不行就回原降级路径，行为与旧版一致。 */
+                if (!opened && !RELAY.onLan && !RELAY.lanTried && RELAY.lanUrl) {
+                    RELAY.lanTried = true;
+                    RELAY.onLan = true;
+                    console.log('[relay] 云端不可达，改试板端中继 ' + RELAY.lanUrl);
+                    relayConnect();
+                    return;
+                }
+                if (RELAY.onLan) { RELAY.onLan = false; }   /* 板子也不通=回云端，交给降级重连 */
                 relayDegrade();
             }
         };

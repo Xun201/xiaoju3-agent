@@ -192,6 +192,59 @@ class HybridKeepAliveAnchors(unittest.TestCase):
         self.assertIn("toast('已恢复连接')", js)
         self.assertIn("historyLoaded = false", js)
 
+    def test_resume_half_open_socket_forces_reconnect(self):
+        """2026-11-19 老板真机：切后台再回来「卡很久」，大退重开反而秒连。
+
+        根因=后台期间那条 WS 已被静默掐断，但客户端 readyState 仍是 1
+        （半开连接）：旧逻辑据此判「还活着」直接 return，只能干等 90s pong
+        超时；大退重开=全新握手所以快。
+        二修口径（本锚）：一修拿「距上次入站帧多久」判活，但手机 ping 周期 30s，
+        8s 窗口比心跳周期短，半死连接会被离开前的旧帧救回 → 改为回前台主动发
+        ping + RESUME_PROBE_MS 短超时等应答，零应答即强制重连。
+        """
+        js = _read("mobile_app.js")
+        # ① 主动探活窗口常量在位，且被动时间戳判据已下线
+        self.assertIn("RESUME_PROBE_MS", js)
+        self.assertNotIn("RESUME_STALE_MS", js,
+                         "被动时间戳判据（阈值<心跳周期）回流，半死连接仍会被判活")
+        # ② 任何入站帧都刷新活性时间（探活靠它认应答）
+        self.assertIn("RELAY.lastAliveAt = Date.now()", js,
+                      "入站帧未刷新活性时间，主动探活无从判定应答")
+        # ③ 回前台必须真的发 ping，不能只读时间戳
+        i_fn = js.index("function resumeFromBackground")
+        i_probe = js.index("wsSend({ type: 'ping'", i_fn)
+        self.assertGreater(i_probe, i_fn, "回前台未主动发 ping，探活形同虚设")
+        # ④ 探活超时必须落到强制重连分支（半开连接识别 + 真重连，不是只打日志）
+        self.assertIn("半开连接", js)
+        self.assertIn("hardRecover(true)", js, "探活失败未落到强制重连")
+        i_probe_ok = js.index("(RELAY.lastAliveAt || 0) > probeMark", i_fn)
+        i_hard = js.index("hardRecover(true)", i_probe_ok)
+        self.assertLess(i_probe_ok, i_hard, "应答判定必须先于强制重连")
+        # ⑤ 正常路径不许铺遮罩（否则每次回前台都白闪）
+        i_good = js.index("探活应答正常", i_fn)
+        seg = js[i_good:i_hard]
+        self.assertNotIn("showBootLoader", seg, "探活正常路径不得铺恢复遮罩")
+
+    def test_version_upgrade_keeps_pairing_credentials(self):
+        """2026-11-19 老板令：升级装新包不许掉配对、不许重扫码。
+
+        历史坑：11-09 立过「版本号一变就清空全部 xj3_*」的安装域门槛，副作用=
+        每次覆盖安装都要重新扫码。老板明确否掉（对标微信：扫一次就一直用）。
+        本锚锁死：构建号指纹函数只记版本，绝不碰任何 xj3_* 凭证。
+        """
+        js = _read("mobile_app.js")
+        i_fn = js.index("(function installDomainGate()")
+        i_end = js.index("})();", i_fn)
+        body = js[i_fn:i_end]
+        self.assertIn("localStorage.setItem(INSTALL_KEY, APP_VERSION)", body,
+                      "构建号指纹未回写，同一构建会反复进判断分支")
+        self.assertNotIn("removeItem", body,
+                         "安装域门槛又在清键——升级后必重扫码，老板已明确禁止")
+        self.assertNotIn("localStorage.clear", body,
+                         "安装域门槛又在清库——升级后必重扫码，老板已明确禁止")
+        self.assertNotIn("sessionStorage.clear", body,
+                         "安装域门槛又在清会话——升级后必重扫码，老板已明确禁止")
+
 
 class StateMachineGentleAnchors(unittest.TestCase):
     """M2.11 温和状态机锚（打地鼠/双横幅/10 秒案，2026-11-02）。"""
