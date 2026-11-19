@@ -279,3 +279,11 @@ brain.py.bak-20261119-hsbase、xiaoju3.py.bak-20261119-hsenv。
 公网 IP），属预期，仅影响诊断用 `curl -k`。
 
 【回滚锚】docs/dev_changelog_20261119.md.bak-20261119-switchboard。
+## 批175 任务二：生产重启上产 v2.5.3.30（2026-11-19 21:42，zcode-包工头（套餐））
+- 【真实发生时间】2026-11-19 21:36-21:43；老板批「按建议执行」后执行。
+- 卸载常驻本地模型：Ollama 正规通道 keep_alive=0（deepseek-r1:1.5b + qwen2.5:1.5b，可逆），动手前实抓确认 llama-server PID 25192/32736 父进程同源、路径 D:\\Programs\\Ollama，全机 dnplayer/Ld9Box 进程 0；卸后 /api/ps 空、llama-server 进程 0，可用内存 3615→4830MB。
+- 版本递增 2.5.3.29→2.5.3.30（第四位补丁规），备份 xiaoju3.py.bak-20261119-v2530。
+- build_exe.bat 构建（首跑 bash 转义吞命令假跑，pwsh 重跑成功）；产物 xiaoju3-2.5.3.30-setup.exe 179681596 字节，SHA256 C3B623621E2FC3736D292D92AE1ACD3E01285459933C15EDD91514DE0631FC33，已交付 交付中心/安装包/电脑/正式版/。
+- 验包闸 check_pyz_bs4 PASS（PYZ 模块 6787，bs4 在）；install_gate --check 装前 FAIL（预期，旧 2.5.3.29 在跑）→ 停旧三进程 → 静默安装 /DIR=F:\\XUNandxiaoju3（exit 0）→ 装后 [PASS] 已装=2.5.3.30 全机唯一。
+- 三进程拉起（21:42:10/14/17），实抓 /api/status version=2.5.3.30；/api/duty/today HTTP 200（今日 counts 全 0，summary「今天小橘：安静待命，没打扰你」）。
+- 未验证：面板前端 DOM/人眼效果归老板点「今日履职」验收；构建 job 退出码 1 但 [OK] build done 且产物完整实抓，疑为 bat 末段返回码，已用产物+双闸实抓覆盖判定。
