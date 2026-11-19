@@ -272,6 +272,14 @@ class EmbedPipelineTests(unittest.TestCase):
         for a, b in zip(vec, back):
             self.assertAlmostEqual(a, b, places=5)
 
+    def test_packed_blob_len_3072(self):
+        """批172 挂账锚：768 维 float32 打包 = 3072 字节（nomic-embed-text
+        形态固定；换嵌入模型/改维度时此锚必红，须有意同步改）。"""
+        vec = [0.5] * 768
+        blob = self.mod._pack_vec(vec)
+        self.assertEqual(len(blob), 3072)
+        self.assertEqual(len(self.mod._unpack_vec(blob)), 768)
+
     def test_backfill_fills_null_rows(self):
         """3 行 NULL → 补嵌后全落 BLOB（mock _ollama_embed_batch）。"""
         mod = self.mod

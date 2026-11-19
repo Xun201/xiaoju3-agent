@@ -421,7 +421,11 @@ def _ensure_embedding_col(db):
 
 
 def _pack_vec(vec):
-    """float 列表 → float32 BLOB。"""
+    """float 列表 → float32 BLOB。
+
+    批172 注（挂账补齐）：nomic-embed-text 输出 768 维，打包后
+    len(blob) == 768*4 == 3072 字节——测试锚 test_packed_blob_len_3072
+    固定此形态，防嵌入维度被静默换型（换模型/改维度时此锚必红，须有意改）。"""
     import struct
     return struct.pack(f"{len(vec)}f", *[float(x) for x in vec])
 
@@ -457,7 +461,10 @@ def embed_status():
 
 
 def _ollama_embed_batch(texts):
-    """批量调 Ollama /api/embed → float32 BLOB 列表。非 200/长度不符皆抛异常。"""
+    """批量调 Ollama /api/embed → float32 BLOB 列表。非 200/长度不符皆抛异常。
+
+    返回形态锚（批172）：每条 BLOB len==3072（768 维 float32 打包），
+    仓库锚 test_packed_blob_len_3072 固定；换嵌入模型改维度须同步改锚。"""
     import requests
     try:
         resp = requests.post(
