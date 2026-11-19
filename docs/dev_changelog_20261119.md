@@ -245,3 +245,37 @@ bank，缺省 xiaoju3-project 不变）与 `XIAOJU3_HINDSIGHT_TOTAL_BANK`（总�
 
 【回滚锚】docs/dev_changelog_20261119.md.bak-20261119-yizongduofen、
 brain.py.bak-20261119-hsbase、xiaoju3.py.bak-20261119-hsenv。
+## 批172 · 云端 8443 切换板端（透明转发）完成 + 证书坑根治（deepseek包工头秘书）
+
+【真实发生时间】2026-11-19 19:50-19:56。老板在腾讯云 OrcaTerm 亲自跑
+`sudo sh /tmp/switch_oneclick.sh`，四步全过并打印 `SWITCH_OK`。
+
+【切换后立刻出的坑（已修）】电脑端连不上，日志刷屏：
+`ClientConnectorCertificateError ... CERTIFICATE_VERIFY_FAILED: self-signed certificate`。
+根因：脚本把 TLS 终结搬到了板端，但板端中继启动参数是
+`--cert /app/certs/relay_cert_lan.pem`——出示的是**另一张局域网自签证书**
+（CN=xiaoju3-relay，指纹 SHA256 `74:E7:7F:5E…`），而电脑端只信任云那张
+（CN=198.18.6.73，SHA256 `FD:1A:B7:69…`）。板端其实**本来就有**这张受信任的
+`relay_cert.pem`（与云端同一张，指纹一致、私钥配对，已用 modulus 实抓比对）。
+
+【修法（可逆，已做）】板上 `cp -a` 备份 → 把 `relay_cert_lan.pem/key_lan.pem`
+换成受信任那张 `relay_cert.pem/relay_key.pem` 的内容（不动容器启动参数）→
+`docker restart xj3-relay`。电脑端下一轮重试即连上。
+
+【实抓验收】
+- 板端 `https://198.18.31.0:8443/health` → `{"ok":true,"service":"rs1-relay","accounts":1,"devices":1}`
+- 云端 `https://198.18.6.73:8443/health` → 同上（云只做透明转发，TLS 在板端终结）
+- 板端 `docker logs xj3-relay` → 每 5s `心跳PING -> PC/PC-XIAOJU`、`PONG rtt≈64ms`
+- 指纹争议澄清：workBoddy 报的 `BC:05:4B:C4…` 与秘书报的 `FD:1A:B7:69…`
+  **是同一张证书**——他取 SHA1、我取 SHA256（两种指纹均已实抓打印）。
+
+【回滚点】
+- 板上证书：`/home/orangepi/xj3-relay/certs/relay_cert_lan.pem.bak-20261119orangerestore`
+  （及 `relay_key_lan.pem.bak-…`）→ 拷回 + `docker restart xj3-relay`。
+- 云端：`sudo sh /tmp/rollback_relay.sh` 退回旧中继。
+
+【未验证/局限】手机端 v1.0.1.8 真机未验（须老板手机在外网实测一条消息）；
+板端局域网直连 `https://198.18.31.0:8443` 现在浏览器会报证书不认（证书 SAN 只含
+公网 IP），属预期，仅影响诊断用 `curl -k`。
+
+【回滚锚】docs/dev_changelog_20261119.md.bak-20261119-switchboard。
