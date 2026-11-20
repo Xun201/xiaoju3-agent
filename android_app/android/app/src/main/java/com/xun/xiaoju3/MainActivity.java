@@ -17,6 +17,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(KeepAlivePlugin.class);
         // 批117：HITL 签名能力插件（Keystore 探测+Ed25519 签名+AES-GCM 降级存储）
         registerPlugin(HitlKeystorePlugin.class);
+        // 批184：接管态悬浮窗（亮边框 + 状态条 + 停手），只做显示、不碰任何 App
+        registerPlugin(TakeoverOverlayPlugin.class);
         super.onCreate(savedInstanceState);
         // 启动即请求运行时权限：相机（扫码配对）+ 麦克风（移动端语音转写，
         // WebView getUserMedia 需宿主持有授权后 onPermissionRequest 才会被放行）

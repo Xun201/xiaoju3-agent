@@ -51,6 +51,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- 2026-11-02 前台服务保活（Android 14 合规三件+WakeLock） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 2026-11-20 接管态悬浮窗（豆包式亮边框 + 状态条）：需用户手动授予 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
