@@ -2063,8 +2063,9 @@ html body .stat-item .stat-label { font-size: 12px; letter-spacing: .02em; }
     
 /* 天气描述：从撑满整行的软胶囊收成行内小标签（截图观感：像一根灰条） */
 html body #weather-desc {
-    display: inline-flex; width: auto; align-items: center;
-    padding: 3px 10px; border-radius: 999px; font-size: 12px;
+    display: inline-flex !important; width: auto !important;
+    align-items: center; padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; max-width: max-content;
 }
     </style>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon_32.png?v=2">
