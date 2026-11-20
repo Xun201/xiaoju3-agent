@@ -3429,13 +3429,18 @@ def _memory_sync_payload(last_line, source_total, target_total):
 
 
 def _hindsight_bank_total(base, bank):
-    """Hindsight list 接口只读拉某库条数；失败返回 None（不抛）。"""
+    """Hindsight list 接口只读拉某库条数；失败返回 None（不抛）。
+
+    注：本模块没有模块级 import json（历史原因），这里必须局部导入，
+    否则 NameError 被 except 吞掉、条数恒为 None（2026-11-20 实抓修）。
+    """
     try:
+        import json as _json
         import urllib.request
         url = base.rstrip("/") + "/v1/default/banks/" + bank + \
             "/memories/list?limit=1"
         with urllib.request.urlopen(url, timeout=3.0) as r:
-            j = json.loads(r.read().decode("utf-8", "ignore"))
+            j = _json.loads(r.read().decode("utf-8", "ignore"))
         return int(j.get("total") or 0)
     except Exception:
         return None
@@ -3478,6 +3483,23 @@ def api_memory_sync_status():
             last.get("source") or "xiaoju3-project"))
         tgt_total = _hindsight_bank_total(last["base"], str(last["target"]))
     data = _memory_sync_payload(last_line, src_total, tgt_total)
+    # 兜底：Hindsight 拉不到实时条数时，用台账自己记下的历史数字，
+    # 免得卡片显示「0 条」误导老板（2026-11-20 修）。
+    if isinstance(last, dict):
+        if data.get("source_total") is None and last.get("source_total") is not None:
+            try:
+                data["source_total"] = int(last["source_total"])
+            except (TypeError, ValueError):
+                pass
+        if data.get("target_total") is None:
+            fallback = last.get("target_after")
+            if fallback is None:
+                fallback = last.get("target_before")
+            try:
+                if fallback is not None:
+                    data["target_total"] = int(fallback)
+            except (TypeError, ValueError):
+                pass
     return jsonify({"code": 200, "data": data})
 
 

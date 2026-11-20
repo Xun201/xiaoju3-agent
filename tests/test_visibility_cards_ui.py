@@ -23,6 +23,11 @@ def _read_console():
         return f.read()
 
 
+def _read_backend():
+    with open(os.path.join(PROJECT_ROOT, "xiaoju3_dashboard.py"), encoding="utf-8") as f:
+        return f.read()
+
+
 class VisibilityCardsUIAnchors(unittest.TestCase):
     """两张卡的入口 / 数据源 / 作用域 / 人话四重锚。"""
 
@@ -74,6 +79,34 @@ class VisibilityCardsUIAnchors(unittest.TestCase):
         # 禁 Emoji 凑图标，禁术语堆砌
         for emoji in ("🕐", "📊", "🧠", "💾"):
             self.assertNotIn(emoji, body + body2, "渲染函数禁用 Emoji：%s" % emoji)
+
+
+class MemorySyncTotalAnchors(unittest.TestCase):
+    """条数取值锚（2026-11-20 实测事故）：卡片曾显示「本机 0 条 · 总库 0 条」。
+
+    根因：`_hindsight_bank_total` 用了模块级 json，而本模块从未 import json，
+    NameError 被 except 吞掉 → 恒返回 None。两条锚锁死：
+      ① 函数体内必须局部 import json（防有人把局部导入删了）；
+      ② 路由必须有台账兜底数字（防 Hindsight 抽风时卡片显示 0 条）。
+    """
+
+    def test_hindsight_total_imports_json_locally(self):
+        src = _read_backend()
+        i = src.index("def _hindsight_bank_total(")
+        body = src[i:i + 900]
+        self.assertIn("import json", body,
+                      "_hindsight_bank_total 必须局部 import json（模块级没有 json）")
+        self.assertNotIn("j = json.loads", body,
+                         "不得直接调用模块级 json（会 NameError 被吞）")
+
+    def test_route_falls_back_to_ledger_numbers(self):
+        src = _read_backend()
+        i = src.index("def api_memory_sync_status(")
+        body = src[i:i + 2200]
+        self.assertIn("source_total", body)
+        self.assertIn("target_after", body,
+                      "缺台账兜底：Hindsight 取不到时要用台账里的历史条数")
+        self.assertIn("data[\"source_total\"]", body)
 
 
 if __name__ == "__main__":
