@@ -1949,6 +1949,96 @@
         #appearance-toggle .xj3-icon-sun { display: none; }
         html[data-appearance="dark"] #appearance-toggle .xj3-icon-moon { display: none; }
         html[data-appearance="dark"] #appearance-toggle .xj3-icon-sun { display: block; }
+    /* ==================== 控制台视觉层 v2（2026-11-20 老板授权全权重做） ====================
+   参考成熟产品（DeepSeek / ChatGPT）的阅读型对话布局，只学行为不抄代码：
+   ① 对话走居中阅读栏（不再左贴边），行距放宽到 1.78；
+   ② AI 消息去卡片、去阴影，直接铺在阅读栏上（重内容才需要框，普通回答不需要）；
+   ③ 用户消息右侧胶囊气泡、下角小圆角（指向下一句）；
+   ④ 输入区圆角胶囊 + 聚焦主色描边，键盘操作有明确反馈；
+   ⑤ 待办条目单行省略 + 元信息不换行，治现在挤成一坨的问题。
+   原则：只追加覆盖、不动任何 id/结构；颜色一律走主题令牌（深色自动反转，禁写死浅色）。 */
+
+html body .chat-history {
+    padding: 22px max(20px, calc((100% - 780px) / 2)) 28px;
+    gap: 16px;
+}
+
+html body .message { max-width: 100%; }
+
+/* ② AI 消息：去气泡 */
+html body .message.bot-message {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 2px 0;
+    max-width: min(780px, 100%);
+    color: var(--color-text);
+    font-size: 15px;
+    line-height: 1.78;
+}
+html body .message.bot-message .bubble-content {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    color: inherit;
+    font-weight: 400;
+}
+
+/* ③ 用户消息：右侧胶囊 */
+html body .message.user-message {
+    border-radius: 18px 18px 4px 18px;
+    padding: 10px 16px;
+    max-width: min(620px, 78%);
+    box-shadow: none;
+    font-size: 15px;
+    line-height: 1.6;
+}
+
+/* ④ 输入区：圆角 + 聚焦反馈（底色不动，老板定的纯白口径保留） */
+html body .composer {
+    border-radius: 22px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+html body .composer:focus-within {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+html body .composer-row { gap: 8px; }
+html body .composer input[type="text"] { font-size: 14.5px; }
+html body .chat-input-area {
+    padding-left: max(16px, calc((100% - 780px) / 2));
+    padding-right: max(16px, calc((100% - 780px) / 2));
+}
+
+/* ⑤ 待办条目：单行省略，元信息右对齐不换行 */
+html body .todos-list .todo-item {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 4px 6px;
+}
+html body .todos-list .todo-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    word-break: normal;
+    overflow-wrap: normal;
+}
+html body .todos-list .todo-pills,
+html body .todos-list .todo-time {
+    flex: none;
+    white-space: nowrap;
+}
+
+    
+/* 待办行：除正文外一切元信息（复选框/状态/时间/优先级）一律不换行不压缩 */
+html body .todos-list .todo-item > *:not(.todo-text) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+html body .todos-list .todo-item > .todo-text { flex: 1 1 auto; }
     </style>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon_32.png?v=2">
     <link rel="apple-touch-icon" sizes="192x192" href="/favicon_192.png?v=2">
