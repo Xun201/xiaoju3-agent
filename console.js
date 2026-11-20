@@ -8547,10 +8547,10 @@ _smartScroll();
                 const d = res.data || {};
                 const c = d.counts || {};
                 const wrap = document.createElement('div');
-                wrap.style.cssText = 'background:var(--v0-card,#fff);border:1px solid var(--v0-n200);'
+                wrap.style.cssText = 'background:var(--v0-n50,#fff);border:1px solid var(--v0-n200,#e5e5e5);'
                     + 'border-radius:14px;padding:14px 16px;max-width:768px;';
                 const lead = document.createElement('div');
-                lead.style.cssText = 'font-size:15px;font-weight:600;color:var(--v0-n900);margin-bottom:6px;';
+                lead.style.cssText = 'font-size:15px;font-weight:600;color:var(--v0-n900,#171717);margin-bottom:6px;';
                 lead.textContent = d.summary || '今天暂无记录';
                 wrap.appendChild(lead);
                 const tags = [
@@ -8559,20 +8559,20 @@ _smartScroll();
                 ].filter(x => x[1]).map(x => x[0] + ' ' + x[1] + ' 次');
                 if (tags.length) {
                     const t = document.createElement('div');
-                    t.style.cssText = 'font-size:12px;color:var(--v0-n500);margin-bottom:10px;';
+                    t.style.cssText = 'font-size:12px;color:var(--v0-n400,#a3a3a3);margin-bottom:10px;';
                     t.textContent = tags.join(' · ');
                     wrap.appendChild(t);
                 }
                 const items = d.items || [];
                 if (!items.length) {
                     const e = document.createElement('div');
-                    e.style.cssText = 'font-size:13px;color:var(--v0-n500);';
+                    e.style.cssText = 'font-size:13px;color:var(--v0-n400,#a3a3a3);';
                     e.textContent = '今天还没有需要你操心的记录。';
                     wrap.appendChild(e);
                 }
                 items.slice().reverse().forEach(function (it) {
                     const row = document.createElement('div');
-                    row.style.cssText = 'font-size:13px;color:var(--v0-n800);padding:3px 0;';
+                    row.style.cssText = 'font-size:13px;color:var(--v0-n900,#171717);padding:3px 0;';
                     row.textContent = String(it.ts || '').slice(11, 16) + '　' + (it.text || '');
                     wrap.appendChild(row);
                 });
@@ -8591,7 +8591,7 @@ _smartScroll();
             .then(function (j) {
                 var d = (j && j.data) || j || {};
                 var wrap = document.createElement('div');
-                wrap.style.cssText = 'background:var(--v0-card,#fff);border:1px solid var(--v0-n200);'
+                wrap.style.cssText = 'background:var(--v0-n50,#fff);border:1px solid var(--v0-n200,#e5e5e5);'
                     + 'border-radius:14px;padding:14px 16px;max-width:768px;';
                 function line(txt, css) {
                     var el = document.createElement('div');
@@ -8601,26 +8601,26 @@ _smartScroll();
                 }
                 if (!d.ok) {
                     line(d.reason || '还没学到你的作息，样本不够。',
-                        'font-size:13px;color:var(--v0-n700);');
+                        'font-size:13px;color:var(--v0-n500,#737373);');
                     box.textContent = '';
                     box.appendChild(wrap);
                     return;
                 }
                 var q = d.quiet_hours || [];
                 var a = d.active_hours || [];
-                line('学过 ' + (d.days || 0) + ' 天的作息', 'font-size:15px;font-weight:600;color:var(--v0-n900);margin-bottom:6px;');
+                line('学过 ' + (d.days || 0) + ' 天的作息', 'font-size:15px;font-weight:600;color:var(--v0-n900,#171717);margin-bottom:6px;');
                 if (q.length) {
                     line('静默时段 ' + q.join('、') + ' 点——这两段它不打扰你',
-                        'font-size:13px;color:var(--v0-n800);padding:2px 0;');
+                        'font-size:13px;color:var(--v0-n900,#171717);padding:2px 0;');
                 }
                 if (a.length) {
                     line('活跃时段 ' + a.join('、') + ' 点',
-                        'font-size:13px;color:var(--v0-n700);padding:2px 0;');
+                        'font-size:13px;color:var(--v0-n500,#737373);padding:2px 0;');
                 }
                 var now = d.now || {};
                 line(now.allow ? '此刻可以找你说话' : '此刻安静着，不打扰',
-                    'font-size:12px;color:var(--v0-n500);margin-top:8px;');
-                if (now.reason) { line(now.reason, 'font-size:12px;color:var(--v0-n500);'); }
+                    'font-size:12px;color:var(--v0-n400,#a3a3a3);margin-top:8px;');
+                if (now.reason) { line(now.reason, 'font-size:12px;color:var(--v0-n400,#a3a3a3);'); }
                 box.textContent = '';
                 box.appendChild(wrap);
             })
@@ -8636,7 +8636,7 @@ _smartScroll();
             .then(function (j) {
                 var d = (j && j.data) || j || {};
                 var wrap = document.createElement('div');
-                wrap.style.cssText = 'background:var(--v0-card,#fff);border:1px solid var(--v0-n200);'
+                wrap.style.cssText = 'background:var(--v0-n50,#fff);border:1px solid var(--v0-n200,#e5e5e5);'
                     + 'border-radius:14px;padding:14px 16px;max-width:768px;';
                 function line(txt, css) {
                     var el = document.createElement('div');
@@ -8646,21 +8646,21 @@ _smartScroll();
                 }
                 if (!d.ok) {
                     line(d.reason || '还没跑过备份，台账是空的。',
-                        'font-size:13px;color:var(--v0-n700);');
+                        'font-size:13px;color:var(--v0-n500,#737373);');
                     box.textContent = '';
                     box.appendChild(wrap);
                     return;
                 }
                 var last = d.last || {};
                 line('上次备份：' + String(last.ts || '').replace('T', ' ').slice(0, 16),
-                    'font-size:15px;font-weight:600;color:var(--v0-n900);margin-bottom:6px;');
+                    'font-size:15px;font-weight:600;color:var(--v0-n900,#171717);margin-bottom:6px;');
                 line('从 ' + (last.source || '本机库') + ' 往 ' + (last.target || '总库')
                     + '，这次写进去 ' + (last.written || 0) + ' 条',
-                    'font-size:13px;color:var(--v0-n800);padding:2px 0;');
+                    'font-size:13px;color:var(--v0-n900,#171717);padding:2px 0;');
                 line('本机 ' + (d.source_total || 0) + ' 条 · 总库 ' + (d.target_total || 0) + ' 条',
-                    'font-size:12px;color:var(--v0-n500);margin-top:6px;');
+                    'font-size:12px;color:var(--v0-n400,#a3a3a3);margin-top:6px;');
                 line('只读台账，界面不会触发写入。',
-                    'font-size:12px;color:var(--v0-n500);');
+                    'font-size:12px;color:var(--v0-n400,#a3a3a3);');
                 box.textContent = '';
                 box.appendChild(wrap);
             })

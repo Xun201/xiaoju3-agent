@@ -402,11 +402,14 @@
         /* 待办卡片（2026-10-04 待办提取）：pending 可点击标完成，done 灰显划线 */
         /* 紧急修复（2026-10-22）：内层独立滚动保留，上限改视口自适应
            （180px 写死在长列表+卡片化布局下顶底互挤）；同款细腻滚动条 */
-        .todos-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 32vh; overflow-y: auto; scrollbar-width: thin; }
+        .todos-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 32vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--v0-n300) transparent; }
+        /* 2026-11-20 老板截图修：深色下滚动条曾是浅色实心条，压在待办文字上。
+           改用主题令牌 + 透明轨道；Chromium 走 scrollbar-color，WebKit 走伪元素。 */
         .todos-list::-webkit-scrollbar { width: 6px; }
         .todos-list::-webkit-scrollbar-track { background: transparent; }
-        .todos-list::-webkit-scrollbar-thumb { background: rgba(31, 41, 55, 0.15); border-radius: 3px; }
-        .todos-list::-webkit-scrollbar-thumb:hover { background: rgba(31, 41, 55, 0.25); }
+        .todos-list::-webkit-scrollbar-thumb { background: var(--v0-n300); border-radius: 3px; }
+        .todos-list::-webkit-scrollbar-thumb:hover { background: var(--v0-n400); }
+        .todos-list::-webkit-scrollbar-corner { background: transparent; }
         /* 尾巴 1：复选框条目——完成态保留显示（划线灰显），取消钩即恢复；
            尾巴 C：P0/P1/P2 pill（active 高亮主色） */
         .todo-item { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.5; padding: 3px 4px; border-radius: 6px; }   /* 打平批：flex-start→center（时间/徽标吊顶=高低不平根因） */
@@ -1232,12 +1235,15 @@
         :root {
             --v0-n900: #171717;
             --v0-n950: #0a0a0a;
+            --v0-n800: #404040;
+            --v0-n700: #525252;
             --v0-n500: #737373;
             --v0-n400: #a3a3a3;
             --v0-n300: #d4d4d4;
             --v0-n200: #e5e5e5;
             --v0-n100: #f5f5f5;
             --v0-n50: #fafafa;
+            --v0-card: #ffffff;      /* 卡片底（=n50，补 2026-11-20：曾缺此令牌导致深色下白卡） */
             --v0-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
         }
         body {
@@ -1884,12 +1890,15 @@
         html[data-appearance="dark"] {
             --v0-n950: #0b0d10;
             --v0-n900: #e6e9ef;      /* v0 的「墨色」在深色下反转为浅灰白 */
+            --v0-n800: #cfd6e2;
+            --v0-n700: #b6c0d0;
             --v0-n500: #9aa7bd;
             --v0-n400: #6b7688;
             --v0-n300: #3a4150;
             --v0-n200: #2f3540;
             --v0-n100: #262b34;
             --v0-n50: #22262e;
+            --v0-card: #22262e;      /* 深色卡片底（2026-11-20 补：曾缺此令牌→刺眼白卡） */
             --v0-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
         }
         html[data-appearance="dark"] body { background: #16181d; color: #e6e9ef; }

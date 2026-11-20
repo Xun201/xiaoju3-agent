@@ -28,6 +28,11 @@ def _read_backend():
         return f.read()
 
 
+def _read_index():
+    with open(os.path.join(PROJECT_ROOT, "index.html"), encoding="utf-8") as f:
+        return f.read()
+
+
 class VisibilityCardsUIAnchors(unittest.TestCase):
     """两张卡的入口 / 数据源 / 作用域 / 人话四重锚。"""
 
@@ -107,6 +112,38 @@ class MemorySyncTotalAnchors(unittest.TestCase):
         self.assertIn("target_after", body,
                       "缺台账兜底：Hindsight 取不到时要用台账里的历史条数")
         self.assertIn("data[\"source_total\"]", body)
+
+
+class DarkThemeTokenAnchors(unittest.TestCase):
+    """深色主题令牌锚（2026-11-20 老板截图：深色下蹦出白卡 + 浅色滚动条压字）。
+
+    判据只有一条：console.js 里用到的每个 var(--v0-*) 都必须在 index.html 定义过，
+    且深色块要单独给一遍——v0 换肤层的令牌是浅色写死的，深色不覆盖就是白卡。
+    """
+
+    def test_every_v0_token_used_is_defined(self):
+        js = _read_console()
+        html = _read_index()
+        used = set(re.findall(r"var\((--v0-[a-z0-9]+)", js))
+        self.assertTrue(used, "console.js 里应至少用到 v0 令牌")
+        missing = sorted(t for t in used if ("%s:" % t) not in html)
+        self.assertEqual(missing, [], "console.js 用了未定义的令牌：%s" % missing)
+
+    def test_dark_block_defines_card_token(self):
+        html = _read_index()
+        i = html.index('html[data-appearance="dark"] {')
+        block = html[i:i + 900]
+        self.assertIn("--v0-card:", block, "深色块缺 --v0-card → 深色下出白卡")
+        self.assertIn("--v0-n800:", block)
+        self.assertIn("--v0-n700:", block)
+
+    def test_todo_scrollbar_uses_theme_token(self):
+        html = _read_index()
+        i = html.index(".todos-list::-webkit-scrollbar-thumb")
+        line = html[i:i + 160]
+        self.assertIn("var(--v0-", line, "滚动条必须用主题令牌，不能用写死浅色")
+        self.assertNotIn("rgba(31, 41, 55", line,
+                         "写死深灰 rgba 在深色下会渲染成浅条压字")
 
 
 if __name__ == "__main__":
