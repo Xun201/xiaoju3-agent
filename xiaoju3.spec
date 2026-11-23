@@ -50,7 +50,7 @@ a = Analysis(
 pathex=[],
 binaries=pw_binaries + ytdlp_binaries,
 datas=[
-    ('assets', 'assets'),              # 桌宠素材（pet/normal_half|full）+ ASSETS.md
+    ('assets', 'assets'),              # 桌宠素材（pet/normal_half|full）；内部素材清单已移到 docs/，不随包
     # OCR 预热双件（v2.3.0 发版批）：launcher 冻结态 importlib 挂载（不进
     # PYZ——data 落 _MEIPASS，spec_from_file_location 直读）
     ('_dev/ocr_warmup.py', '_dev'),
@@ -85,6 +85,9 @@ datas=[
         #    兜底（ctypes 系统库零收录负担），图标 assets/xiaoju3.ico 已在 datas）──
         'tray_icon',
         'pystray',
+        # ── 退出原因埋点（2026-11-22）：launcher 各退出路径在函数体内
+        #    import exit_trace，显式声明防静态分析漏收（漏收=冻结态静默失效）──
+        'exit_trace',
         # ── 批145 自动更新器（dashboard 函数内懒 import updater；显式双保险
         #    防 onedir 静态分析漏收）+ nacl（updater ed25519 验签依赖）──
         'updater',

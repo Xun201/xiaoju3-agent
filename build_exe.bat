@@ -89,6 +89,13 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo [3.6/5] package hygiene gate (2026-11-23): internal docs / secrets / red-line copy must not ship.
+%PY% check_package_clean.py dist\xiaoju3
+if errorlevel 1 (
+    endlocal
+    exit /b 1
+)
+
 echo [4/5] exe 浜х墿鎶ュ憡 + fingerprint.sha256 瀛樻牴锛?026-11-04 boss order锛?..
 %PY% gen_fingerprint.py dist\xiaoju3 -o dist\fingerprint.sha256
 if errorlevel 1 (
