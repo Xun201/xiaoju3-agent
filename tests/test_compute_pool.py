@@ -356,3 +356,147 @@ class BraceBlobTests(unittest.TestCase):
         self.assertGreaterEqual(len(ideas), 5)
         for it in ideas:
             self.assertIn("宠物", it)
+
+
+class BrainstormV2QualityTests(unittest.TestCase):
+    """批181 脑暴质量改造：多视角分桶、语义筛、近重复去除、提示词反面示例。
+
+    老板令（2026-11-22）：质量优先，慢无所谓——分桶后每轮可能要跑几分钟。
+    """
+
+    _FIVE_RELEVANT = ('["智能插座省电", "LED 灯调光", "空调调温省电", '
+                      '"待机断电", "光伏发电照明"]')
+
+    def test_default_persona_is_single_call(self):
+        """未设 BRAINSTORM_PERSONAS 时必须仍只发一次（向后兼容离线/导出）。"""
+        calls = []
+
+        def post(url, payload, timeout):
+            calls.append(payload)
+            return {"message": {"content": self._FIVE_RELEVANT}}
+
+        brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(len(calls), 1)
+
+    def test_multi_persona_one_call_each_and_distinct_systems(self):
+        """personas=4 → 四个视角各发一次，且系统提示各不相同（防假分桶）。"""
+        calls = []
+
+        def post(url, payload, timeout):
+            calls.append(payload)
+            return {"message": {"content": self._FIVE_RELEVANT}}
+
+        brainstorm.generate("让家里更省电", post=post, personas=4)
+        self.assertEqual(len(calls), 4)
+        systems = {c["messages"][0]["content"] for c in calls}
+        self.assertEqual(len(systems), 4)
+
+    def test_prompt_bans_commons_and_requires_mechanism(self):
+        """提示词必须点名反面示例，并要求写触发条件与机制。"""
+        p = brainstorm._user_prompt("让家里更省电")
+        self.assertIn("禁止出现", p)
+        self.assertIn("触发", p)
+        self.assertIn("机制", p)
+        self.assertIn("节能电器", p)
+
+    def test_semantic_filter_drops_offtopic_keeps_related(self):
+        topic_vec = [1.0, 0.0, 0.0, 0.0]
+        ideas = ["同题点子", "正交跑题"]
+        vecs = [[0.9, 0.1, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]
+        kept, kept_vecs = brainstorm._semantic_keep(topic_vec, ideas, vecs)
+        self.assertIn("同题点子", kept)
+        self.assertNotIn("正交跑题", kept)
+        self.assertEqual(len(kept), len(kept_vecs))
+
+    def test_near_duplicate_removed(self):
+        ideas = ["冰箱门开太久就提醒并降频", "冰箱门开太久就提醒并降频改",
+                 "热水器按需加热"]
+        vecs = [[1.0, 0.0, 0.0], [0.999, 0.001, 0.0], [0.0, 1.0, 0.0]]
+        kept, _ = brainstorm._dedupe_near(ideas, vecs)
+        self.assertEqual(len(kept), 2)
+        self.assertIn("热水器按需加热", kept)
+
+    def test_embed_url_normalizes_chat_suffix(self):
+        self.assertEqual(
+            brainstorm._embed_url("http://198.18.31.0:11434/api/chat"),
+            "http://198.18.31.0:11434/api/embed")
+        self.assertEqual(brainstorm._embed_url("http://127.0.0.1:11434"),
+                         "http://127.0.0.1:11434/api/embed")
+
+    def test_embed_failure_falls_back_to_keyword_filter(self):
+        """向量服务不可用时不许抛错、不许编造：退回关键词筛。"""
+        def post(url, payload, timeout):
+            return {"message": {"content":
+                    '["智能插座自动断电", "永动机飞行汽车"]'}}
+
+        def bad_embed(texts):
+            return None
+
+        ideas = brainstorm.generate("让家里更省电", post=post,
+                                    embed=bad_embed, personas=2)
+        self.assertIn("智能插座自动断电", ideas)
+        self.assertNotIn("永动机飞行汽车", ideas)
+
+    def test_diverse_pick_prefers_relevance_then_spreads(self):
+        ideas = ["甲", "乙", "丙"]
+        vecs = [[1.0, 0.0], [0.99, 0.01], [0.0, 1.0]]
+        picked = brainstorm._diverse_pick(ideas, vecs, 2, [1.0, 0.0])
+        self.assertEqual(len(picked), 2)
+        self.assertEqual(picked[0], "甲")
+        spread = brainstorm._diverse_pick(ideas, vecs, 2, None)
+        self.assertIn("丙", spread)
+
+    def test_default_timeout_covers_slow_multi_persona_round(self):
+        """批182 锚：4 视角在板端 3b 实测 422s，默认超时必须大于它，否则必被掐断。"""
+        import inspect
+
+        default = inspect.signature(
+            brainstorm.generate).parameters["timeout"].default
+        self.assertGreater(default, 422)
+
+    def test_refine_pass_adds_critique_and_rewrite_calls(self):
+        """BRAINSTORM_REFINE=1：挑刺 + 重写各一次，产出取改写版。"""
+        calls = []
+
+        def post(url, payload, timeout):
+            calls.append(payload["messages"][0]["content"])
+            if len(calls) == 1:
+                return {"message": {"content": self._FIVE_RELEVANT}}
+            if len(calls) == 2:
+                return {"message": {"content": "第1条因果不成立"}}
+            return {"message": {"content":
+                    '["智能插座自动断电，待机功耗降到0.5瓦", '
+                    '"空调按室内人数调风速，省压机启停损耗", '
+                    '"热水器只在洗澡前40分钟加热"]'}}
+
+        with mock.patch.dict(os.environ, {"BRAINSTORM_REFINE": "1"}):
+            ideas = brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("热水器只在洗澡前40分钟加热", ideas)
+
+    def test_refine_failure_keeps_original_ideas(self):
+        """挑刺那一步炸了：必须原样返回原点子，绝不丢条、绝不抛异常。"""
+        state = {"n": 0}
+
+        def post(url, payload, timeout):
+            state["n"] += 1
+            if state["n"] >= 2:
+                raise RuntimeError("board down")
+            return {"message": {"content": self._FIVE_RELEVANT}}
+
+        with mock.patch.dict(os.environ, {"BRAINSTORM_REFINE": "1"}):
+            ideas = brainstorm.generate("让家里更省电", post=post)
+        self.assertGreaterEqual(len(ideas), 5)
+
+    def test_refine_off_by_default(self):
+        """默认不开挑刺：只发一轮，不许多花板子算力。"""
+        calls = []
+
+        def post(url, payload, timeout):
+            calls.append(1)
+            return {"message": {"content": self._FIVE_RELEVANT}}
+
+        env = {k: v for k, v in os.environ.items() if k != "BRAINSTORM_REFINE"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            brainstorm.generate("让家里更省电", post=post)
+        self.assertEqual(len(calls), 1)
