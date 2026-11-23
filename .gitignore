@@ -114,3 +114,6 @@ _dev/relay/*
 !_dev/relay/server.py   # 批150：中继代码入库（老板令）
 !_dev/m4_cloud_probe.py
 !_dev/Idea_Vault.md
+
+# 依赖目录不入库（2026-11-23 清理：曾误跟踪 1688 个文件）
+android_app/node_modules/

@@ -23,8 +23,11 @@ ALLOW = re.compile(
 
 
 def staged_files():
-    out = subprocess.run(["git", "diff", "--cached", "--name-only", "-z"],
+    out = subprocess.run(["git", "diff", "--cached", "--name-only",
+                          "--diff-filter=ACMR", "-z"],
                          capture_output=True)
+    # 只看新增/复制/修改/改名：纯删除不会新增可泄露内容，
+    # 且旧逻辑读工作区文件会把要移出仓库的第三方文件误判成敏感件。
     return [f for f in out.stdout.decode("utf-8", "replace").split("\x00") if f]
 
 
