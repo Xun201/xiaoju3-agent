@@ -3353,17 +3353,50 @@ def _duty_summary(items, proactive_block):
     return {"counts": counts, "summary": summary}
 
 
+def _duty_event_paths():
+    """履职事件库候选路径（绝对路径，不依赖当前工作目录）。
+
+    2026-11-24 实抓根因：旧代码读相对路径 "_dev/agent_events.jsonl"，
+    生产里那份停在 11-12 只有 453 字节，真正在写的是 agent_state 那份
+    （exit_trace 走 AGENT_STATE_DIR）——于是「今日履职」明细永远空。
+    两处都读：agent_state（exit_trace）+ _dev（hitl_token/ntfy_push）。
+    """
+    cand = []
+    try:
+        from xiaoju3 import AGENT_STATE_DIR
+        cand.append(os.path.join(AGENT_STATE_DIR, "agent_events.jsonl"))
+    except Exception:
+        pass
+    try:
+        import paths
+        cand.append(os.path.join(paths.DATA_ROOT, "_dev", "agent_events.jsonl"))
+    except Exception:
+        pass
+    cand.append(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "agent_state", "agent_events.jsonl"))
+    seen, uniq = set(), []
+    for p in cand:
+        key = os.path.normcase(os.path.abspath(p))
+        if key not in seen:
+            seen.add(key)
+            uniq.append(p)
+    return uniq
+
+
 @app.route("/api/duty/today")
 def api_duty_today():
     """今日履职一屏感知（批174 主线一）：现有数据的人话聚合，零新机制。"""
     today = datetime.now().strftime("%Y-%m-%d")
     items = []
     try:
-        ev_path = os.path.join("_dev", "agent_events.jsonl")
-        if os.path.exists(ev_path):
-            with open(ev_path, encoding="utf-8", errors="ignore") as f:
-                items = _duty_items_from_events(
-                    f.read().splitlines()[-2000:], today)   # 只看尾部，防大文件
+        rows = []
+        for p in _duty_event_paths():
+            if not os.path.exists(p):
+                continue
+            with open(p, encoding="utf-8", errors="ignore") as f:
+                rows.extend(f.read().splitlines()[-2000:])   # 只看尾部，防大文件
+        if rows:
+            items = _duty_items_from_events(rows, today)
     except Exception:
         items = []
     pro = {"sense_count": 0, "fire_count": 0, "sense_notes": [], "log": []}
@@ -3383,6 +3416,20 @@ def api_duty_today():
         con.close()
     except Exception:
         pass   # proactive 缺席/关引擎 → 空段降级
+    # 「察觉」也进明细：没有 HITL/租约的日子，首屏明细会是空的，老板就看不出
+    # 今天干了什么。批135 红线不放宽——note 本身就是脱敏结论（不带窗口名/进程名）。
+    try:
+        for note in (pro.get("sense_notes") or []):
+            if not isinstance(note, dict):
+                continue
+            text = str(note.get("note") or "").strip()
+            if not text:
+                continue
+            items.append({"ts": str(note.get("ts") or ""), "kind": "privacy",
+                          "text": "察觉并避让：" + text})
+        items.sort(key=lambda x: str(x.get("ts") or ""))
+    except Exception:
+        pass
     data = _duty_summary(items, pro)
     data.update({"date": today, "items": items, "proactive": pro})
     return jsonify({"code": 200, "data": data})
@@ -3409,23 +3456,136 @@ def _rhythm_payload(profile, hour):
     return base
 
 
-def _memory_sync_payload(last_line, source_total, target_total):
-    """回传台账末行 + 两库条数 → 前端卡数据（纯函数，测试锚用）。"""
+def _memory_sync_payload(last_line, source_total, target_total,
+                         backup=None, now_ts=None):
+    """回传台账末行 + 两库条数 → 前端卡数据（纯函数，测试锚用）。
+
+    A3「备份健康一屏」（2026-11-22）在原有字段上补一块 health：
+    应写/实写/差集 + 上次距今多少小时 + 超 24 小时判黄 + 本地备份包时间。
+    老字段（ok/last/source_total/target_total/reason）一个不动，向后兼容。
+    """
     import json as _json
     if not last_line:
         return {"ok": False, "last": None, "source_total": source_total,
                 "target_total": target_total,
+                "health": _sync_health(None, source_total, target_total,
+                                       backup, now_ts),
                 "reason": "还没有回传记录（台账不存在），记忆尚未备份到总库"}
     try:
         last = _json.loads(last_line)
     except (ValueError, TypeError):
         return {"ok": False, "last": None, "source_total": source_total,
                 "target_total": target_total,
+                "health": _sync_health(None, source_total, target_total,
+                                       backup, now_ts),
                 "reason": "回传台账末行损坏（不是合法 JSON），请白天找包工头修复"}
     keep = {k: last.get(k) for k in
             ("ts", "source", "target", "written", "target_after")}
     return {"ok": True, "last": keep, "source_total": source_total,
-            "target_total": target_total, "reason": ""}
+            "target_total": target_total,
+            "health": _sync_health(last, source_total, target_total,
+                                   backup, now_ts),
+            "reason": ""}
+
+
+# 备份健康阈值（小时）：超过这个时间没成功备份一次，卡片转黄（老板口径：
+# 「最近一次同步超 24 小时变黄」）。
+BACKUP_STALE_HOURS = 24.0
+
+
+def _sync_health(last, source_total, target_total, backup=None, now_ts=None):
+    """备份健康块（纯函数）：算年龄/应写/实写/差集/是否超期/本地包。
+
+    - 应写 = 本机库条数（拿不到就用台账记的 source_total）
+    - 实写 = 总库条数（拿不到就用台账记的 target_after / target_before）
+    - 差集 = 应写 - 实写（>0=总库还差几条，<0=总库比本机多）
+    - age_hours 只按台账 ts 算；超 BACKUP_STALE_HOURS 判 stale（前端转黄）
+    """
+    import datetime as _dt
+    import time as _time
+    now = now_ts if now_ts is not None else _time.time()
+    last = last if isinstance(last, dict) else {}
+
+    def _pick(*vals):
+        for v in vals:
+            if v is None:
+                continue
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    expected = _pick(source_total, last.get("source_total"))
+    written = _pick(target_total, last.get("target_after"),
+                    last.get("target_before"))
+    diff = None
+    if expected is not None and written is not None:
+        diff = expected - written
+
+    age_hours = None
+    ts_raw = str(last.get("ts") or "").strip()
+    if ts_raw:
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
+                    "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                dt = _dt.datetime.strptime(ts_raw[:len(
+                    _dt.datetime.now().strftime(fmt))], fmt)
+                age_hours = max(0.0, round((now - dt.timestamp()) / 3600.0, 1))
+                break
+            except (ValueError, TypeError):
+                continue
+
+    stale = bool(age_hours is not None and age_hours > BACKUP_STALE_HOURS)
+    if not ts_raw:
+        status = "unknown"
+    elif stale:
+        status = "warn"
+    else:
+        status = "ok"
+    return {"status": status, "stale": stale, "age_hours": age_hours,
+            "expected": expected, "written": written, "diff": diff,
+            "stale_hours": BACKUP_STALE_HOURS, "backup": backup}
+
+
+def _latest_local_backup(base_dir=None):
+    """本地备份包里最新的一个（只读扫描，失败返回 None）。
+
+    候选顺序：显式 base_dir → xiaoju3.PROJECT_ROOT/backups（冻结包里
+    PROJECT_ROOT 才是程序根）→ 本文件同级 backups。生产实抓过一次教训：
+    冻结后 __file__ 指向 _internal，只看它永远扫不到 F:\\XUNandxiaoju3\\backups。
+    """
+    import glob as _glob
+    import time as _time
+    roots = []
+    if base_dir:
+        roots.append(base_dir)      # 显式指定=只看这一处，不偷偷回退
+    else:
+        try:
+            import xiaoju3 as _xj
+            roots.append(os.path.join(str(_xj.PROJECT_ROOT), "backups"))
+        except Exception:
+            pass
+        roots.append(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "backups"))
+    for root in roots:
+        try:
+            files = [p for p in _glob.glob(os.path.join(root, "*"))
+                     if os.path.isfile(p) and p.lower().endswith(
+                         (".zip", ".gz", ".tar"))]
+            if not files:
+                continue
+            newest = max(files, key=os.path.getmtime)
+            mtime = os.path.getmtime(newest)
+            return {"name": os.path.basename(newest),
+                    "ts": _time.strftime("%Y-%m-%dT%H:%M:%S",
+                                         _time.localtime(mtime)),
+                    "size": os.path.getsize(newest),
+                    "age_hours": round(max(0.0, (_time.time() - mtime) / 3600.0),
+                                       1)}
+        except Exception:
+            continue
+    return None
 
 
 def _hindsight_bank_total(base, bank):
@@ -3482,7 +3642,8 @@ def api_memory_sync_status():
         src_total = _hindsight_bank_total(last["base"], str(
             last.get("source") or "xiaoju3-project"))
         tgt_total = _hindsight_bank_total(last["base"], str(last["target"]))
-    data = _memory_sync_payload(last_line, src_total, tgt_total)
+    data = _memory_sync_payload(last_line, src_total, tgt_total,
+                                backup=_latest_local_backup())
     # 兜底：Hindsight 拉不到实时条数时，用台账自己记下的历史数字，
     # 免得卡片显示「0 条」误导老板（2026-11-20 修）。
     if isinstance(last, dict):
@@ -4846,6 +5007,16 @@ def api_chat():
         if not user_msg:
             return jsonify({"code": 400, "error": "消息不能为空"})
 
+        # 🧠 长期记忆统一入口（2026-11-21 实抓根因修复）：控制台闲聊走下面
+        # 「云端直连」分支时在这之前就 return 了，brain._smart_ask_impl 里的
+        # _remember_user_facts 永远跑不到——生产一个多月 long_term.memories
+        # 只落 1 条就是这条路径导致的。这里在一切分流之前先记一次；
+        # smart_ask 内部仍会再调一次，save_memory 按内容去重不会重复。
+        try:
+            brain._remember_user_facts(user_msg)
+        except Exception:
+            pass
+
         # 🛡️ M2.7 V1-③（2026-11-01 榫卯裁决）：中继来源×提权/裁决指令族一律
         # 403——中继只能聊天绝不能提权；/approve //deny 为本机裁决专属（中继
         # 不得自批自己的挂起请求）。
@@ -5082,6 +5253,12 @@ def api_chat_stream():
     user_msg = data.get("message", "")
     if not user_msg:
         return jsonify({"code": 400, "error": "消息不能为空"}), 400
+    # 🧠 长期记忆统一入口（2026-11-21，与 api_chat 同款）：流式通道同样可能在
+    # 进入 brain 之前就走云端分支，记忆抽取必须在这里先落一次。
+    try:
+        brain._remember_user_facts(user_msg)
+    except Exception:
+        pass
     # 🛡️ M2.7 V1-③（与 api_chat 同步补，防 C3a 式回归）：中继来源×提权/
     # 裁决指令族一律 403——403 在流开始前直回（隧道桥原样透传状态码+人话，
     # 手机端可见原因，绝不静默）。

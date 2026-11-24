@@ -12,6 +12,7 @@ _dev/summary_to_memory.py 已毕业入本模块（薄壳留存）。
 - 开关 XIAOJU3_SUMMARY_FACTS_ENABLED（缺省 1=开）；测试态 conftest 哨兵
   置 0 防污染真实库，接线测试显式开 + 临时 base_dir 自管
 """
+import datetime
 import os
 import re
 
@@ -37,6 +38,53 @@ _EXTRACT_SYSTEM = (
     f"{MAX_FACTS} 条。没有值得记的就只输出：无")
 
 _LINE_RE = re.compile(r"^([\u4e00-\u9fffA-Za-z0-9_]{1,6})=(.+)$")
+
+#: 日粒度的相对时间词 → 相对锚点的天数偏移。
+#: 2026-11-24 实抓：抽取模型会把「明天」原样写进 VALUE，落库后永远过期
+#: （生产 long_term.db 里躺着一条 10-28 的「明天下午3点要开组会」）。
+_REL_DAY_RE = re.compile(r"(大后天|后天|明天|今天|昨天|前天)")
+_REL_DAY_OFFSET = {"大后天": 3, "后天": 2, "明天": 1, "今天": 0,
+                   "昨天": -1, "前天": -2}
+_WEEK_CN = "一二三四五六日"
+
+
+def absolutize_relative_time(text, anchor=None):
+    """把「今天/明天/后天/昨天/前天/大后天」落成「YYYY-MM-DD（周X）」。
+
+    锚点缺省取当前时刻；跨段压缩时调用方应传被压消息的时间戳。
+    只覆盖日粒度词，不猜「下周X」「下个月」这类更远的说法——猜错比不猜更糟。
+    """
+    if not text:
+        return text
+    base = anchor or datetime.datetime.now()
+
+    def _sub(m):
+        day = base + datetime.timedelta(days=_REL_DAY_OFFSET[m.group(1)])
+        return "%s（周%s）" % (day.strftime("%Y-%m-%d"),
+                              _WEEK_CN[day.weekday()])
+
+    return _REL_DAY_RE.sub(_sub, str(text))
+
+
+def _facts_anchor(old_messages):
+    """取被压消息里最新的可解析时间戳当锚点；没有就返回 None（用当下）。"""
+    best = None
+    for m in old_messages or []:
+        if not isinstance(m, dict):
+            continue
+        raw = m.get("timestamp") or m.get("ts") or m.get("time")
+        if not raw:
+            continue
+        s = str(raw).strip().replace(" ", "T")
+        try:
+            dt = datetime.datetime.fromisoformat(s)
+        except ValueError:
+            continue
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        if best is None or dt > best:
+            best = dt
+    return best
 
 #: 四维人格提取 prompt（A 事实标签 / B 性格特质 / C 应对策略 / D 绝对雷区）
 _PERSONA_EXTRACT_SYSTEM = (
@@ -79,11 +127,12 @@ def _default_chat(prompt):
         return ask_cloud(prompt)
 
 
-def extract_facts(old_messages, chat_fn=None):
+def extract_facts(old_messages, chat_fn=None, now=None):
     """从被压缩的旧消息段提取关键事实，返回 [(key, value)]。
 
     只认 user/assistant 行（system 前情提要条目自然跳过）；异常/空/"无"
-    一律返回 []——提取失败绝不产生垃圾记忆。"""
+    一律返回 []——提取失败绝不产生垃圾记忆。
+    VALUE 里的相对时间词会按锚点落成绝对日期（见 absolutize_relative_time）。"""
     lines = []
     for m in old_messages or []:
         if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
@@ -92,6 +141,7 @@ def extract_facts(old_messages, chat_fn=None):
                 lines.append(f"{m['role']}: {content[:200]}")
     if not lines:
         return []
+    anchor = now or _facts_anchor(old_messages)
     text = "\n".join(lines)[:2000]
     prompt = [{"role": "system", "content": _EXTRACT_SYSTEM},
               {"role": "user", "content": text}]
@@ -108,7 +158,8 @@ def extract_facts(old_messages, chat_fn=None):
             continue
         m = _LINE_RE.match(line)
         if m:
-            facts.append((m.group(1), m.group(2).strip()))
+            facts.append((m.group(1),
+                          absolutize_relative_time(m.group(2).strip(), anchor)))
         if len(facts) >= MAX_FACTS:
             break
     return facts
@@ -281,8 +332,13 @@ def selftest():
 
     msgs = [{"role": "user", "content": "我明天下午要去开会，晚饭想吃微辣的"},
             {"role": "assistant", "content": "好嘞，帮主人记住了"}]
-    facts = extract_facts(msgs, chat_fn=fake_chat)
-    assert ("主人计划", "明天下午要去开会") in facts, facts
+    facts = extract_facts(msgs, chat_fn=fake_chat,
+                          now=datetime.datetime(2026, 11, 24, 10, 0, 0))
+    want_plan = absolutize_relative_time("明天下午要去开会",
+                                        datetime.datetime(2026, 11, 24))
+    assert want_plan.startswith("2026-11-25"), want_plan
+    assert ("主人计划", want_plan) in facts, facts
+    assert all("明天" not in v for _, v in facts), facts   # 不许留相对时间
     assert ("主人偏好", "主人喜欢吃微辣的东西") in facts, facts
     assert extract_facts(msgs, chat_fn=lambda p: "无") == []
     def boom(_):

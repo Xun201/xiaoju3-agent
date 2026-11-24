@@ -3,6 +3,7 @@
 零污染铁律：conftest 哨兵 XIAOJU3_SUMMARY_FACTS_ENABLED=0 缺省关闸；
 本文件所有落库断言一律临时 base_dir，绝不碰真实 long_term.db。
 """
+import datetime
 import os
 import sys
 import tempfile
@@ -47,8 +48,15 @@ class PersistTests(unittest.TestCase):
     """提取/去重/降级全在临时库。"""
 
     def test_extract_filters_and_caps(self):
-        facts = extract_facts(_msgs(), chat_fn=_fake_chat_ok)
-        self.assertIn(("主人计划", "明天下午要去开会"), facts)
+        facts = extract_facts(_msgs(), chat_fn=_fake_chat_ok,
+                              now=datetime.datetime(2026, 11, 24, 10, 0, 0))
+        # 相对时间必须落绝对日期（2026-11-24 的「明天」= 2026-11-25）
+        want = sf.absolutize_relative_time("明天下午要去开会",
+                                          datetime.datetime(2026, 11, 24))
+        self.assertIn(("主人计划", want), facts)
+        got = dict(facts)["主人计划"]
+        self.assertTrue(got.startswith("2026-11-25"), got)
+        self.assertNotIn("明天", got, "记忆里不许留相对时间")
         self.assertTrue(all("=" in f"{k}={v}" for k, v in facts))
         self.assertEqual(extract_facts([], chat_fn=_fake_chat_ok), [])
         def boom(_):

@@ -41,7 +41,7 @@ class DutyPanelUIAnchors(unittest.TestCase):
         self.assertIn("getElementById('dock-duty')", js, "入口未绑事件")
         # 前端不许自己算统计口径——只许显示后端给的 summary/counts/items
         i = js.index("function fetchDutyToday()")
-        body = js[i:i + 2600]
+        body = js[i:i + 8000]   # 三色证据门把渲染函数拉长了，窗口跟着放宽
         self.assertIn("d.summary", body)
         self.assertIn("d.counts", body)
         self.assertIn("d.items", body)
@@ -65,15 +65,16 @@ class DutyPanelUIAnchors(unittest.TestCase):
     def test_human_readable_render(self):
         js = _read("console.js")
         i = js.index("function fetchDutyToday()")
-        body = js[i:i + 2600]
+        body = js[i:i + 8000]   # 三色证据门把渲染函数拉长了，窗口跟着放宽
         self.assertIn("dp-row", body, "未复用现有 popover 行样式")
         self.assertIn("dp-sub", body, "未复用现有次要文本样式")
         self.assertIn("showPopover(", body, "未走统一 popover 出口")
         # 空态必须人话，不能白屏
-        self.assertIn("今天还没有需要你操心的记录", body, "空态无文案")
-        # 察觉结论只显示结论，不显示窗口名（批135 隐私红线）
+        self.assertIn("今天还没有留下证据的履职记录", body, "空态无文案")
+        # 察觉结论只显示结论，不显示窗口名（批135 隐私红线）：前端只许读
+        # note 字段（proactive.add_sense_note 源头已拒收进程名/窗口标题）
         self.assertNotIn("window_title", body, "察觉条目不许可带窗口名")
-        self.assertIn("只记结论，不记画面", body)
+        self.assertIn("n.note", body, "察觉条目必须只渲染结论字段 note")
 
 
 class DutyBackendContractAnchors(unittest.TestCase):
