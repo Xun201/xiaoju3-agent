@@ -4986,24 +4986,46 @@ _smartScroll();
                         rows.push('<div class="dp-sub">' + tags.join(' · ') + '</div>');
                     }
                     const items = d.items || [];
-                    if (!items.length) {
-                        rows.push('<div class="dp-sub" style="margin-top:6px">今天还没有需要你操心的记录。</div>');
+                    // ---- 三色证据门（2026-11-24 学 Tianshu-harness 落地）----
+                    // 绿 = 有明细/证据；黄 = 察觉但主动按住不打扰；灰 = 只有数字没明细。
+                    // 老板口径：能展开但没真数据不算完成，所以没证据就明确标灰。
+                    function dutyRow(color, hhmm, label, text, ev) {
+                        const cmap = { green: '#22c55e', yellow: '#eab308', gray: '#94a3b8' };
+                        const dot = cmap[color] || cmap.gray;
+                        return '<div class="dp-row" style="display:flex;gap:6px;align-items:baseline">'
+                            + '<span style="flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:'
+                            + dot + ';margin-top:7px"></span>'
+                            + (hhmm ? '<span class="dp-sub" style="flex:0 0 auto">' + escapeHtml(hhmm) + '</span>' : '')
+                            + '<span style="flex:1 1 auto">' + escapeHtml(label)
+                            + (text ? '：' + escapeHtml(text) : '')
+                            + (ev ? ' <span class="dp-sub">· 证据：' + escapeHtml(ev) + '</span>' : '')
+                            + '</span></div>';
                     }
-                    items.slice().reverse().forEach(function (it) {
-                        const hhmm = String(it.ts || '').slice(11, 16);
-                        rows.push('<div class="dp-row">'
-                            + '<span class="dp-sub" style="margin-right:6px">' + escapeHtml(hhmm) + '</span>'
-                            + escapeHtml(it.text || '') + '</div>');
-                    });
+                    const evRows = [];
+                    if (c.privacy) { evRows.push(dutyRow('green', '', '避让你的私人画面', c.privacy + ' 次', 'permission.privacy_gate')); }
+                    if (c.hitl) { evRows.push(dutyRow('green', '', '拦下高危操作等你确认', c.hitl + ' 次', 'hitl_token / proactive.db')); }
+                    if (c.lease) { evRows.push(dutyRow('green', '', '领了跨端任务', c.lease + ' 次', 'lease_manager')); }
+                    if (c.care) { evRows.push(dutyRow('green', '', '主动关怀', c.care + ' 次', 'proactive.db')); }
                     const notes = (d.proactive || {}).sense_notes || [];
-                    if (notes.length) {
-                        rows.push('<div class="dp-sub" style="margin:8px 0 2px;font-weight:600">它察觉到的（只记结论，不记画面）</div>');
-                        notes.slice(0, 8).forEach(function (n) {
-                            const txt = (typeof n === 'string') ? n
-                                : (n.note || n.text || n.reason || '');
-                            if (txt) { rows.push('<div class="dp-row">· ' + escapeHtml(String(txt)) + '</div>'); }
-                        });
+                    notes.slice(0, 6).forEach(function (n) {
+                        const txt = (typeof n === 'string') ? n : (n.note || n.text || '');
+                        const nt = (typeof n === 'object' && n && n.ts) ? String(n.ts).slice(11, 16) : '';
+                        if (txt) { evRows.push(dutyRow('green', nt, '察觉到', String(txt), 'sense_notes')); }
+                    });
+                    const plog = (d.proactive || {}).log || [];
+                    plog.slice(0, 6).forEach(function (g) {
+                        const gt = String((g && g.ts) || '').slice(11, 16);
+                        const why = (g && (g.reason || g.decision)) || '';
+                        evRows.push(dutyRow('yellow', gt, '看到了但没打扰你', why, 'proactive.log'));
+                    });
+                    items.slice().reverse().forEach(function (it) {
+                        evRows.push(dutyRow('green', String(it.ts || '').slice(11, 16), it.text || '', '', 'duty.items'));
+                    });
+                    if (!evRows.length) {
+                        evRows.push(dutyRow('gray', '', '今天还没有留下证据的履职记录', '', ''));
                     }
+                    rows.push('<div class="dp-sub" style="margin:8px 0 2px;font-weight:600">今天它做过的事（绿=有证据 · 黄=察觉但没打扰 · 灰=无明细）</div>');
+                    rows.push(evRows.join(''));
                     showPopover('今天小橘做了什么', rows.join(''));
                 })
                 .catch(() => showToast('履职记录获取失败'));
@@ -8635,32 +8657,112 @@ _smartScroll();
             .then(function (r) { return r.json(); })
             .then(function (j) {
                 var d = (j && j.data) || j || {};
+                var h = d.health || {};
+                var last = d.last || {};
                 var wrap = document.createElement('div');
-                wrap.style.cssText = 'background:var(--v0-n50,#fff);border:1px solid var(--v0-n200,#e5e5e5);'
-                    + 'border-radius:14px;padding:14px 16px;max-width:768px;';
+                wrap.style.cssText = 'background:var(--color-card,#fff);'
+                    + 'border:1px solid var(--color-border,#e5e5e5);'
+                    + 'border-radius:14px;padding:14px 16px;max-width:768px;'
+                    + 'color:var(--color-text,#171717);';
                 function line(txt, css) {
                     var el = document.createElement('div');
                     el.style.cssText = css;
                     el.textContent = txt;
                     wrap.appendChild(el);
+                    return el;
                 }
+                function row(children, css) {
+                    var el = document.createElement('div');
+                    el.style.cssText = 'display:flex;align-items:baseline;gap:8px;'
+                        + (css || '');
+                    children.forEach(function (c) { el.appendChild(c); });
+                    wrap.appendChild(el);
+                    return el;
+                }
+                function span(txt, css) {
+                    var s = document.createElement('span');
+                    s.style.cssText = css || '';
+                    s.textContent = txt;
+                    return s;
+                }
+                function ageText(hours) {
+                    if (hours === null || hours === undefined) return '时间未知';
+                    if (hours < 1) return Math.round(hours * 60) + ' 分钟前';
+                    if (hours < 48) return hours + ' 小时前';
+                    return Math.round(hours / 24) + ' 天前';
+                }
+                var stale = !!h.stale || h.status === 'warn';
+                var color = stale ? '#c98a1b' : 'var(--color-success,#2fa24c)';
+                var stateTxt = d.ok
+                    ? (stale ? '超过 ' + (h.stale_hours || 24) + ' 小时没备份'
+                             : '备份健康')
+                    : '还没有备份记录';
+                // ① 状态行：色点 + 结论 + 距今
+                row([
+                    span('●', 'color:' + color + ';font-size:13px;line-height:1;'),
+                    span(stateTxt, 'font-size:15px;font-weight:600;color:'
+                         + (stale ? color : 'var(--color-text,#171717)') + ';'),
+                    span(d.ok ? ageText(h.age_hours) : '',
+                         'font-size:12px;color:var(--color-text-hint,#9fb0d9);')
+                ], 'margin-bottom:10px;');
                 if (!d.ok) {
                     line(d.reason || '还没跑过备份，台账是空的。',
-                        'font-size:13px;color:var(--v0-n500,#737373);');
-                    box.textContent = '';
-                    box.appendChild(wrap);
-                    return;
+                        'font-size:13px;color:var(--color-text-hint,#9fb0d9);');
+                } else {
+                    // ② 上次备份时间
+                    line('上次备份：'
+                         + String(last.ts || '').replace('T', ' ').slice(0, 16),
+                        'font-size:13px;color:var(--color-text,#171717);'
+                        + 'margin-bottom:8px;');
+                    // ③ 三个数：应写 / 实写 / 差集
+                    var nums = row([
+                        span(String(h.expected === null || h.expected === undefined
+                             ? '—' : h.expected),
+                             'font-size:20px;font-weight:600;color:var(--color-text,#171717);'),
+                        span('应写', 'font-size:12px;color:var(--color-text-hint,#9fb0d9);'
+                             + 'margin-right:10px;'),
+                        span(String(h.written === null || h.written === undefined
+                             ? '—' : h.written),
+                             'font-size:20px;font-weight:600;color:var(--color-text,#171717);'),
+                        span('实写', 'font-size:12px;color:var(--color-text-hint,#9fb0d9);'
+                             + 'margin-right:10px;'),
+                        span(h.diff === null || h.diff === undefined
+                             ? '—' : String(h.diff),
+                             'font-size:20px;font-weight:600;color:'
+                             + (h.diff ? '#c98a1b' : 'var(--color-success,#2fa24c)') + ';'),
+                        span('差', 'font-size:12px;color:var(--color-text-hint,#9fb0d9);')
+                    ], 'margin-bottom:6px;');
+                    // ④ 差集一句话解释（人话，不说术语）
+                    if (h.diff) {
+                        line(h.diff > 0
+                             ? '总库比本机少 ' + h.diff + ' 条，下次同步会补上。'
+                             : '总库比本机多 ' + Math.abs(h.diff) + ' 条（多半是历史遗留）。',
+                            'font-size:12px;color:#c98a1b;margin-bottom:6px;');
+                    } else if (h.diff === 0) {
+                        line('两边条数对上了。',
+                            'font-size:12px;color:var(--color-success,#2fa24c);'
+                            + 'margin-bottom:6px;');
+                    }
+                    // 两库条数对照（人话，保留旧卡这条信息）
+                    line('本机库 ' + (d.source_total === null
+                             || d.source_total === undefined ? '—' : d.source_total)
+                         + ' 条 · 总库 ' + (d.target_total === null
+                             || d.target_total === undefined ? '—' : d.target_total)
+                         + ' 条',
+                        'font-size:12px;color:var(--color-text-hint,#9fb0d9);'
+                        + 'margin-top:2px;');
                 }
-                var last = d.last || {};
-                line('上次备份：' + String(last.ts || '').replace('T', ' ').slice(0, 16),
-                    'font-size:15px;font-weight:600;color:var(--v0-n900,#171717);margin-bottom:6px;');
-                line('从 ' + (last.source || '本机库') + ' 往 ' + (last.target || '总库')
-                    + '，这次写进去 ' + (last.written || 0) + ' 条',
-                    'font-size:13px;color:var(--v0-n900,#171717);padding:2px 0;');
-                line('本机 ' + (d.source_total || 0) + ' 条 · 总库 ' + (d.target_total || 0) + ' 条',
-                    'font-size:12px;color:var(--v0-n400,#a3a3a3);margin-top:6px;');
+                // ⑤ 本地备份包
+                if (h.backup && h.backup.name) {
+                    var kb = Math.max(1, Math.round((h.backup.size || 0) / 1024));
+                    line('本地备份包：' + h.backup.name + ' · ' + kb + ' KB · '
+                         + ageText(h.backup.age_hours),
+                        'font-size:12px;color:var(--color-text-hint,#9fb0d9);'
+                        + 'margin-top:6px;');
+                }
                 line('只读台账，界面不会触发写入。',
-                    'font-size:12px;color:var(--v0-n400,#a3a3a3);');
+                    'font-size:12px;color:var(--color-text-hint,#9fb0d9);'
+                    + 'margin-top:8px;');
                 box.textContent = '';
                 box.appendChild(wrap);
             })
@@ -9239,9 +9341,19 @@ _smartScroll();
                 const items = (j.data && j.data.items) || [];
                 body.textContent = '';
                 if (!items.length) {
-                    body.textContent = '长期记忆为空（对我说「记住…」即可积累）';
+                    body.textContent = '长期记忆还是空的。跟小橘说自己的事就会记下来'
+                        + '（比如「我不吃香菜」「我一般都两点睡」'
+                        + '「以后别给我推短视频」）。';
                     return;
                 }
+                // 2026-11-21：记忆抽取扩到五类后给一行总览，让老板一眼看到
+                // 它记了多少、怎么删——不然这张卡容易以为是摆设。
+                const head = document.createElement('div');
+                head.style.cssText = 'font-size:12px;color:'
+                    + 'var(--color-text-hint,#6b7280);margin:2px 0 8px;';
+                head.textContent = '共 ' + items.length + ' 条'
+                    + '　·　点内容看详情，右侧可删除';
+                body.appendChild(head);
                 // #363 一期 UI 精修（2026-10-30 队长：去底层字段+卡片容器）：
                 // 数据脱敏——[user] 前缀与"权重 1"不上屏；沉睡/非中性情绪
                 // 折成右侧小标签；内容即自然语言。
