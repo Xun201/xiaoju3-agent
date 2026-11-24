@@ -230,6 +230,11 @@ except Exception:
 LOCAL_URL = os.environ.get("LOCAL_URL", "http://127.0.0.1:11434/api/chat")
 LOCAL_PROBE_URL = os.environ.get("LOCAL_PROBE_URL", "http://127.0.0.1:11434/")
 LOCAL_MODEL = os.environ.get("LOCAL_MODEL", "deepseek-r1:1.5b")
+# 本地模型驻留时长（2026-11-21 老板令「本地模型休眠给我常驻关了」）：
+# 原来代码里写死 keep_alive=-1 = 永不卸载，实测 llama-server 常驻吃 5.2GB，
+# 与游戏同时开直接触发 Windows「虚拟内存不足」。改成默认 30s 后自动卸载；
+# 代价是闲置后再用需重新加载（约几秒）。要恢复常驻设 XIAOJU3_OLLAMA_KEEP_ALIVE=-1。
+OLLAMA_KEEP_ALIVE = os.environ.get("XIAOJU3_OLLAMA_KEEP_ALIVE", "30s")
 # 本地探测超时（秒），文档 §3：约 1 秒
 LOCAL_TIMEOUT = float(os.environ.get("LOCAL_TIMEOUT", "1"))
 
@@ -281,7 +286,7 @@ MAX_MESSAGES = int(os.environ.get("MAX_MESSAGES", "50"))
 
 # 版本号（单一事实源，安装器方案步 A1：/api/status 下发、前端徽标、
 # build_exe.bat 构建时抓取注入 spec/Inno——手写处仅此一处）
-XIAOJU3_VERSION = "2.5.3.32"
+XIAOJU3_VERSION = "2.5.3.45"
 # #222 测试版身份尾巴（2026-11-05）：TEST_BUILD 时版本串自动带 -test——
 # 日志/关于页/HTTP 头全带，排查时一眼分清在跟哪个版本说话。
 if str(os.environ.get("XIAOJU3_TEST_BUILD", "0")).strip().lower() \
@@ -523,7 +528,7 @@ def ask_local(messages):
     keep_alive=-1：模型常驻显存/内存，避免每次请求重新加载导致 5-8 秒卡顿。
     """
     payload = {"model": LOCAL_MODEL, "messages": messages,
-               "stream": False, "keep_alive": -1}
+               "stream": False, "keep_alive": OLLAMA_KEEP_ALIVE}
     response = requests.post(LOCAL_URL, json=payload, timeout=CLI_LOCAL_TIMEOUT)
     response.raise_for_status()
     return response.json()["message"]["content"]
