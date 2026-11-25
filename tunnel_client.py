@@ -199,6 +199,31 @@ BACKOFF_MAX_SEC = 60.0
 # ws 接收切片（秒）：私有循环内周期性让出，保证 stop 事件最多 5s 内可见
 RECV_SLICE_SEC = 5.0
 
+# 接收空闲上限（秒）——2026-11-25 实锤事故：服务端 16s 收不到 PONG 就把设备
+# 踢出路由表并关闭 WS，本端 ws.receive() 却只在 asyncio.TimeoutError 上 continue；
+# 连接一旦变成半开（FIN 没送达），本端会永远「安静地等在超时里」。实测
+# PC-XIAOJU 断链 12 小时、一次重连都没有，云端 devices 恒 0。故给接收侧加空闲
+# 上限，超时即判死、跳出内层循环走既有退避重连。
+IDLE_RECONNECT_SEC = 45.0   # 3 个心跳周期；env XIAOJU3_TUNNEL_IDLE_SEC 可覆盖
+
+
+def idle_limit_sec(env=None):
+    """空闲重连上限（秒）：env 可覆盖，缺失/非法/过小（<10s）回退默认值。"""
+    src = env if env is not None else os.environ
+    try:
+        val = float(src.get("XIAOJU3_TUNNEL_IDLE_SEC"))
+    except (TypeError, ValueError):
+        return IDLE_RECONNECT_SEC
+    return val if val >= 10.0 else IDLE_RECONNECT_SEC
+
+
+def should_reconnect_idle(last_rx_mono, now_mono, limit):
+    """接收侧空闲判定（纯函数，测试锚用）：超过 limit 没收到任何帧就该重连。"""
+    if last_rx_mono is None or limit is None:
+        return False
+    return (now_mono - last_rx_mono) >= limit
+
+
 DEFAULT_URL = "wss://198.18.6.73:8443"
 DEFAULT_ACCOUNT = "acc-001"
 DEFAULT_DEVICE_ID = "PC-S001"
@@ -657,12 +682,24 @@ async def _client_loop(cfg, stop_event):
                     secret=cfg.secret))   # S1-1 TTL：携带则双发短时凭证
                 state["session_key"] = None   # 新连接旧会话密钥作废（对端须重走 wave/key_delivery）
                 state["peer_id"] = None
+                last_rx = time.monotonic()     # 接收侧空闲计时起点（新连接重新算）
+                idle_limit = idle_limit_sec()
 
                 while not stop_event.is_set():
                     try:
                         msg = await ws.receive(timeout=RECV_SLICE_SEC)
                     except asyncio.TimeoutError:
+                        if should_reconnect_idle(last_rx, time.monotonic(),
+                                                 idle_limit):
+                            _log(f"接收空闲超过 {idle_limit:.0f}s（半开连接或已被"
+                                 f"服务端踢出路由表）——主动断开重连")
+                            try:
+                                await ws.close()
+                            except Exception:
+                                pass
+                            break
                         continue
+                    last_rx = time.monotonic()
                     if msg.type != WSMsgType.TEXT:
                         _log(f"连接关闭 type={msg.type} code={ws.close_code}——进入重连")
                         break
