@@ -28,6 +28,14 @@ import os
 import sys
 import uuid
 
+# 控制台编码兜底：GBK 控制台编不了 emoji，print 直接 UnicodeEncodeError 崩掉
+# （本脚本被生产进程当子进程拉起，stdout 是管道、走 locale 编码，必须显式改 UTF-8）。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 # 离线优先：模型已缓存 F:/Hindsight/models/hub，绝不联网拉权重。
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")

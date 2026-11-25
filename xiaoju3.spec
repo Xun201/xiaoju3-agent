@@ -68,6 +68,12 @@ datas=[
     ('mood_tone.json', '.'),           # #271① M2 语气映射表（缺它 M2 静默失效）
     ('persona_expressions.json', '.'), # #271 批3 模式表现表（缺它 mode_suffix 空串路径=静默失效，mood_tone 同类教训）
     ('settings_tiers.json', '.'),      # #264 B1 分档表（缺它面板 items 全空——20261010 晚真机实锤，与上述两文件同类教训）
+    # 记忆链路两个实体脚本（2026-11-25 治根）：memory_buffer.daily_tick 用
+    # venv python 以子进程拉起 hindsight_batch_import.py，全靠 os.path.exists 判在不在。
+    # 只在 PYZ 里没用——子进程要的是磁盘上的真文件，缺了就永远刷
+    # 「直灌脚本缺失，跳过」，记忆全卡在池子里进不了库（实测 11-10→11-25 断 15 天）。
+    ('hindsight_batch_import.py', '.'),  # 直灌脚本（import 同目录 memory_buffer，必须同落 _internal 根）
+    ('memory_buffer.py', '.'),           # 缓冲池模块（直灌脚本子进程 import 用）
 ] + pw_datas + ytdlp_datas + _mr_datas + [
     # ── Tcl/Tk 9 脚本库 zip（UI 三期截图遮罩 tkinter 运行依赖，2026-10-26）：
     #    Tk9 新 zipfs 布局——PyInstaller 6.22 hook 只收 DLL/_tkinter.pyd 不收

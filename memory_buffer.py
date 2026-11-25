@@ -202,6 +202,9 @@ def _run_import_async():
     env.setdefault("HF_HUB_OFFLINE", "1")
     env.setdefault("TRANSFORMERS_OFFLINE", "1")
     env.setdefault("HF_HOME", r"F:\Hindsight\models")
+    # 子进程 stdout 是管道、默认走 locale(GBK)，脚本里的 emoji 会 UnicodeEncodeError
+    # 直接崩——这一层不设，脚本送进包里也照样灌不进去。
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     try:
         r = subprocess.run(
             [venv_py, IMPORT_SCRIPT, "--run"],
