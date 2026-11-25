@@ -12,7 +12,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 PET_JS = BASE / "desktop-pet.js"
-ASSETS_MD = BASE / "assets" / "ASSETS.md"
+ASSETS_MD = BASE / "docs" / "ASSETS_素材清单.md"
 
 
 class DesktopPetWhiteBgTests(unittest.TestCase):

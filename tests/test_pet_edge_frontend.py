@@ -156,7 +156,7 @@ class PetDualStateImagesTests(unittest.TestCase):
     def test_assets_md_dual_state_doc(self):
         """ASSETS.md：双版本机制说明 + 用户指引（即梦 AI 透明背景 PNG 替换、
         文件名不变）；既有透明化说明段落零回退。"""
-        md = _read(os.path.join("assets", "ASSETS.md"))
+        md = _read(os.path.join("docs", "ASSETS_素材清单.md"))
         self.assertIn("双版本状态机说明", md)
         self.assertIn("PET_STATE_IMAGES", md)
         self.assertIn("assets/pet/normal_half.png", md)

@@ -79,6 +79,7 @@ from tools import execute_tool, get_recent_actions
 from xiaoju3 import (AGENT_STATE_DIR, CHILD_LOCK_ENABLED, CLOUD_KEY,
                      CLOUD_MODEL, CLOUD_URL,
                      ONEBOT_API_URL, ONEBOT_TOKEN, TRIGGER_WORDS,
+                     OLLAMA_KEEP_ALIVE as KEEP_ALIVE,
                      WORKSPACE)
 
 # ================= 配置（环境变量优先 → 中立默认值兜底） =================
@@ -883,7 +884,7 @@ def _local_extract_lite(message):
                     "把用户消息压缩成一行 JSON：{\"emotion\":\"情绪词\","
                     "\"entities\":[\"实体\"]}。只输出 JSON 本体，不要解释。"},
                 {"role": "user", "content": str(message or "")[:200]}],
-            "stream": False, "keep_alive": -1,
+            "stream": False, "keep_alive": KEEP_ALIVE,
             "options": {"temperature": 0.1, "num_predict": 80}}
         r = requests.post(LOCAL_URL, json=payload, timeout=(3, 6))
         body = r.json()
@@ -2227,8 +2228,15 @@ def _send_reply_segments(user_id, group_id, reply, post=None, sleep_fn=None):
                   and body.get("retcode") == 0
                   and (body.get("data") or {}).get("message_id"))
         except Exception as _chk_e:
-            ok, body = False, {}
+            # resp 必须一并置 None：post() 抛异常时 resp 从未绑定，下面那行
+            # getattr(resp,...) 会 UnboundLocalError，把真因（连不上 OneBot）
+            # 盖成「变量未赋值」（2026-11-25 全仓检验实锤）。
+            ok, body, resp = False, {}, None
             print(f"❌ [QQ发送] 回执读取异常: {_chk_e}")
+            # 连不上时把排查提示打在这里。以前是靠上面那个 bug 把异常冒泡到
+            # 外层 except 才顺带打出来的，修掉 bug 后必须显式保留这条提示。
+            print("❌ 无法连接至 OneBot 服务，请确认 LLOneBot 是否已启动，"
+                  "且 .env 中的端口配置是否正确（默认通常为 3001）。")
         if not ok:
             print(f"❌ [QQ发送] 回执异常（消息可能未送达）endpoint={endpoint} "
                   f"HTTP={getattr(resp, 'status_code', '?')} "
