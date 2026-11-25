@@ -1769,7 +1769,7 @@ def handle_message(source, user_id, group_id, message, self_qq=None,
                     _img_b64 = _b64.b64encode(_img_f.read()).decode()
                 _api = (os.environ.get("ONEBOT_API_URL", "")
                         or os.environ.get("NAPCAT_API_URL", "")
-                        or "http://127.0.0.1:3000").rstrip("/")
+                        or "http://127.0.0.1:3001").rstrip("/")  # 2026-11-25 批178：与 xiaoju3.py 单一配置源缺省 3001 对齐（原 3000 属 NapCat 旧口径）
                 _tok = os.environ.get("ONEBOT_TOKEN", "").strip()
                 _hdrs = {}
                 if _tok:
