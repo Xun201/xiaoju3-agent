@@ -611,6 +611,10 @@ def add_sense_note(note, now=None):
                          "note": text[:120]})
     if len(_sense_notes) > SENSE_NOTES_MAX:
         del _sense_notes[:len(_sense_notes) - SENSE_NOTES_MAX]
+    # 落盘一份（2026-11-25 装机实测：只存内存的话，进程一重启当天的察觉证据
+    # 就凭空消失，控制台「今日履职」首屏变空）。decision='note' 与出手/静默
+    # 两态区分开，不参与 fire 计数，也不进「看到了但没打扰」的静默原因列表。
+    _append_log("sense_note", "note", text[:120], now)
 
 
 def get_sense_notes(limit=10):

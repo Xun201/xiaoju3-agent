@@ -3411,23 +3411,40 @@ def api_duty_today():
         pro["log"] = [{"ts": r[0], "decision": r[1], "reason": r[2]}
                       for r in con.execute(
                           "SELECT ts, action, decision, reason FROM"
-                          " proactive_log WHERE ts LIKE ? ORDER BY id"
+                          " proactive_log WHERE ts LIKE ?"
+                          " AND action <> 'sense_note' ORDER BY id"
                           " DESC LIMIT 50", (today + "%",)).fetchall()]
+        # 察觉结论的落盘副本：内存里的 sense_notes 一重启就没了（2026-11-25
+        # 装机实测：装前 privacy=9，重启后全变 0，首屏当天证据凭空消失）。
+        # 所以同时也从 proactive_log 的 action='sense_note' 行里取。
+        pro["sense_db"] = [{"ts": r[0], "note": r[1]}
+                           for r in con.execute(
+                               "SELECT ts, reason FROM proactive_log"
+                               " WHERE ts LIKE ? AND action = 'sense_note'"
+                               " ORDER BY id DESC LIMIT 20",
+                               (today + "%",)).fetchall()]
         con.close()
     except Exception:
         pass   # proactive 缺席/关引擎 → 空段降级
     # 「察觉」也进明细：没有 HITL/租约的日子，首屏明细会是空的，老板就看不出
     # 今天干了什么。批135 红线不放宽——note 本身就是脱敏结论（不带窗口名/进程名）。
+    # 内存与库两路合并去重，重启后仍能看到当天已发生的察觉。
     try:
-        for note in (pro.get("sense_notes") or []):
+        seen_note = set()
+        merged = []
+        for note in list(pro.get("sense_notes") or []) + list(pro.get("sense_db") or []):
             if not isinstance(note, dict):
                 continue
             text = str(note.get("note") or "").strip()
-            if not text:
+            if not text or text in seen_note:
                 continue
-            items.append({"ts": str(note.get("ts") or ""), "kind": "privacy",
-                          "text": "察觉并避让：" + text})
-        items.sort(key=lambda x: str(x.get("ts") or ""))
+            seen_note.add(text)
+            merged.append({"ts": str(note.get("ts") or ""), "kind": "privacy",
+                           "text": "察觉并避让：" + text})
+        if merged:
+            pro["sense_count"] = max(int(pro.get("sense_count") or 0), len(merged))
+            items.extend(merged)
+            items.sort(key=lambda x: str(x.get("ts") or ""))
     except Exception:
         pass
     data = _duty_summary(items, pro)

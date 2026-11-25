@@ -84,7 +84,7 @@ class DutyBackendContractAnchors(unittest.TestCase):
         src = _read("xiaoju3_dashboard.py")
         self.assertIn('@app.route("/api/duty/today")', src)
         i = src.index("def api_duty_today()")
-        body = src[i:i + 2400]
+        body = src[i:i + 6000]   # 两路察觉合并后函数体变长，窗口同步放宽
         self.assertIn("_duty_items_from_events", body)
         self.assertIn("data = _duty_summary(items, pro)", body)
         # 响应形状：summary/counts 来自 _duty_summary，date/items/proactive 由路由补齐
