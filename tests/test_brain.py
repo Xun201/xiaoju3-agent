@@ -243,9 +243,12 @@ class AskLocalTests(unittest.TestCase):
             mr.post.assert_called_once()
             args, kwargs = mr.post.call_args
             self.assertEqual(args[0], xiaoju3.LOCAL_URL)
+            # 2026-11-21 老板令「本地模型休眠给我常驻关了」：不再写死 -1
+            # （永不卸载，实测吃 5.2GB 触发虚拟内存不足），改走统一常量。
             self.assertEqual(kwargs["json"], {"model": xiaoju3.LOCAL_MODEL,
                                               "messages": msgs, "stream": False,
-                                              "keep_alive": -1,
+                                              "keep_alive":
+                                                  xiaoju3.OLLAMA_KEEP_ALIVE,
                                               "options": {"temperature":
                                                           brain.LLM_TEMPERATURE}})
             self.assertEqual(kwargs["timeout"], brain.LOCAL_GENERATE_TIMEOUT)

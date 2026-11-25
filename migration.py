@@ -200,31 +200,41 @@ def export_bundle(path=None, base_dir=None, env_file=None, v2=False,
         print(report)
         return {"ok": False, "path": None, "files": [], "size": 0,
                 "report": report}
-    meta = {
-        "version": SOUL_META_VERSION,
-        "type": SOUL_BUNDLE_TYPE,
-        "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "device_id": device_id or soul_manifest.device_id(),
-        "include_extensions": bool(include_extensions),
-        "files": {rel: {"sha256": _sha256_file(
-                            os.path.join(base_dir, *rel.split("/"))),
-                        "bytes": os.path.getsize(
-                            os.path.join(base_dir, *rel.split("/")))}
-                  for rel in files},
-    }
-    env_exists = os.path.isfile(env_file)
-    manifest = _build_manifest(base_dir, files, env_exists)
+    # SQLite 侧车（-wal/-shm/-journal）随连接关闭随时消失：清单扫到与真正写包
+    # 之间可能已被删，此时跳过该文件即可，绝不因一个瞬时文件让整包失败。
+    written = []
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel in files:
-            zf.write(os.path.join(base_dir, *rel.split("/")), arcname=rel)
+            abs_p = os.path.join(base_dir, *rel.split("/"))
+            try:
+                zf.write(abs_p, arcname=rel)
+            except FileNotFoundError:
+                continue
+            written.append(rel)
+        meta = {
+            "version": SOUL_META_VERSION,
+            "type": SOUL_BUNDLE_TYPE,
+            "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "device_id": device_id or soul_manifest.device_id(),
+            "include_extensions": bool(include_extensions),
+            "files": {rel: {"sha256": _sha256_file(
+                                os.path.join(base_dir, *rel.split("/"))),
+                            "bytes": os.path.getsize(
+                                os.path.join(base_dir, *rel.split("/")))}
+                      for rel in written},
+        }
+        env_exists = os.path.isfile(env_file)
+        manifest = _build_manifest(base_dir, written, env_exists)
         zf.writestr(MANIFEST_NAME, manifest)
         zf.writestr(SOUL_META_NAME,
                     json.dumps(meta, ensure_ascii=False, indent=2))
     size = os.path.getsize(path)
-    report = (f"💾 灵魂备份完成（v2）：{path}（{len(files)} 个文件，{size} 字节；"
-              f"integrity 全过；sha256 已录 soul_meta；密钥不进包）")
+    skipped = len(files) - len(written)
+    report = (f"💾 灵魂备份完成（v2）：{path}（{len(written)} 个文件，{size} 字节；"
+              f"integrity 全过；sha256 已录 soul_meta；密钥不进包"
+              + (f"；跳过 {skipped} 个瞬时侧车文件" if skipped else "") + "）")
     print(report)
-    return {"ok": True, "path": os.path.abspath(path), "files": files,
+    return {"ok": True, "path": os.path.abspath(path), "files": written,
             "size": size, "meta": meta, "report": report}
 
 

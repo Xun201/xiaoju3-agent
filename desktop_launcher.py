@@ -150,8 +150,21 @@ PLACEHOLDER_HTML = (
     "</style></head><body><div>"
     "<h2>🍊 <span class='accent'>小橘3号</span> 正在醒来…</h2>"
     "<div class='steps'>① 准备资源　→　② 启动服务　→　③ 打开界面</div>"
-    "<p>首次启动约需数秒，窗口将自动进入控制台</p></div></body></html>"
+    "<p>首次启动约需数秒，窗口将自动进入控制台</p>"
+    # 2026-11-20 老板铁律：断连也不许整窗报废。本地服务慢/挂时占位页一直
+    # 在，露一个手动重试出口，后台同时继续自动重试，起来即自动进入。
+    "<div id='retry' style='display:none;margin-top:18px'>"
+    "<p>本地服务还没就绪，小橘在后台自动重试，你不用管。</p>"
+    "<button onclick=\"location.href='http://127.0.0.1:5003/console'\" "
+    "style='margin-top:10px;padding:8px 18px;border-radius:8px;border:0;"
+    "background:#ff9a3c;color:#101828;font-size:14px;cursor:pointer'>"
+    "立即重试进入</button></div></div></body></html>"
 )
+
+# 本地服务补等上限（秒）：等待超时后仍继续轮询这么久，全程留在占位页，
+# 绝不把窗口切到 WebView2 的 ERR_CONNECTION_REFUSED 错误页。
+LOCAL_READY_RETRY_S = 20.0
+LOCAL_READY_POLL_S = 1.0
 
 MAIN_NOT_RUNNING_HINT = "⚠️ 主程序未启动，聊天功能受限（界面仍可打开）"
 LAUNCHER_REUSE_HINT = "ℹ️ 控制台(5003)已在运行，复用现有进程"
@@ -281,6 +294,11 @@ def _hard_exit():
     此时唯一 100% 可靠的动作是让本进程立即结束——WebView2 子进程由 OS
     随父进程回收。仅在监督线程判定「托盘全退」且窗口复核仍在时调用。
     """
+    try:
+        import exit_trace
+        exit_trace.log_exit("hard_exit", "托盘全退兜底强制结束进程")
+    except Exception:
+        pass
     try:
         import ctypes
         ctypes.windll.kernel32.TerminateProcess(
@@ -1101,6 +1119,12 @@ class QuitBridge:
             _save_ui_pref(cur, self._pref_path)
         self._state["quitting"] = mode
         self._out(f"🛑 退出受理：mode={mode} remember={bool(remember)}")
+        try:
+            import exit_trace
+            exit_trace.log_exit(f"quit_app:{mode}",
+                                "前端退出桥/托盘菜单发起")
+        except Exception:
+            pass
         # 🌌 灵魂回写兜底 flush（#319 批 3-b 退出链，2026-10-17）：退出前
         # 强制补投 outbox（sync=True 内带 10s 上限，超时放行退出不卡关机；
         # 未配置 SOUL_CORE 时 outbox 空=零成本直过；异常全吞不阻塞退出）。
@@ -1128,6 +1152,14 @@ def main(argv=None):
     _cleanup_stale_meipass()   # 🧹 上代 _MEI 残留清理（拍板③）：frozen 才执行，静默不阻塞
     from xiaoju3_launcher import _redirect_stdio  # 延迟导入：非 frozen 依赖面零变化
     _redirect_stdio("desktop")  # frozen 入口重定向（步 3）；非 frozen 空操作
+    # 退出原因埋点（2026-11-22）：启动记会话 + 心跳；上次若没走完退出流程，
+    # 本次启动会写一条 unclean_exit 事件并打印最后心跳时刻。
+    try:
+        import exit_trace
+        exit_trace.install_handlers()
+        exit_trace.start_session("desktop", out=_print)
+    except Exception as _et_err:
+        _print("⚠️ 退出埋点初始化失败（不影响启动）: %s" % _et_err)
     try:
         import webview   # 延迟导入：缺库时清晰中文提示退出，不甩 traceback
     except Exception:
@@ -1143,11 +1175,19 @@ def main(argv=None):
     #   本进程是第一个桌面窗，正常出窗复用后端，不退出（否则登录后永无窗）。
     if _SI_ALREADY or _another_instance_serving():
         activated = _activate_existing_window()
-        if activated or _SI_ALREADY:
+        if activated or (_SI_ALREADY and _another_instance_serving()):
             _print("ℹ️ 小橘3号已在运行"
                    + ("，已唤起已有窗口" if activated else "，窗口启动中"))
             return 0
-        _print("ℹ️ 后端已在运行，复用后端启动控制台窗口")
+        # 2026-11-20 老板实锤（控制台必须本地可用）：残留进程占着互斥体，
+        # 但既唤不到窗口、:%d 也没在监听——旧实例已死、新实例误判「已在
+        # 运行」直接 return 0，用户看到的就是 ERR_CONNECTION_REFUSED。
+        # 此时不退出，照常往下把后端与窗口都拉起来。
+        if _another_instance_serving():
+            _print("ℹ️ 后端已在运行，复用后端启动控制台窗口")
+        else:
+            _print("ℹ️ 检测到残留实例（无窗口且 :%d 未监听），本次接管启动"
+                   % DASHBOARD_APP_PORT)
 
     # ① 后台服务：:5003 已监听则复用现有进程，否则后台拉起统一启动器
     launcher_proc = ensure_backend_services()
@@ -1241,12 +1281,41 @@ def main(argv=None):
         timed_out = False
         if need_wait:
             timed_out = not wait_for_dashboard_ready()
+        if timed_out:
+            # 本地优先铁律（老板 2026-11-20）：本地服务没起来时**绝不**把窗口
+            # 切到 WebView2 的 ERR_CONNECTION_REFUSED 错误页——那会让人以为
+            # 整个小橘挂了。保留占位页 + 露出重试按钮，后台继续轮询，一旦
+            # :5003 起来自动进入控制台。
+            _print("⚠️ 本地服务(:%d)未就绪，保留占位页继续重试（最多 %.0f 秒）"
+                   % (DASHBOARD_APP_PORT, LOCAL_READY_RETRY_S))
+            try:
+                window.evaluate_js(
+                    "var r=document.getElementById('retry');"
+                    "if(r){r.style.display='block';}"
+                    "document.title += '（本地服务重连中…）'")
+            except Exception:
+                pass
+            deadline = time.monotonic() + float(LOCAL_READY_RETRY_S)
+            while time.monotonic() < deadline:
+                time.sleep(float(LOCAL_READY_POLL_S))
+                if _is_port_listening(DASHBOARD_APP_PORT):
+                    timed_out = False
+                    break
+            if timed_out:
+                try:
+                    window.evaluate_js(
+                        "document.title += '（本地服务未启动，点重试或重开窗口）'")
+                except Exception:
+                    pass
+                _print("❌ 本地服务(:%d)在 %.0f 秒内没起来，窗口保留占位页（不显示错误页）"
+                       % (DASHBOARD_APP_PORT, LOCAL_READY_RETRY_S), err=True)
+                return
         try:
             window.load_url(CONSOLE_URL)
         except Exception as e:
             _print(f"⚠️ 控制台导航失败：{e}", err=True)
             return
-        if timed_out or main_hint:
+        if main_hint:
             try:
                 window.evaluate_js(
                     f"document.title += '{MAIN_NOT_RUNNING_HINT}'")
@@ -1286,6 +1355,12 @@ def main(argv=None):
                 try:
                     if pref in ("backend_only", "full_exit"):
                         quit_state["quitting"] = pref
+                        try:
+                            import exit_trace
+                            exit_trace.log_exit(f"window_close:{pref}",
+                                                "关窗按记住的选择退出")
+                        except Exception:
+                            pass
                         window.destroy()
                         return
                     window.evaluate_js(
@@ -1293,6 +1368,12 @@ def main(argv=None):
                 except Exception:
                     # 前端未就绪：旧语义直退（关窗清后端，NapCat 留）
                     quit_state["quitting"] = "legacy"
+                    try:
+                        import exit_trace
+                        exit_trace.log_exit("window_close:legacy",
+                                            "关窗且前端未就绪（旧语义直退）")
+                    except Exception:
+                        pass
                     try:
                         window.destroy()
                     except Exception:
@@ -1309,7 +1390,18 @@ def main(argv=None):
         pass
 
     try:
-        webview.start(_navigate_when_ready)   # GUI 启动后执行导航回调，阻塞至窗口关闭
+        # 🔒 跨版本设置保留（2026-11-21 老板令）：pywebview 的 private_mode 缺省
+        # True = WebView2 用内存态 profile，localStorage 不落盘 → 深色模式、页面
+        # 状态每次重启/升级都归零（不只是跨版本）。这里关掉无痕，并把 profile
+        # 固定到数据根下 xiaoju3_data/webview_profile（不在 _internal，升级不覆盖）。
+        try:
+            from xiaoju3 import PROJECT_ROOT as _data_root
+            _profile = os.path.join(_data_root, "xiaoju3_data", "webview_profile")
+            os.makedirs(_profile, exist_ok=True)
+        except Exception:
+            _profile = None
+        webview.start(_navigate_when_ready, private_mode=False,
+                      storage_path=_profile)   # GUI 启动后执行导航回调，阻塞至窗口关闭
     finally:
         # 关闭清理（#264 B2d④ 按退出模式分派）：
         # - full_exit：整树终止后端 + NapCat/QQ 全杀（主人主动断链）
@@ -1317,6 +1409,12 @@ def main(argv=None):
         # - legacy/None：旧语义（关窗清后端，NapCat 留）
         # 三种均先停监督线程（正常关窗不再触发自动重启）并释放单实例互斥体。
         mode = quit_state.get("quitting")
+        try:
+            import exit_trace
+            exit_trace.log_exit("main_finally:%s" % (mode or "legacy"),
+                                "主窗关闭、清理收尾完成")
+        except Exception:
+            pass
         stop_event.set()   # 先停监督线程：正常关窗不再触发自动重启
         if mode == "backend_only":
             _print("ℹ️ 仅退窗口：后端与 NapCat 按你的选择保持运行")
@@ -1346,6 +1444,17 @@ if __name__ == "__main__":
         sys.exit(xiaoju3_launcher.main(rest, frozen=True))
     if role == "dashboard":
         import xiaoju3_dashboard
+        try:
+            import exit_trace
+            exit_trace.install_handlers()
+            exit_trace.start_session("dashboard", out=_print)
+        except Exception as _et_err:
+            _print("⚠️ 退出埋点初始化失败（后端继续起）: %s" % _et_err)
         xiaoju3_dashboard.serve()
+        try:
+            import exit_trace
+            exit_trace.log_exit("dashboard_serve_returned", "后端服务循环返回")
+        except Exception:
+            pass
         sys.exit(0)
     sys.exit(main())

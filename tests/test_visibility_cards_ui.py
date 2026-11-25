@@ -77,7 +77,9 @@ class VisibilityCardsUIAnchors(unittest.TestCase):
         self.assertIn("reason", body, "缺 ok:false 的人话 reason 展示")
         self.assertIn("此刻", body, "缺『此刻会不会打扰』的人话结论")
         i2 = js.index("function renderMemorySyncInto")
-        body2 = js[i2:i2 + 3200]
+        # A3（2026-11-22）卡片升级成健康一屏后函数变长：窗口按函数边界取全，
+        # 不再写死字数——这里断的是卡片内容，不是函数长度。
+        body2 = js[i2:js.index("function renderProactiveInto")]
         self.assertIn("reason", body2, "缺台账缺失时的人话 reason")
         self.assertIn("上次备份", body2, "缺台账末行的人话结论")
         self.assertIn("总库", body2, "缺两库条数对照")

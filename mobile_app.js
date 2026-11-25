@@ -55,7 +55,7 @@
      * 现行口径：本函数只记录构建号，绝不触碰任何 xj3_* 凭证（device_id/token/
      * identity/relay_url 全部跨版本保留）。要换主机或重新配对，走设置页
      * 「扫码配对 / 重连主机」（showPairGate）或「清除本页数据并刷新」。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.2.0';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
+    var APP_VERSION = '小橘3号手机端 v1.0.3.2';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -4300,3 +4300,110 @@ window.__xj3HitlConfirm = function (nonceHex, ticketB64) {
         }).then(function (r) { return r.json(); });
     });
 };
+
+
+/* ==================== 家电红外（格力空调）测试入口 ====================
+ * 只在有红外插件的手机里出现；浏览器里静默跳过。
+ * 点一下发一条格力空调码：手机自带红外 → 空调应「哔」一声。
+ * 这是待验入口，验完再并进正式的家电面板。
+ */
+(function () {
+    var cap = window.Capacitor;
+    var ir = cap && cap.Plugins && cap.Plugins.IrRemote;
+    if (!ir) return;
+
+    var st = {power: false, mode: 1, temp: 26};
+    var box = document.createElement('div');
+    box.id = 'xj3IrBox';
+    box.style.cssText = 'position:fixed;right:10px;bottom:96px;z-index:9999;' +
+        'font:13px/1.4 -apple-system,sans-serif;color:#fff;';
+
+    var btn = document.createElement('button');
+    btn.textContent = '家电';
+    btn.style.cssText = 'width:52px;height:52px;border-radius:26px;border:0;' +
+        'background:rgba(20,20,24,.72);color:#fff;font-size:13px;' +
+        'box-shadow:0 2px 10px rgba(0,0,0,.35);';
+
+    var panel = document.createElement('div');
+    panel.style.cssText = 'display:none;position:absolute;right:60px;bottom:0;' +
+        'width:190px;padding:12px;border-radius:14px;background:rgba(24,24,28,.94);' +
+        'box-shadow:0 6px 22px rgba(0,0,0,.45);';
+
+    var title = document.createElement('div');
+    title.textContent = '格力空调';
+    title.style.cssText = 'font-weight:600;margin-bottom:8px;';
+    panel.appendChild(title);
+
+    var tempRow = document.createElement('div');
+    tempRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;' +
+        'margin-bottom:10px;';
+    var minus = document.createElement('button');
+    minus.textContent = '−';
+    var tempVal = document.createElement('span');
+    tempVal.textContent = st.temp + '℃';
+    tempVal.style.cssText = 'font-size:16px;font-weight:600;';
+    var plus = document.createElement('button');
+    plus.textContent = '+';
+    [minus, plus].forEach(function (b) {
+        b.style.cssText = 'width:34px;height:34px;border-radius:10px;border:0;' +
+            'background:rgba(255,255,255,.14);color:#fff;font-size:16px;';
+    });
+    tempRow.appendChild(minus);
+    tempRow.appendChild(tempVal);
+    tempRow.appendChild(plus);
+    panel.appendChild(tempRow);
+
+    var onBtn = document.createElement('button');
+    onBtn.textContent = '开 空 调';
+    var offBtn = document.createElement('button');
+    offBtn.textContent = '关 空 调';
+    [onBtn, offBtn].forEach(function (b) {
+        b.style.cssText = 'display:block;width:100%;height:40px;margin-top:8px;' +
+            'border-radius:10px;border:0;font-size:14px;';
+    });
+    onBtn.style.cssText += 'background:#2b7cff;color:#fff;';
+    offBtn.style.cssText += 'background:rgba(255,255,255,.14);color:#fff;';
+    panel.appendChild(onBtn);
+    panel.appendChild(offBtn);
+
+    var tip = document.createElement('div');
+    tip.style.cssText = 'margin-top:8px;font-size:11px;opacity:.7;';
+    tip.textContent = '手机对着空调，几米内';
+    panel.appendChild(tip);
+
+    box.appendChild(btn);
+    box.appendChild(panel);
+    document.body.appendChild(box);
+
+    function say(msg) {
+        tip.textContent = msg;
+        tip.style.opacity = '1';
+    }
+
+    function send(power) {
+        st.power = power;
+        say('发射中…');
+        ir.sendGree({power: power, mode: st.mode, temp: st.temp, fan: 0})
+            .then(function (r) {
+                say((r && r.hex ? '已发 ' + r.hex.slice(0, 8) + '…' : '已发射'));
+            })
+            .catch(function (e) {
+                say('失败：' + ((e && e.message) || e));
+            });
+    }
+
+    btn.addEventListener('click', function () {
+        var open = panel.style.display === 'block';
+        panel.style.display = open ? 'none' : 'block';
+    });
+    minus.addEventListener('click', function () {
+        if (st.temp > 16) st.temp--;
+        tempVal.textContent = st.temp + '℃';
+    });
+    plus.addEventListener('click', function () {
+        if (st.temp < 30) st.temp++;
+        tempVal.textContent = st.temp + '℃';
+    });
+    onBtn.addEventListener('click', function () { send(true); });
+    offBtn.addEventListener('click', function () { send(false); });
+})();

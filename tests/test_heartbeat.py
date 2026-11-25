@@ -444,15 +444,39 @@ class HeartbeatNoiseTests(HeartbeatBase):
         msense.assert_not_called()
         self.assertEqual(buf.getvalue(), "")
 
-    def test_unconfigured_ha_loop_no_start_log(self):
-        """未配置 HA 且未注入自定义感知：heartbeat_loop 不启动、不打印
-        "引擎已启动"（完全跳过口径）。"""
+    def test_unconfigured_ha_loop_keeps_ticks_but_skips_sensing(self):
+        """HA 未配置/关闭：循环照跑（常驻节拍不能陪葬），但绝不感知家电。
+
+        2026-11-22 口径变更：原实现在 HA 未配置时直接 return，等于把看门狗/
+        情绪快照/主动性/灵魂回写/待办老化/证书监控一起停掉——HA 开关被误当
+        成整台心跳的总闸。现在改为「只跳过感知这一条」，其余节拍照跑。
+        """
         with mock.patch.object(heartbeat, "_ha_configured", return_value=False), \
                 mock.patch.object(heartbeat.time, "sleep") as msleep, \
+                mock.patch.object(heartbeat, "_default_sense") as msense, \
+                mock.patch.object(heartbeat, "_default_sense_states") as mstates, \
+                mock.patch.object(heartbeat, "_default_ask") as mask, \
                 contextlib.redirect_stdout(io.StringIO()) as buf:
             heartbeat.heartbeat_loop(max_rounds=1)
-        msleep.assert_not_called()
-        self.assertEqual(buf.getvalue(), "")
+        msleep.assert_called()            # 循环仍在跑
+        msense.assert_not_called()        # 但没去感知家电
+        mstates.assert_not_called()
+        mask.assert_not_called()          # 也没叫模型
+        out = buf.getvalue()
+        self.assertIn("HA 家电感知已关闭", out)
+        self.assertNotIn("正在监听家庭环境", out)
+
+    def test_ha_enabled_env_switch_off_means_unconfigured(self):
+        """XIAOJU3_HA_ENABLED=0 时 _ha_configured() 必须判为未配置（可回退）。"""
+        import home_tools
+        with mock.patch.dict(os.environ, {"XIAOJU3_HA_ENABLED": "0"}), \
+                mock.patch.object(home_tools, "HA_URL", "http://127.0.0.1:8123",
+                                  create=True):
+            self.assertFalse(heartbeat._ha_configured())
+        with mock.patch.dict(os.environ, {"XIAOJU3_HA_ENABLED": "1"}), \
+                mock.patch.object(home_tools, "HA_URL", "http://127.0.0.1:8123",
+                                  create=True):
+            self.assertTrue(heartbeat._ha_configured())
 
     def test_injected_sense_bypasses_unconfigured_guard(self):
         """注入自定义感知的测试/定制场景不受未配置 guard 拦截（离线可测）。"""

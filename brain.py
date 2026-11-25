@@ -103,7 +103,8 @@ import requests.packages.urllib3.util.connection as urllib3_cn
 import xiaoju3
 from xiaoju3 import (AGENT_STATE_DIR, CLOUD_KEY, CLOUD_URL, CLOUD_MODEL,
                      MAX_MESSAGES, LOCAL_URL, LOCAL_MODEL, LOCAL_MODEL_SMALL,
-                     LOCAL_PROBE_URL, LOCAL_TIMEOUT, USER_CITY, USER_DISTRICT)
+                     LOCAL_PROBE_URL, LOCAL_TIMEOUT, USER_CITY, USER_DISTRICT,
+                     OLLAMA_KEEP_ALIVE as KEEP_ALIVE)
 from permission import permission_manager
 import prompts
 import tools
@@ -2003,6 +2004,34 @@ _MEMORY_PREFERENCE_RE = re.compile(
 _MEMORY_REMEMBER_RE = re.compile(r'(?:请|帮我|麻烦你|麻烦|你)?记住[:：,，、]?\s*\S')
 _MEMORY_SENTENCE_SPLIT_RE = re.compile(r'[。！？!?；;\n]+')
 
+# 五类触发词（2026-11-21 老板拍板 A 方案：只扩关键词规则，零 token、零依赖）。
+# 背景：原规则只认「句首偏好」与「记住…」两种，生产跑一个多月 long_term.memories
+# 只落了 1 条，等于长期记忆是空的。这里按 偏好/习惯/约定/称呼/事实 五类补齐，
+# 全部纯正则本地计算，不调任何模型或网络。
+# 顺序即优先级：越具体的类别越靠前，避免「以后」把「我喜欢」抢走。
+_MEMORY_RULE_TABLE = (
+    ("preference", re.compile(
+        r'(我不?喜欢|我不爱|我最喜欢|我讨厌|我偏好|我偏爱|我爱吃|我不吃'
+        r'|我受不了|我吃不?了辣)')),
+    ("address", re.compile(
+        r'(叫我|喊我|称呼我|我叫|我的名字|我姓)')),
+    ("habit", re.compile(
+        r'(我(?:一般|通常|平时|每天|每晚|习惯|总是|从来不|老是))')),
+    ("agreement", re.compile(
+        r'(以后(?:都|就|别|不再|不要|要)|下次(?:都|就|别|要)|我们说好|说好了'
+        r'|约定好|别再给我|不要忘了)')),
+    ("fact", re.compile(
+        r'(我是|我在|我住|我家|我的生日|我今年|我上班|我工作|我有'
+        r'(?:一|两|三|四|五|个|只|条|位|台))')),
+)
+# 垃圾过滤硬门槛（防「瞎兜底」写进一堆废话）
+_MEMORY_FIRST_PERSON_RE = re.compile(r'我')
+_MEMORY_QUESTION_RE = re.compile(r'[?？]|(?:吗|呢|么)\s*$')
+_MEMORY_HYPOTHETICAL_RE = re.compile(r'^\s*(?:如果|假如|假设|要是|万一|若是)')
+_MEMORY_MIN_LEN = 4
+_MEMORY_MAX_LEN = 80
+
+
 # 回答前注入的记忆条数与系统上下文前缀（前缀与 _build_messages 白名单、
 # main._inject_long_term_memories 完全一致，保证随历史回灌时不被剔丢）
 MEMORY_CONTEXT_LIMIT = 5
@@ -2428,15 +2457,68 @@ def _get_state_manager():
         return None
 
 
+def _memory_capture_enabled():
+    """五类长期记忆抓取开关（XIAOJU3_MEMORY_CAPTURE，缺省开）。
+
+    缺省开：长期记忆本该记得住主人说过的事，而旧规则只认「句首偏好」和
+    「记住…」两种句子，生产跑一个多月只落 1 条。置 0 后只剩原有两条规则，
+    行为与 2026-11-21 之前一致，可一键回退。
+    """
+    return str(os.environ.get("XIAOJU3_MEMORY_CAPTURE", "1")).strip().lower() \
+        in ("1", "true", "on")
+
+
+def _classify_memory_sentence(text):
+    """按五类触发词给句子归类；不命中返回 None。纯本地正则，零 token。"""
+    for category, pattern in _MEMORY_RULE_TABLE:
+        if pattern.search(text):
+            return category
+    return None
+
+
+def _memory_sentence_acceptable(text):
+    """扩展规则的追加门槛：第一人称、非疑问、非假设、长度合理。
+
+    只拦明显不是「主人的事实」的句子（问句、假设句、太短/太长的），
+    不放宽到把整段话都记下来。
+    """
+    if _MEMORY_FIRST_PERSON_RE.search(text) is None:
+        return False
+    if _MEMORY_QUESTION_RE.search(text) or _MEMORY_HYPOTHETICAL_RE.search(text):
+        return False
+    return _MEMORY_MIN_LEN <= len(text) <= _MEMORY_MAX_LEN
+
+
 def _extract_memory_sentence(message):
-    """按句切分用户消息，返回首个命中关键词规则的句子；无命中返回 None。"""
+    """按句切分用户消息，返回首个命中规则的句子；无命中返回 None。
+
+    原有两条规则（句首偏好 / 记住嘱托）恒定生效；五类扩展规则由
+    _memory_capture_enabled() 控制，可一键回退到旧行为。
+    """
+    capture = _memory_capture_enabled()
     for sentence in _MEMORY_SENTENCE_SPLIT_RE.split(message or ""):
         text = sentence.strip()
         if not text:
             continue
+        # 疑问句永不落库：问「我喜欢这个吗？」不是陈述事实（新旧规则一致）
+        if _MEMORY_QUESTION_RE.search(text):
+            continue
         if _MEMORY_PREFERENCE_RE.search(text) or _MEMORY_REMEMBER_RE.search(text):
             return text
+        if not capture:
+            continue
+        if not _memory_sentence_acceptable(text):
+            continue
+        if _classify_memory_sentence(text):
+            return text
     return None
+
+
+def _memory_category_of(text):
+    """落库分类：偏好优先，其次五类触发词，兜底 event（沿用旧口径）。"""
+    if _MEMORY_PREFERENCE_RE.search(text or ""):
+        return "preference"
+    return _classify_memory_sentence(text or "") or "event"
 
 
 def _remember_user_facts(message):
@@ -2451,8 +2533,7 @@ def _remember_user_facts(message):
     manager = _get_state_manager()
     if manager is None:
         return
-    category = ("preference" if _MEMORY_PREFERENCE_RE.search(sentence)
-                else "event")
+    category = _memory_category_of(sentence)
     try:
         tag, impact = _memory_emotion_meta(sentence)
         manager.save_memory(category, sentence, emotion_tag=tag,
@@ -2587,6 +2668,23 @@ def _inject_memory_context(messages, limit=MEMORY_CONTEXT_LIMIT):
 
 # ============================ 双脑推理（§3） ============================
 
+def _caller_tag(depth=1):
+    """调用来源标记（模块.函数名），用于把「谁在问模型」写进日志。
+
+    2026-11-22 加：生产上出现过「没人说话、模型自己冒出来」的情况，
+    当时只能靠外部进程表猜调用方。模型调用频率很低（每分钟远不到一次），
+    每次打一行来源，排查时一眼就能看出是小橘哪条后台路径发的
+    （心跳决策 / 主动性引擎 / 待办抽取 / 灵魂回写 …）。
+    """
+    try:
+        import sys
+        f = sys._getframe(depth + 1)
+        mod = str(f.f_globals.get("__name__", "") or "?")
+        return mod + "." + f.f_code.co_name
+    except Exception:
+        return "?"
+
+
 def ask_local(msgs, model=None):
     """本地 Ollama 推理（/api/chat）。异常向上抛，由 smart_ask 热切换云端。
 
@@ -2597,8 +2695,9 @@ def ask_local(msgs, model=None):
     # temperature 放 options 内：Ollama /api/chat 的 schema 要求采样参数
     # 全部收在 options 里，放顶层不生效
     payload = {"model": model or LOCAL_MODEL, "messages": msgs,
-               "stream": False, "keep_alive": -1,
+               "stream": False, "keep_alive": KEEP_ALIVE,
                "options": {"temperature": LLM_TEMPERATURE}}
+    print(f"🏠 [本地模型] 来源={_caller_tag()} 模型={model or LOCAL_MODEL}")
     _t0 = time.perf_counter()
     resp = requests.post(LOCAL_URL, json=payload,
                          timeout=LOCAL_GENERATE_TIMEOUT).json()
@@ -2623,6 +2722,7 @@ def ask_cloud(messages):
     # temperature 顶层字段：DeepSeek /chat/completions 的 schema（与 Ollama 不同）
     payload = {"model": CLOUD_MODEL, "messages": messages, "stream": False,
                "temperature": LLM_TEMPERATURE}
+    print(f"☁️ [云端模型] 来源={_caller_tag()} 模型={CLOUD_MODEL}")
 
     try:
         # timeout 元组（#260）：标量值只约束单次 socket 读，防不住"每 29s
@@ -3389,7 +3489,7 @@ def _ask_local_stream(msgs, on_event, model=None, event_type="think",
     react_guard=True（首轮工具判定调用方）：正文增量过 ReAct 泄漏缓冲
     ——协议标记后内容转 think 事件，绝不裸奔上屏（v2.3.7 修 B）。"""
     payload = {"model": model or LOCAL_MODEL, "messages": msgs,
-               "stream": True, "keep_alive": -1,
+               "stream": True, "keep_alive": KEEP_ALIVE,
                "options": {"temperature": LLM_TEMPERATURE}}
     chunks = []
     th_chunks = []
@@ -3447,7 +3547,7 @@ def _ask_local_stream(msgs, on_event, model=None, event_type="think",
         if not body.strip():
             try:
                 retry = {"model": model or LOCAL_MODEL, "messages": msgs,
-                         "stream": False, "keep_alive": -1, "think": False,
+                         "stream": False, "keep_alive": KEEP_ALIVE, "think": False,
                          "options": {"temperature": LLM_TEMPERATURE,
                                      "num_predict": 400}}
                 r2 = requests.post(LOCAL_URL, json=retry,

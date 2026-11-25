@@ -32,6 +32,12 @@ BACKOFF_SCHEDULE = (60, 300, 1800, 7200)    # 退避秒数：1m→5m→30m→2h 
 BACKLOG_COUNT_THRESHOLD = 5                 # 积压件数阈值（§十.11 生活事件）
 BACKLOG_AGE_THRESHOLD = 7200                # 最老件年龄阈值（秒）
 DEFAULT_CORE_URL = ""                       # XIAOJU3_SOUL_CORE 注入（空=未启用）
+BUNDLE_RETRY_COOLDOWN = 1800                # 每日全量打包失败后的冷却（秒）：
+                                            # 失败不写水位，否则每 60 秒重打一次、
+                                            # 每 60 秒刷一条失败日志（2026-11-22 实锤）
+ALERT_COOLDOWN = 3600                       # 积压提示重复播报冷却（秒）
+_last_bundle_fail_ts = 0.0                  # 上次打包失败时刻（进程内）
+_last_alert_ts = 0.0                        # 上次积压提示时刻（进程内）
 
 _outbox_lock = threading.Lock()             # S2：心跳线程与退出链并发 flush
 
@@ -152,6 +158,10 @@ class SoulOutbox:
     def enqueue(self, bundle_path, core_url, device_id=None, now=None):
         with _outbox_lock:
             entries = self._load()
+            # 同一个包文件只保留一条：每日全量包是固定名（backups/soul_daily.zip），
+            # 反复入队会让队列只增不减（生产实锤堆到 269 条且全指同一文件）。
+            entries = [e for e in entries
+                       if e.get("bundle_path") != bundle_path]
             entry = {"bundle_path": bundle_path, "core_url": core_url,
                      "device_id": device_id or "", "attempts": 0,
                      "next_ts": (now or time.time()),
@@ -250,6 +260,7 @@ def heartbeat_soul_tick(now=None):
       固定名 backups/soul_daily.zip 覆盖写（不堆积）；
     - 返回状态串（有动作/告警时）或 None（心跳打印节流由调用方定）。
     """
+    global _last_bundle_fail_ts, _last_alert_ts
     now = now or time.time()
     core = (os.environ.get("XIAOJU3_SOUL_CORE", "") or "").strip()
     if not core:
@@ -264,7 +275,7 @@ def heartbeat_soul_tick(now=None):
             last = f.read().strip()
     except OSError:
         last = ""
-    if last != today:
+    if last != today and (now - _last_bundle_fail_ts) >= BUNDLE_RETRY_COOLDOWN:
         try:
             daily_path = os.path.join(PROJECT_ROOT, "backups",
                                       "soul_daily.zip")
@@ -274,12 +285,14 @@ def heartbeat_soul_tick(now=None):
                 f.write(today)
             notes.append(f"每日全量入队（{r['size']}B）")
         except Exception as e:
+            _last_bundle_fail_ts = now
             notes.append(f"每日全量打包失败: {e}")
     done = process_outbox(box, token=token)
     if done:
         notes.append(f"投递 {done} 件")
     alert = box.backlog_alert(now=now)
-    if alert:
+    if alert and (now - _last_alert_ts) >= ALERT_COOLDOWN:
+        _last_alert_ts = now
         notes.append(alert)
     return "；".join(notes) if notes else None
 

@@ -378,17 +378,33 @@ class MainFlowTests(unittest.TestCase):
         s.mspawn.assert_called_once_with()          # 开窗前先拉后台服务
         s.fake_webview.start.assert_called_once()   # 导航回调经 start 执行
 
-    def test_timeout_still_navigates_and_hints_title(self):
-        """探测超时：窗口照常导航 :5003（WebView2 错误页兜底，稍后刷新即恢复）
-        + 标题追加"主程序未启动"提示；关窗仍回收自拉进程。"""
+    def test_timeout_keeps_placeholder_and_retries(self):
+        """本地优先铁律（2026-11-20 老板令）：探测超时**不许**把窗口切到
+        ERR_CONNECTION_REFUSED 错误页，必须留在占位页、露重试入口、继续轮询。
+
+        旧语义（导航到死地址）已作废：那正是老板看到「127.0.0.1 拒绝连接」
+        的来源之一。"""
         proc = mock.MagicMock()
-        rc, s, _ = self._run_main(main_running=False, ready=False,
-                                  spawn_proc=proc)
+        with mock.patch.object(launcher, "LOCAL_READY_RETRY_S", 0.05), \
+                mock.patch.object(launcher, "LOCAL_READY_POLL_S", 0.01), \
+                mock.patch.object(launcher, "_is_port_listening",
+                                  return_value=False):
+            rc, s, out = self._run_main(main_running=False, ready=False,
+                                        spawn_proc=proc)
         self.assertEqual(rc, 0)
-        s.window.load_url.assert_called_once_with(launcher.CONSOLE_URL)
-        title_js = s.window.evaluate_js.call_args[0][0]
-        self.assertIn("主程序未启动", title_js)
-        s.mkill.assert_called_once_with(proc)
+        s.window.load_url.assert_not_called()          # 绝不导航到死地址
+        js_all = " ".join(str(c) for c in s.window.evaluate_js.call_args_list)
+        self.assertIn("本地服务", js_all)              # 标题/占位页说清状态
+        self.assertIn("retry", js_all)                 # 露出重试入口
+        self.assertIn("本地服务", out)
+        s.mkill.assert_called_once_with(proc)          # 关窗仍回收自拉进程
+
+    def test_placeholder_has_manual_retry_button(self):
+        """占位页锚：含手动重试出口（本地服务慢启动时用户可自己点）。"""
+        html = launcher.PLACEHOLDER_HTML
+        self.assertIn("id='retry'", html)
+        self.assertIn("127.0.0.1:5003/console", html)
+        self.assertIn("立即重试进入", html)
 
     def test_spawned_launcher_killed_on_window_close(self):
         """关闭清理：窗口关闭后整树终止自拉的 xiaoju3_launcher.py 进程。"""
@@ -503,14 +519,22 @@ class StaticContractTests(unittest.TestCase):
         self.assertIn('f"http://{DEFAULT_HOST}:', self.src)   # 回环 URL 构造点
 
     def test_entrypoint_shape(self):
-        """入口形态：先拉后台服务 → create_window(1200x800) → start →
-        __main__ 守卫。"""
+        """入口形态：先拉后台服务 → create_window(1200x800) → start → __main__ 守卫。
+
+        2026-11-21 契约更新（老板令「跨版本设置保留」）：start 调用从
+        `webview.start(_navigate_when_ready)` 变为显式带 private_mode=False +
+        storage_path（主题/页面设置要落盘跨重启、跨版本留存）。旧断言按原形态
+        锁定已不成立，这里改锁新形态，持久化细节另见
+        tests/test_settings_persist_across_versions.py。
+        """
         self.assertIn("ensure_backend_services()", self.src)
         self.assertIn(
             "webview.create_window(WINDOW_TITLE, html=PLACEHOLDER_HTML",
             self.src)
         self.assertIn("width=WINDOW_WIDTH, height=WINDOW_HEIGHT", self.src)
-        self.assertIn("webview.start(_navigate_when_ready)", self.src)
+        self.assertIn("webview.start(_navigate_when_ready, private_mode=False",
+                      self.src)
+        self.assertIn("storage_path=_profile", self.src)
         self.assertIn('if __name__ == "__main__":', self.src)
 
     def test_window_constants_user_spec(self):
@@ -910,6 +934,36 @@ class SingleInstanceGateTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("复用后端启动控制台窗口", out.getvalue())
         fake_webview.create_window.assert_called_once()   # 出窗（未退出）
+
+    def test_gate_zombie_instance_still_starts_backend(self):
+        """僵尸实例锚（2026-11-20 老板实锤，控制台必须本地可用）：
+
+        残留进程占着互斥体（_SI_ALREADY=True），但既唤不到窗口、5003 也没
+        在监听 —— 旧实现直接 return 0，用户双击后看到的就是
+        ERR_CONNECTION_REFUSED（窗口在、后端空）。新语义：不退出，照常拉
+        后端并出窗。
+        """
+        fake_webview = mock.MagicMock()
+        out = io.StringIO()
+        with _fake_webview(fake_webview), \
+                mock.patch.object(launcher, "_SI_ALREADY", True), \
+                mock.patch.object(launcher, "_another_instance_serving",
+                                  return_value=False), \
+                mock.patch.object(launcher, "_activate_existing_window",
+                                  return_value=False), \
+                mock.patch.object(launcher, "ensure_backend_services",
+                                  return_value=None) as mspawn, \
+                mock.patch.object(launcher, "_is_main_running",
+                                  return_value=True), \
+                mock.patch.object(launcher, "wait_for_dashboard_ready",
+                                  return_value=True), \
+                mock.patch.object(launcher, "stop_backend_launcher"), \
+                contextlib.redirect_stdout(out):
+            rc = launcher.main([])
+        self.assertEqual(rc, 0)
+        self.assertIn("残留实例", out.getvalue())
+        fake_webview.create_window.assert_called_once()   # 必须出窗
+        mspawn.assert_called_once()                       # 必须拉后端
 
     def test_mutex_guard_skips_backend_roles(self):
         """互斥体角色守卫锚（v23 冒烟实锤后补）：导入期建锁仅限桌面角色

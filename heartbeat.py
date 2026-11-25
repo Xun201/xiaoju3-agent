@@ -110,7 +110,15 @@ def _filter_volatile_lines(text):
 
 
 def _ha_configured():
-    """HA 是否已配置（HA_URL 非空；延迟导入 home_tools 便于测试注入）。"""
+    """HA 是否已配置且启用（HA_URL 非空，且 XIAOJU3_HA_ENABLED 未被关掉）。
+
+    2026-11-22 老板定：HA 先不恢复（token 空、地址连不通），把「感知家电」
+    这条关掉；但心跳里其余常驻节拍（依赖看门狗/情绪快照/主动性/灵魂回写/
+    待办老化/证书监控）必须照旧跑，所以开关只作用于感知这一条。
+    """
+    if str(os.environ.get("XIAOJU3_HA_ENABLED", "1")).strip().lower() in (
+            "0", "off", "false", "no"):
+        return False
     try:
         import home_tools
         return bool(str(getattr(home_tools, "HA_URL", "") or "").strip())
@@ -557,11 +565,16 @@ def heartbeat_loop(interval=None, sense_fn=None, ask_fn=None, execute_fn=None,
     """
     if interval is None:
         interval = HEARTBEAT_INTERVAL
-    # 🛡️ HA 未配置（离线降级模式）且未注入自定义感知：循环不启动、不打印
-    # 任何日志（2026-10-02 用户口径"完全跳过"）
-    if sense_fn is None and sense_states_fn is None and not _ha_configured():
-        return
-    print("💓 [心跳] 引擎已启动，正在监听家庭环境...")
+    # 🛡️ HA 未配置/已关闭：只跳过「感知家电」这一条（heartbeat_once 内部
+    # 会直接返回），其余常驻节拍照跑。2026-11-22 实锤：原实现在这里直接
+    # return，等于把看门狗/情绪快照/主动性/灵魂回写/待办老化/证书监控
+    # 一起停掉——HA 开关被误当成整台心跳的总闸，语义过宽。
+    if sense_fn is None and sense_states_fn is None:
+        if _ha_configured():
+            print("💓 [心跳] 引擎已启动，正在监听家庭环境...")
+        else:
+            print("💓 [心跳] 引擎已启动（HA 家电感知已关闭，"
+                  "常驻节拍照跑：看门狗/情绪/主动性/灵魂回写/待办老化/证书）")
     rounds = 0
     while True:
         time.sleep(interval)

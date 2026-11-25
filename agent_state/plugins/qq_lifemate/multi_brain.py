@@ -140,7 +140,7 @@ def _extract_once(chat_text, angle):
             {"role": "user", "content":
                 _EXTRACT_SYS.split("{chat}")[0].split("视角任务")[0]
                 + "对话历史：\n" + chat_text}],
-        "stream": False, "keep_alive": -1,
+        "stream": False, "keep_alive": _env("XIAOJU3_OLLAMA_KEEP_ALIVE", "30s"),
         "options": {"temperature": 0.5}}
     t0 = time.perf_counter()
     r = requests.post(_env("LOCAL_URL"), json=payload,
