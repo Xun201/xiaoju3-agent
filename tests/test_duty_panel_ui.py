@@ -95,6 +95,24 @@ class DutyBackendContractAnchors(unittest.TestCase):
         for key in ('"counts"', '"summary"'):
             self.assertIn(key, summ, "_duty_summary 返回体缺 %s" % key)
 
+    def test_cross_day_perception_filtered(self):
+        """跨日过滤锚（2026-11-26 实抓 bug）。
+
+        事故：接口 date=2026-11-26，但 items 里混着 2026-11-25T23:41 的察觉。
+        根因：proactive.get_sense_notes() 取「最近 N 条」不按日期过滤，而
+        sense_db 那一路是按 today 过滤的；两路合并后昨天深夜的事算进了今天。
+        修法=合并前按 ts 前缀过滤，只算今天的；没有 ts 的旧数据无依据判断，保留。
+        """
+        src = _read("xiaoju3_dashboard.py")
+        i = src.index("def api_duty_today()")
+        body = src[i:i + 6000]
+        self.assertIn('ts = str(note.get("ts") or "")', body,
+                      "察觉合并没取 ts，无法做跨日过滤")
+        self.assertIn("if ts and not ts.startswith(today):", body,
+                      "察觉合并缺跨日过滤：昨天的事会被算进今天")
+        self.assertIn("merged.append({\"ts\": ts,", body,
+                      "合并后的条目必须回填过滤用的 ts，不能另取一份")
+
 
 class ComposerColorAnchor(unittest.TestCase):
     """输入区配色锚（2026-11-19 老板选 A）。

@@ -3436,10 +3436,18 @@ def api_duty_today():
             if not isinstance(note, dict):
                 continue
             text = str(note.get("note") or "").strip()
+            # 2026-11-26 修：proactive.get_sense_notes() 取的是「最近 N 条」，
+            # 不按日期过滤；而 sense_db 那一路是按 today 过滤的。两路混进来后
+            # 「今日履职」会把昨天深夜的察觉算成今天（实抓：date=2026-11-26，
+            # items 里却是 2026-11-25T23:41 的察觉）。这里补上同口径日期过滤，
+            # 只把今天的察觉算进今天的首屏；没有 ts 的旧数据无依据判断，保留。
+            ts = str(note.get("ts") or "")
+            if ts and not ts.startswith(today):
+                continue
             if not text or text in seen_note:
                 continue
             seen_note.add(text)
-            merged.append({"ts": str(note.get("ts") or ""), "kind": "privacy",
+            merged.append({"ts": ts, "kind": "privacy",
                            "text": "察觉并避让：" + text})
         if merged:
             pro["sense_count"] = max(int(pro.get("sense_count") or 0), len(merged))
