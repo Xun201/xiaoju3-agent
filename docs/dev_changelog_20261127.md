@@ -284,3 +284,31 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
 
 ## 批186（2026-11-27 · zcode-包工头（套餐））：换机迁移预案封盘归档
 - 换机迁移预案作为重大里程碑封盘：全部交付物归档于 交付中心/汇报资料/换机迁移_批184/（01 排查与修复计划【已修复】标注版、02 结构设计图、03_software 四件清单、04 白皮书 v2）；实体化脚本 _ops/migration_workbench/（export 实测 manifest 9 条全带 SHA256、restore 六步交互）。三级兜底容错逻辑已入 git（fe1a864/11aeb20）。封盘纪律：台式机到位前不再投入迁移打包，精力回核心功能。
+
+## S4 封板 + 两项补充核实（2026-11-27 11:40 · 队长封板，秘书记录）
+
+**【S4 封板】判据通过：**
+1. 计划任务 `XJ3-Memory-Sync` **实抓已指向 `_ops\memory_sync_auto.py`**（Arguments = `-X utf8 F:\XUNandxiaoju3\_ops\memory_sync_auto.py --source xiaoju3-project --target xiaoju3-total --apply --allow-lossy`）；`MEM_GUARD_PCT` 在 auto 里 3 处（= 三道锁）、老脚本 0 处；LastRun 2026-11-27 08:40:50 Result=0，Next 2026-11-28 03:40。
+2. 补跑机制实锤：`StartWhenAvailable=True` 生效，11-27 03:40 因老板关机未跑，**08:40:50 补跑成功**（当时源库还在事故恢复中为空，验的是「空源不炸」）。
+3. 零消耗实锤：10:04 手动补跑，零新记忆秒退、**Ollama 进程 0 个**、台账记「无新记忆，跳过（零消耗）」。
+4. 对账归零：**分库 341 / 总库 348 / 差集 0**（锁 2026-11-27 11:00 时点值，PostgreSQL 实查 memory_units）。
+
+**观察项（不阻碍封板）：**
+- 有数据的自动同步完整链路，待 11-28 03:40 正常跑且 `source_total>0` 时补记。
+- `--allow-lossy` 的台账可观测性待查（已查：见下）。
+
+**告警规则：** 次日对账差集非 0，或台账出现 `lossy` / `dropped` → S4 降级「待复核」，群内告警，不许静默。
+
+**【补充核实一 · lossy 字段】结论：无 lossy 字段。**
+- 生产台账 `F:\XUNandxiaoju3\_ops\memory_sync_ledger.jsonl` 全量搜 `lossy|dropped|skipped`，只命中 `skipped` 2 条（11-26T23:59:45 夜间窗口、11-27T10:04:12 无新记忆），**无任何 `lossy` / `dropped` 字段**。
+- `_ops` 目录下所有 `.jsonl/.log/.txt` 搜 `lossy`：**0 命中**。
+- 说明：`--allow-lossy` 只控制「服务端丢弃抽不出事实的条目时是否判 FAIL」，属运行时判据开关，脚本不把它写进台账。
+
+**【补充核实二 · 交接单第二节旧指令】结论：已清。**
+- 现象：`_dev/handover/LATEST_HANDOVER.md` 第二节仍挂 2026-10-31 的旧账（#259 / todos #11 / todos #12），对包工头是误导。
+- 根因：第二节直接吃 `_dev/TASK_BUS.md` 的 `[指令]` 节，而 TASK_BUS **最后更新停在 2026-11-17**（已超 48 小时）。
+- 修法（改生成器，不是改产物——否则下次重生成又回来）：`_dev/make_handover.py` 的 `grab_taskbus_open()` 开头加「源超 48 小时未更新」判断，命中直接返回固定提示。改前备份 `_dev/make_handover.py.bak-20261127-1141`（13,472 B）、`_dev/handover/LATEST_HANDOVER.md.bak-20261127-1141`（9,704 B）。
+- 验证：`py_compile` exit 0；重生成后交接单 9,265 B，第二节回读为
+  `> ⚠️ TASK_BUS 已停更（最后更新 2026-11-17），本节暂空，以群指令为准。`；全文 grep `#259` = 0 次、`todos #11` = 0 次。
+
+*封板人：队长 ｜ 记录：秘书 ｜ 时间：2026-11-27 11:40*
