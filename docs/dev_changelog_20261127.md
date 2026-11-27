@@ -660,3 +660,41 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 - 隔离库冷备 `F:\XJ3_rollback\20261127_before_ds_decision\staging_before_consolidate_20261127.json`（15,161 B / 15 条）在位，可随时重建隔离库。
 
 *以上为补写。*
+
+
+---
+
+## 批192 · 方向判断 + 现场演示细节 + HITL 核实 —— 2026-11-27 17:1x
+
+**【真实发生时间】2026-11-27 16:51–17:15｜【补写时间】2026-11-27 17:15**
+
+**老板要求**：全面侦查 + 脑暴 + 拷问，回答「方向是什么、能做什么架构、生态位在哪」；随后追加「要细节不是泛泛而谈」。
+
+**做法**：按老板早前定的四步（侦查→脑暴→拷问→落方向）执行。侦查靠搜索片段取证（本机 web_fetch 与 zhipu 阅读器本轮仍全线失败）；其余为本地只读实抓。产出三份文档，均在 `交付中心\汇报资料\方向侦查_20261127\`。
+
+**侦查结论（三个位置已被占）**
+- 家庭 AI 管家：Alexa+ / Gemini for Home / Home Assistant Assist；HA 已有本地语音 + Matter，社区有人做双 HA + webhook 心跳 failover。
+- AI 治理网关：Simplaix Gateway、airlock、Obot MCP Gateway —— agent 身份 / 凭据 / 策略 / 工具级审计 / 限流，但都在**云侧、工具侧**。
+- 个人常驻助手：OpenClaw（34.7 万星、MIT、多渠道 daemon）、Letta、Rewind —— **单机**。
+- 空缺：**设备之间的执行与接管**这一层（有身份、有授权、有审计、能接管）。
+
+**方向建议（待老板拍板）**：定位「家里所有设备/工具/模型之间的可追责总线」；断联接管做唯一演示口；可追责做成护城河细节而非卖点第一句。
+
+**现场 3 分钟四幕（逐秒写在细节文档）**：`/api/mesh/devices` 现场实抓（orangepi-3b online、L0、caps 4 项 sensor.poll/timer.cron/notify.push/io.gpio、reputation 1.2、stale 38）→ `POST /api/mesh/dispatch`（`mesh_scheduler.py:189` 入队、`:224` 仲裁、状态机 queued→dispatched→done→dead 死信不丢；高危走 `lease_manager.py:355 check_dispatch_right` fail-closed）→ 停三进程 → grep 审计（dispatch_decision / memory / hitl 三类）。
+
+**两个硬缺陷（实测，决定这一幕演不了）**
+1. 值班态不干活：`_ops/standby/xj3_standby.py` 52–55 行 `PROBE_INTERVAL=60 / FAIL_SUSPECT=2 / FAIL_CONFIRM=3 / RECOVER_NEED=5` → 最快 **180 秒**进值班；286–290 行原文「本次只记录，不接家电/提醒/QQ」。
+2. HITL 熔断生产不可达（秘书独立查实，套餐原判「半能演」已更正为「演不了」）：
+   - 接线在 `tools.py:437-441`（不在 brain.py）。
+   - `_HIGH_RISK_TOOLS = risk_high_set()` 实抓仅 3 个：`desktop_run_skill`/`restart_service`/`system_manage`；`write_file`/`adb_tap`/`adb_swipe`/`control_ha_device` 只在 `danger_set()`，**不进这道门**。
+   - 触发还要求权限 ≥ Lv.4（adb_full）或持 system_manage；生产 `identity.json` 实抓 `current_level="Lv.3"` → 门永不开。
+   - 审计写错目录：`hitl_token.py:132-137 _events_path()` → `DATA_ROOT/_dev/agent_events.jsonl`，**该文件在生产不存在**；面板读 `agent_state/agent_events.jsonl`，48 条事件中 `category=hitl` **0 条**。（与 C4 修 ntfy_push 同一处坑，hitl_token 这份漏改。）
+   - 公钥真注册过：`agent_state/hitl_pubkeys.json` console 指纹 `1ce55231`，2026-11-20 10:03:26，未吊销。
+
+**补缺口工时**
+- 值班真接管 2 天、`--fast` 演示模式 0.5 天、派活演示脚本 0.5 天、迁移端到端演练 1 天 = **4.5 天**。
+- HITL 修复 1 天：审计落点 0.2 / 高危集合纳入 control_ha_device+write_file 0.3 / 权限是否升 Lv.4 0.2 / 真触发演练 0.3（两处碰生产需批）。
+
+**未做**：未改任何生产文件、未改配置、未开 worker、未动记忆库；三份文档之外只写了这段 changelog 与 BOOT/共享记忆库三处记账。
+
+*以上为补写。*
