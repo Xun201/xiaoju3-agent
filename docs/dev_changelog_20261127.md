@@ -737,3 +737,21 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 **秘书独立复核（不采信转述）**：`tools.py` 未改（git status）｜`hitl_token.py +13/−3`、`tool_registry.py +8/−2`（git diff --stat）｜`risk_high_set()` 真跑 = 5 个工具、`danger_set()` = 5 个且 `adb_*` 不在｜七套件复跑 **199 passed**｜全仓回归 **4393 passed / 0 failed / 42 skipped**。
 
 **没做 / 挂账**：①派活演示脚本需要控制台会话令牌才能真派活（0.5 天）②换机迁移端到端演练 1 天排队中 ③生产 `--fast` 与 Lv.4 均未上产（等老板说「装」）④板端 `xj3-standby.service` 仍 `disabled`，真关机演练要老板在场。
+
+---
+
+## 批193 续（2026-11-27 17:2x–17:4x）换机迁移脚本端到端演练：跑一遍抓出四个真缺陷，全修
+
+老板令「所有东西全部开工，修完 bug 也是进度」。迁移这套 147 行导出器 + 67 行 `restore.bat` 此前**从未端到端跑过**，这次真跑（`--quick` 预演，不拷 G 级数据，守老板「迁移类活不真拷几个 G」的令），抓出四个都不会自己报错的缺陷：
+
+1. **`REPO` 少算一层**（`export_workbench.py:19`）：文件在 `_ops/migration_workbench/` 下，原代码只退两层 → `REPO = F:\Orangepi_number3\_ops`。后果是第 3/5 步去 `_ops\.scratch\` 找软件清单，**4 个清单文件（winget / pip / git-config / vscode 插件）全部静默跳过**，manifest 看着完整实则少一半——这正是老板最恨的假绿。修成退三层；`ENTRIES` 从 **9 条变 14 条**，`software/*` 五条全现，缺的 `powershell-profile.ps1` 现在**明确标 missing** 而不是消失。
+2. **Hindsight 数据目录写死 C 盘**（`:26` `C:\Users\Xun\.pg0\...`）：换机换盘即失配，也违反「不许写死盘符」。改 `resolve_hindsight_pg0()` 三级兜底（环境变量 `XJ3_HINDSIGHT_PG0` → 家目录 `.pg0/instances/hindsight/data` → 常见盘符探测），都找不到返回空串由调用方标 missing。实测解析成功。
+3. **目录条目没有内容指纹**：原来只有 `files`/`bytes`，条数一样换内容看不出来，与红线「manifest 每条须 SHA256」不符。新增 `dir_rollup()`（按相对路径排序，把「相对路径+文件 sha256」滚成一条总 hash），三个目录条目实测都有指纹：`data/xiaoju3_data 8b5f91c49f92` / `data/hindsight_pg0 f7c8af2b5e6c` / `data/keys_certs 6e9f1e594126`。
+4. **`restore.bat` 第 37 行是条假命令**：`git bundle unpack-head ... 2>nul` —— git 根本没有 `unpack-head` 子命令，而且 `2>nul` 把它自己的失败也吞了，新机上会静默什么都没做还以为还原了。改成 `tar -x -f repo\worktree.tar -C <目标目录>`，并对 `git clone` / `tar` 各挂一条 `if errorlevel 1` 警告，不再静默。
+5. 顺带：`restore.bat` 第 5 步要 `config/mcp.json`，但导出器根本没产出这一件 → 补进 `INCLUDE_PRODUCTION`；大件清单原来自每条各写一次 `models/README.txt`，manifest 里出现**重复 rel** → 合成一条把所有大件列全。
+
+**新增 `verify_restore.py`（那一步「逐项校验」原来只写在提示语里，没有代码）**：按 manifest 逐条校验（文件比 SHA256、目录比 rollup、missing 直接判失败），失败就 exit 1 并打印补件清单；`restore.bat` 新增 **[0/6] 校验闸**，跑它、exit≠0 就打 `[阻断]`。对 `--quick` 预演包直接 exit 2 拒绝——防止有人把只有清单、没有数据的预演包搬去新机。
+
+**回归锚** `tests/test_migration_export_anchor.py` **19 passed**：锁 REPO 指到仓库根、pg0 三级兜底（env 优先 / 假路径不崩）、rollup 确定性 + 同长度换内容必须变 + 排除扩展名、**两份 rollup 实现必须同口径**（防漂移）、校验器对 missing/哈希不符必须 fail-closed、`restore.bat` 不许再出现 `unpack-head` 且必须真调校验器、manifest rel 不许重复。
+
+**如实说明**：只跑了 `--quick` 预演 + 真包校验逻辑，**没有真拷 G 级数据**（守老板迁移类活不占磁盘 IO 的令），所以「整包拷完 → 新机校验 → 六步恢复」这条完整链仍未真跑，挂账。
