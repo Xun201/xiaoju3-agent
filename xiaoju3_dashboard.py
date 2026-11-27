@@ -3305,6 +3305,7 @@ def _duty_items_from_events(lines, today):
     其余（bug_fix/decision 等开发自用类）不进履职屏。"""
     import json as _json
     items = []
+    mem_rows = []   # 记忆审计单独聚合：一轮回答写一条，逐条上屏会淹掉面板
     for raw in lines:
         try:
             ev = _json.loads(raw)
@@ -3329,6 +3330,26 @@ def _duty_items_from_events(lines, today):
                     "released": "任务归还"}.get(action)
             if name:
                 items.append({"ts": ts, "kind": "lease", "text": name})
+        elif cat == "memory" and action == "inject_with_links":
+            # 批187/C4：记忆注入审计。一天聚合成一行，明细留在事件行里可查。
+            d = ev.get("details") or {}
+            try:
+                mem_rows.append((ts,
+                                 len([i for i in (d.get("main_ids") or []) if i]),
+                                 len([i for i in (d.get("neighbor_ids")
+                                                  or []) if i])))
+            except (TypeError, AttributeError):
+                mem_rows.append((ts, 0, 0))
+    if mem_rows:
+        mem_rows.sort(key=lambda r: r[0])
+        last_ts = mem_rows[-1][0]
+        n_calls = len(mem_rows)
+        n_main = sum(r[1] for r in mem_rows)
+        n_nb = sum(r[2] for r in mem_rows)
+        items.append({"ts": last_ts, "kind": "memory",
+                      "text": ("翻出记忆 %d 次（共 %d 条，其中关联 %d 条；"
+                               "最近一次 %s）" % (n_calls, n_main, n_nb,
+                                               last_ts[11:16] or last_ts))})
     items.sort(key=lambda x: x["ts"])
     return items
 
@@ -3349,6 +3370,8 @@ def _duty_summary(items, proactive_block):
         parts.append(f"察觉并避让了 {counts['privacy']} 次不该看的画面")
     if counts["care"]:
         parts.append(f"主动关怀了你 {counts['care']} 次")
+    if counts.get("memory"):
+        parts.append(f"翻出记忆 {counts['memory']} 次")
     summary = "今天小橘：" + ("；".join(parts) if parts else "安静待命，没打扰你。")
     return {"counts": counts, "summary": summary}
 
