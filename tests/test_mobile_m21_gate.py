@@ -96,16 +96,19 @@ class GateRelayEntryAnchorTests(unittest.TestCase):
         self.assertIn("var RELAY_DEFAULT_URL = 'wss://198.18.6.73:8443';", self.js)
 
     def test_gate_autoclose_when_relay_usable(self):
-        """L2：中继连上（relayUsable）=配对门自动关闭进主界面——
-        pairGateCloseOnRelayUp 幂等（无门无操作），由 wave_ack 分支唯一调用。"""
+        """批195 契约变更（队长 2026-11-27 拍板）：关门判据=「relay up 或
+        局域网探活成功」，连上即关不再等历史渲染（历史走骨架占位+失败 Toast）；
+        调用点仍含 wave_ack 分支唯一显式调用 + notifyConnectionUsable 统一钩子。"""
         fn = _span(self.js, "function pairGateCloseOnRelayUp() {", "/* ==================== 6.82")
         code = _code_only(fn)
-        self.assertIn("if (!relayUsable()) { return; }", code)
+        self.assertIn("var usable = relayUsable() || LINK.lanAlive;", code)
+        self.assertNotIn("historyLoaded", code)
         self.assertIn("gate.remove();", code)
-        self.assertEqual(self.js.count("pairGateCloseOnRelayUp();"), 1)
+        # 调用点：wave_ack 显式 1 处 + notifyConnectionUsable 钩子内 1 处
+        self.assertGreaterEqual(self.js.count("pairGateCloseOnRelayUp();"), 2)
         ack = _span(self.js, "st === 'wave_ack' && frame.from",
                     "return;\n        }\n        if (t === 'relay_data')")
-        self.assertIn("pairGateCloseOnRelayUp();", ack)
+        self.assertIn("relaySetState('up');", ack)
 
     def test_gate_scan_keeps_gate_under_scanner(self):
         """关闭交互：点扫码不再自毁门——X 关闭扫码即回到门（不点穿）。"""

@@ -58,12 +58,15 @@ class HistoryRobustnessAnchors(unittest.TestCase):
                       "欢迎气泡必须有稳定 id 供真历史替换（M2.11.5 fragment 形态）")
 
     def test_pair_card_class_and_guard(self):
-        """锚④b：pair-card 类名在位+挂载判空兜底。"""
+        """锚④b：pair-card 类名在位。
+        批195 契约变更（队长 2026-11-27 拍板）：门内红字兜底分支随「连上即关」
+        废弃——历史失败改走聊天区骨架占位 + Toast（绝不白屏、绝不挡门），
+        故改锚为骨架与 Toast 文案存在，不再是 (pc || gate) 红字挂载。"""
         js = _read("mobile_app.js")
         self.assertIn("card.className = 'pair-card'", js,
                       "门卡片类名缺失——querySelector('.pair-card') 恒 null=818 崩溃根")
-        self.assertIn("(pc || gate).appendChild(err)", js,
-                      "红字提示挂载无判空兜底")
+        self.assertIn("正在加载聊天记录…", js, "历史骨架占位缺失（批195）")
+        self.assertIn("聊天记录加载失败，重试中", js, "历史失败 Toast 缺失（批195）")
 
 
 class ThreeSourceSyncAnchors(unittest.TestCase):

@@ -55,7 +55,7 @@
      * 现行口径：本函数只记录构建号，绝不触碰任何 xj3_* 凭证（device_id/token/
      * identity/relay_url 全部跨版本保留）。要换主机或重新配对，走设置页
      * 「扫码配对 / 重连主机」（showPairGate）或「清除本页数据并刷新」。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.3.2';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
+    var APP_VERSION = '小橘3号手机端 v1.0.3.3';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -504,6 +504,7 @@
                 LINK.lanAlive = lanOk;
                 if (lanOk) {
                     applyProbeResult(true);
+                    notifyConnectionUsable('lan');   /* 批195-A：局域网连接成功即关 */
                     return;
                 }
                 probeBase(BASE).then(applyProbeResult);
@@ -1102,42 +1103,70 @@
         showPairGate();
     }
     function pairGateCloseOnRelayUp() {
-        /* M2.1（L2）：中继隧道一旦可用=探活/历史/发送全能走隧道，
-         * 配对门自动关闭进主界面。
-         * M2.10.6 队长令：历史未渲染完不许关门——如果渲染失败，门保留
-         * 并显示红字错误（绝不门关了底下白屏）。 */
-        if (!relayUsable()) { return; }
+        /* 批195（队长令 2026-11-27）改版：关门判据=「relay up 或 局域网探活成功」，
+         * 连上即关，不再绑历史渲染（原 M2.10.6「门保留等渲染」废弃）。
+         * 历史未渲染时聊天区放骨架占位（绝不白屏）；加载失败以 Toast 提示
+         * 「聊天记录加载失败，重试中」（见 loadHistory catch 分支），绝不挡门。 */
+        var usable = relayUsable() || LINK.lanAlive;
+        if (!usable) { return; }
         var gate = document.getElementById('mPairGate');
         if (gate) {
-            /* 检查历史是否已渲染（mStream 有子节点） */
-            var s = document.getElementById('mStream');
-            if (s && s.children.length === 0 && !historyLoaded) {
-                console.warn('[pairGate] 隧道通了但历史未渲染——延迟 2s 再关门');
-                setTimeout(function () {
-                    var s2 = document.getElementById('mStream');
-                    if (s2 && s2.children.length > 0) {
-                        pairGateDismissed = true;
-                        gate.remove();
-                    } else {
-                        console.error('[pairGate] 2s 后历史仍未渲染——门保留+红字提示');
-                        var err = gate.querySelector('.pair-gate-error');
-                        if (!err) {
-                            err = document.createElement('div');
-                            err.className = 'pair-gate-error';
-                            err.style.cssText = 'color:#ef4444;font-size:13px;'
-                                + 'padding:8px;margin-top:8px;text-align:center;';
-                            /* M2.10.8：判空兜底——挂载点找不到就挂门本身，绝不 null.appendChild 炸 */
-                            var pc = gate.querySelector('.pair-card');
-                            (pc || gate).appendChild(err);
-                        }
-                        err.textContent = '⚠ 连接成功但聊天记录加载失败——请截图 vConsole Log 面板';
-                    }
-                }, 2000);
-                return;
-            }
+            /* 批195：历史未渲染也有骨架占位顶着，门不再等它 */
+            showHistorySkeleton();
             pairGateDismissed = true;
             gate.remove();
+            console.info('[pairGate] 连接可用即关门（批195）：via=',
+                         (relayUsable() ? 'relay' : 'lan'));
         }
+    }
+
+    /* ==================== 批195：连接可用统一钩子 + 重连轻提示 ==================== */
+    function showHistorySkeleton() {
+        /* 历史未渲染时聊天区占位（绝不白屏）；渲染成功/失败时清除 */
+        var s = document.getElementById('mStream');
+        if (!s || s.children.length > 0) { return; }
+        if (document.getElementById('historySkeleton')) { return; }
+        var sk = document.createElement('div');
+        sk.id = 'historySkeleton';
+        sk.style.cssText = 'padding:14px;text-align:center;color:#9a9a9a;font-size:13px;';
+        sk.textContent = '正在加载聊天记录…';
+        s.appendChild(sk);
+    }
+    function clearHistorySkeleton() {
+        var sk = document.getElementById('historySkeleton');
+        if (sk) { sk.remove(); }
+    }
+    var _reconnectToastEl = null;
+    function showReconnectToast() {
+        /* 批195-C：中继断/重连期间轻提示，别让用户干等；连上即收 */
+        if (_reconnectToastEl || !document.body) { return; }
+        var t = el('div', 'toast', '连接波动，正在重连…');
+        document.body.appendChild(t);
+        setTimeout(function () { t.classList.add('is-shown'); }, 30);
+        _reconnectToastEl = t;
+    }
+    function hideReconnectToast() {
+        if (_reconnectToastEl) {
+            var t = _reconnectToastEl;
+            _reconnectToastEl = null;
+            t.classList.remove('is-shown');
+            setTimeout(function () { t.remove(); }, 300);
+        }
+    }
+    function relaySetState(s) {
+        /* 批195-A：RELAY.state 统一出口——凡变 up 即关门；断/重连给轻提示 */
+        RELAY.state = s;
+        if (s === 'up') {
+            hideReconnectToast();
+            notifyConnectionUsable('relay');
+        } else if ((s === 'down' || s === 'connecting') && RELAY.on) {
+            showReconnectToast();
+        }
+    }
+    function notifyConnectionUsable(via) {
+        /* 批195-A：连接可用的唯一出口——关门 + 收重连提示 */
+        hideReconnectToast();
+        pairGateCloseOnRelayUp();
     }
 
     /* ==================== 6.82 中继模式（M2 2026-11-01 任务②：跨公网加密隧道） ====================
@@ -1347,7 +1376,7 @@
             else {
                 /* 中继可达但 PC 不在线：等 presence 上线事件再招手——不是
                  * 降级态（ws 活着，degraded=false，横幅文案=等待而非不可达）。 */
-                RELAY.state = 'down';
+                relaySetState('down');
                 relayBanner('中继已连接，正在等待电脑上线并下发密钥…');
             }
             return;
@@ -1376,7 +1405,7 @@
                 var sealed = sodium.crypto_box_seal(RELAY.sessionKey, RELAY.peerPk);
                 wsSend({ type: 'signal', to: RELAY.peerId, signal_type: 'key_delivery',
                          payload: { kem: u8ToB64(sealed), fp: RELAY.fp } });
-                RELAY.state = 'up'; RELAY.degraded = false; RELAY.decryptFails = 0;
+                relaySetState('up'); RELAY.degraded = false; RELAY.decryptFails = 0;
                 RELAY.reconnectFails = 0; RELAY.degradeMsg = '';   /* M2.11：成功复位 */
                 hideBootLoader();   /* M2.10.9：隧道握手完成=加载态退场 */
                 if (keepAliveWanted()) { nativeKeepAlive(true); }   /* M2.11：FGS 开关驱动（默认关） */
@@ -1402,7 +1431,7 @@
                 RELAY.protoMismatch = true;
                 nativeKeepAlive(false);   /* M2.11：确定性失败=保活退役 */
                 RELAY.lastErr = '协议不匹配: ' + (frame.message || '');
-                RELAY.state = 'down';
+                relaySetState('down');
                 try {
                     if (RELAY.ws) { RELAY.ws.onclose = null; RELAY.ws.onerror = null; RELAY.ws.close(); }
                 } catch (e) { /* 关闭失败忽略 */ }
@@ -1423,7 +1452,7 @@
     function relayWaveTo(peer) {
         if (RELAY.state === 'up') { return; }
         RELAY.peerId = peer;
-        RELAY.state = 'connecting';
+        relaySetState('connecting');
         relayBanner('中继已连接，正在与电脑端握手…');
         wsSend({ type: 'signal', to: peer, signal_type: 'wave',
                  payload: { pk: u8ToB64(RELAY.identityPk), fp: RELAY.fp,
@@ -1742,7 +1771,7 @@
 
     function relayDegrade(text) {
         if (!RELAY.on) { return; }
-        RELAY.state = 'down';
+        relaySetState('down');
         RELAY.degraded = true;
         RELAY.reconnectFails += 1;   /* M2.11：连续失败计数（3 次才放门） */
         nativeKeepAlive(false);   /* 中继确定性失败=保活退役 */
@@ -1794,7 +1823,7 @@
         try { if (RELAY.ws) { RELAY.ws.onclose = null; RELAY.ws.onerror = null; RELAY.ws.close(); } }
         catch (e) { /* 旧连接清场失败忽略 */ }
         RELAY.ws = null;
-        RELAY.state = 'connecting';
+        relaySetState('connecting');
         /* M2.10 队长令：2s 超时强刷——WS 建立后 2 秒内没收到 wave_ack/
          * key_delivery → 强行发一次探活+拉历史，不许傻等状态机。 */
         clearTimeout(RELAY.forceProbeTimer);
@@ -3100,10 +3129,12 @@
                     return;
                 }
                 historyLoaded = true;
+                clearHistorySkeleton();
                 historyAll = msgs;
                 historyRendered = 0;
                 var n = historyAll.length;
                 if (n === 0) {
+                    clearHistorySkeleton();
                     renderWelcomeIfEmpty();
                     console.log('[history] 历史为空——欢迎气泡上屏');
                     return;
@@ -3145,6 +3176,8 @@
                  * M2.10.8：错误只进 vConsole（红墙已拆），屏幕上给欢迎气泡兜底 */
                 console.error('[history] 渲染异常：', em,
                               err && err.stack ? '\n' + String(err.stack).substring(0, 400) : '');
+                clearHistorySkeleton();
+                toast('聊天记录加载失败，重试中', true);   /* 批195-B：门已关，失败用轻提示 */
                 renderWelcomeIfEmpty();
                 /* 暴力兜底：如果拿到了数据但正常渲染失败，用 innerHTML 硬塞 */
                 if (historyAll && historyAll.length > 0) {

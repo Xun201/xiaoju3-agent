@@ -777,3 +777,27 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 - 三套新锚（派活 4 条 + 值班 9 条 + 迁移 19 条）**32 passed**；全仓 **4416 passed / 0 failed / 42 skipped**（4416+42=4458，与套餐报的一致）。
 
 **没做**：未碰生产文件、未改 dashboard 门、未给板端接 worker；令牌换发/吊销流程仍未做。
+
+---
+
+## 批195（2026-11-27 19:0x–19:25）手机端「连接小橘」弹窗卡顿修复：连上即关 · 全仓 4462 tests / 4420 passed / 0 failed / 42 skipped
+
+**队长真机现象**：切流量走公网中继后约 10–20 秒能连上，但「连接小橘」配对弹窗还挡在前台 **1–1.5 分钟**才消失。
+
+**根因（秘书改前定位，一句话说清）**：不是「在等心跳或同步完成」，是**那条关门的路压根没接线**。`mobile_app.js` 里 `pairGateCloseOnRelayUp()` 改前**只有一处调用点**（`:1390`，紧跟「在门内配好中继」把 `RELAY.state` 设 `up` 之后）。手机早就配过中继、冷启动重连上来（或从局域网切公网）那条路把 state 设成 `up` 时**没有人调用它** → 门一直杵着。且关门判据里还绑着 `historyLoaded`（`:1114`），等于把「门什么时候消失」绑在「聊天记录渲染完」上。
+
+**改法（zcode-包工头（套餐）执行，队长三条要求逐条落地）**
+1. **关门判据重写**：`var usable = relayUsable() || LINK.lanAlive;` 连上即关；关门函数体内 `historyLoaded` **0 命中**（改前有）。
+2. **统一钩子** `relaySetState()`：7 处 `RELAY.state` 赋值全部走它，只有 `'off'` 1 处裸赋值（中继整体关闭，与门无关）；state 变 `up` → 关门 + 收提示，变 `down`/`connecting` 且中继开着 → 弹「连接波动，正在重连…」。
+3. **不白屏的新做法**：关门的同一点插「正在加载聊天记录…」骨架（`historySkeleton`），渲染成功/空历史/异常三分支都清骨架；`loadHistory` 的 catch 加 Toast「聊天记录加载失败，重试中」——**门已关、失败用轻提示，不再用「留着门挡着」防白屏**（原 M2.10.6 做法按队长令废弃）。
+4. **局域网路径也补上**：`linkCheck` 的局域网探活成功分支补 `notifyConnectionUsable('lan')`，原来只有门内配中继一条路会关门。
+
+**四副本一致性（秘书独立复核）**：改前 4 份 `mobile_app.js` 全等 `2737BD7510458476` / 239,367 B；改后 4 份全等 **`0A7EC23FD118BD4A` / 240,654 B**（仓库根 + `src/main/assets/public` + `android_app/www` + `build/intermediates`）。版本 `1.0.3.3` / `versionCode 22`（> 历史 21，只升不降）。
+
+**APK 解包倒查（不拿仓库源码自证）**：包内 `assets/public/mobile_app.js` 240,654 B / `0a7ec23fd118bd4a`，含 `relaySetState`、`正在加载聊天记录`、`连接波动，正在重连` 三个新特征。产物 `dist\phone\xiaoju3-phone-v1.0.3.3.apk` 与 `交付中心\安装包\手机\` 同哈希 **`9EAE96A8DF08D449` / 5,365,215 B**。
+
+**旧锚随契约改写（是加强不是削弱）**：`test_mobile_m21_gate.py` 把「调用点 == 1」改成 `>= 2`（wave_ack 显式 1 处 + 统一钩子 1 处）、并新增 `assertNotIn("historyLoaded", code)`；`test_mobile_ux_rescue.py` 的红字挂载锚改为骨架占位 + Toast 文案锚（旧分支已被队长令废弃）。手机端三套锚 **56 passed / 2 skipped**。
+
+**秘书独立复核**：4 副本哈希全等 ✅｜关门函数无 `historyLoaded` 且用 `relayUsable() || LINK.lanAlive` ✅｜`relaySetState` 7 处、裸赋值仅 `off` ✅｜`console.js` 零改动 ✅｜APK 两处同哈希且包内特征码命中 ✅｜全仓 **4420 passed / 0 failed / 42 skipped**（4462+42 对齐）。
+
+**如实挂账**：「连上到门消失 ≤2 秒」这条**只能真机量**，静态与模拟器给不出真数；三条真实路径（已配中继冷启动 / 局域网→公网切换 / 门内新配中继）与「历史加载失败时骨架+Toast+门已关」同样要真机复验。等队长装包实测。
