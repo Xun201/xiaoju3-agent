@@ -312,3 +312,65 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
   `> ⚠️ TASK_BUS 已停更（最后更新 2026-11-17），本节暂空，以群指令为准。`；全文 grep `#259` = 0 次、`todos #11` = 0 次。
 
 *封板人：队长 ｜ 记录：秘书 ｜ 时间：2026-11-27 11:40*
+
+
+## 批187（2026-11-27 · 秘书 + zcode-包工头（套餐））：记忆带邻居 C3 + 记忆审计 C4 + 板端兜底值班「判定/通知」两段
+
+### 一、C3 联想环（甲-轻量版，代码在仓库、未进 exe）
+- `_hindsight_recall` 返回 `[(text, id)]`：id 本来就在 recall 返回体里（= memory_units.id），
+  链路上曾被降级成纯 text。改法是用 `{text: id}` 本地映射反查（纯 dict 零网络），
+  反查不到给 `None`，绝不编 id。`_semantic_rerank_texts` / `_fact_dedupe` **一行未动**，
+  测试锚不受污染。
+- 新增 `_link_neighbors(ids, max_n=2)` + 纯函数 `_pick_neighbors`：
+  `linkType=semantic`、`weight>=0.8`、排自环、双向对只取权重高的一边、按权降序取 ≤2 条。
+- **侦查抓到一个必爆的坑（假绿）**：原实现 `import psycopg2` 直连 PG，但**生产两个 Python
+  都没有 psycopg2 / psycopg**，ImportError 被 `except` 吞掉 → 邻居永远为空；而测试把
+  psycopg2 整个 mock 掉，全绿。**结论：写代码前没验依赖装没装，等于没写。**
+  已改走 Hindsight 自带 `GET /v1/default/banks/{bank}/graph?limit=1000`
+  （本机 473,307 B / 0.04s，341 节点 474 边，零新依赖零口令）+ 300s 缓存。
+- 真库端到端实抓（只读，未写任何记忆）：
+  `recall("记忆 备份 事故")` → 3 条真 id `cd664dcc…` / `57862e0a…` / `23da964a…`；
+  `_link_neighbors` → 2 条邻居 weight **0.934**（处置A已执行）/ **0.876**（生产history_console.json清空）；
+  第二次查缓存 0.000s。
+- 注入端：主命中 3 + 邻居 ≤2（前缀「（关联）」）；体量闸单条 200 字、整块 1200 字；重复 text 只注入一次。
+
+### 二、C4 记忆审计
+- 注入成功后写一条 `category="memory"` / `action="inject_with_links"`，
+  `details` 带真实 `main_ids` / `neighbor_ids`（邻居 id 由 `_pick_neighbors` 一并返回）。
+- 落盘位置纠正：原用 `ntfy_push._events_path()` 会写进 `_internal/_dev/agent_events.jsonl`
+  （11-12 就停更的旧副本，没人读）；改落 **`AGENT_STATE_DIR/agent_events.jsonl`**——
+  dashboard 履职读取的首选路径。**暂不进履职屏**（`_duty_items_from_events` 只筛 hitl/lease）。
+
+### 三、板端 A 档兜底值班（判定 + 通知两段）
+- WorkBuddy 额度耗尽（402/14018 积分用完）停摆，秘书接手自写。
+- 交付：`/home/orangepi/xj3-standby/xj3_standby.py`（487 行，md5 `6f4cc4d718d106b8a587ce757ae3638a`）
+  + `xj3-standby.service`（**写好但未安装、未 enable**）。仓库镜像 `_ops/standby/`。
+- 判据：应用层心跳 `HTTP 200 且 body.code==200 且 full_sync/mismatch 都在`；
+  1 次只记日志 / 2 次疑似离线 / 3 次进值班 / 连续 5 次成功 → 交还 + 摘要；
+  整网断不切值班、恢复后补发「值班未启动，因整网中断」；反向信号 `POST :18099/pc-online`。
+- 两个实抓到的坑：
+  ① 探针必须带板端 `XJ3_LAN_CODE`（不带 → **401**，会把「电脑在跑」误判成离线）；
+  ② 探针必须借用已注册设备名 `orangepi-3b`（未注册服务端直接 404），且不发 `res`/`caps_hash`
+     （不发 res 才不会覆盖哨兵 sense_state，不发 caps_hash 才不会触发 full_sync 重注册）。
+- 自测抓到并修掉的真 bug：进值班时没清零「连续成功」计数，恢复只用了 3 次就交还；
+  修后实测 1/5→5/5 才交还。
+- 四条演练日志已留（疑似→值班→交还 1/5..5/5、整网断补发、反向信号 verified:true、/status）。
+
+### 四、测试与未验证
+- 新增/改写测试锚 `tests/test_c3_links.py` **8 passed**（含纯函数真测：排自环/双向取高权/
+  权重门槛/非语义类型/限额/带 id），定向套件 `-k "hindsight or memory or c3"` **286 passed**。
+- **未验证（直说）**：① C3 没进 exe、生产没重启，端到端只在仓库侧进程里跑过；
+  ② C4 审计条目没在真实对话里落过一行；③ 板端值班没做过真关机演练；
+  ④ systemd 服务未安装；⑤ 家电/定时提醒/QQ 排队未接（按约定下一批）。
+
+*真实发生时间：2026-11-27 13:50 - 14:35*
+
+
+### 五、全仓回归（批187 收尾）
+- **4381 passed / 43 skipped / 0 failed，230.40s，退出码 0**（2026-11-27 14:40 秘书实跑）。
+- 先红后绿：首跑 `test_writes_only_in_batch_import_script` 失败——那条「主链路零同步写库」
+  契约用**纯文本子串**查 `psycopg2` 是否出现在 `brain.py`，而我在注释里解释这个坑时写了这个词，
+  等于自撞锚。**修法=改注释、不改测试**（静态锚收窄形态，不许为过测试删锚），改后 24 passed。
+- 批号更正：换机迁移封盘已占批186，本批顺延为**批187**。
+
+*补记时间：2026-11-27 14:48*

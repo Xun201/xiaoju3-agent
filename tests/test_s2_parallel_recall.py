@@ -203,6 +203,7 @@ class ChineseRagLiveTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"XIAOJU3_HINDSIGHT_RAG": "1"}):
             texts = brain._hindsight_recall("S1-1 TTL 认证口径是怎么定的",
                                             limit=3)
+        texts = [x[0] if isinstance(x, tuple) else x for x in texts]  # 批186/C3
         self.assertTrue(texts, "中文查询必须有召回结果")
         self.assertTrue(any("TTL" in t for t in texts[:3]),
                         "强相关 TTL 记忆应排在前列，实际：%s" % texts[:3])

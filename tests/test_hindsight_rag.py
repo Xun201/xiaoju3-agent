@@ -66,6 +66,7 @@ class HindsightRecallTests(unittest.TestCase):
         ])
         with mock.patch.object(brain.requests, "post", return_value=m) as mp:
             r = brain._hindsight_recall("TTL")
+        r = [x[0] for x in r]  # 批186/C3: [(text,id)]
         self.assertEqual(r, ["S1-1 TTL 落地", "并发拍板"])
         # 质量地板传参形态锚
         body = mp.call_args.kwargs["json"]
@@ -80,6 +81,7 @@ class HindsightRecallTests(unittest.TestCase):
         ])
         with mock.patch.object(brain.requests, "post", return_value=m):
             r = brain._hindsight_recall("头名")
+        r = [x[0] for x in r]  # 批186/C3
         self.assertEqual(r, ["头名事实"],
                          msg="0.55 < max(0.66×0.85, 0.5)=0.561，凑数项必须出局")
 

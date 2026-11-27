@@ -107,6 +107,7 @@ class TestFactDedupe(unittest.TestCase):
             with mock.patch.object(brain, "_hindsight_rag_enabled",
                                    return_value=True):
                 out = brain._hindsight_recall("q", limit=3)
+        out = [t for t, _ in out]  # 批186/C3: [(text,id)] -> [text]
         self.assertEqual(len(out), 3)                      # 满预算
         self.assertEqual(len({brain._fact_key(t) for t in out}), 3)  # 3 件不同事实
         self.assertNotIn("环境事实", "".join(out))         # 同事实变体不二次出现
@@ -120,7 +121,7 @@ class TestRelativeFloor(unittest.TestCase):
                                return_value=_fake_resp({"results": items})):
             with mock.patch.object(brain, "_hindsight_rag_enabled",
                                    return_value=True):
-                return brain._hindsight_recall("q", limit=3)
+                return [t for t, _ in brain._hindsight_recall("q", limit=3)]
 
     def test_head_066_runners_055_inject_only_one(self):
         """锚①：头名 0.66、陪跑 0.55 → 只注入 1 条（0.55 < 0.66*0.85=0.561）。"""
@@ -173,6 +174,7 @@ class TestRecallEndpointRerank(unittest.TestCase):
             with mock.patch.object(brain, "_hindsight_rag_enabled",
                                    return_value=True):
                 out = brain._hindsight_recall("任意查询", limit=3)
+        out = [t for t, _ in out]  # 批186/C3
         self.assertEqual(len(out), 3)
         expect = brain._semantic_rerank_texts(items, 60)[:3]
         self.assertEqual(out, expect)

@@ -2200,8 +2200,10 @@ def _semantic_rerank_texts(items, limit):
 
 
 def _hindsight_recall(query, limit=3):
-    """查 Hindsight 工程记忆：返回 [text]（强相关条目，已过质量地板）。
+    """查 Hindsight 工程记忆：返回 [(text, id)]（强相关条目，已过质量地板）。
 
+    id = 该条 memory_units.id，来自 recall 返回体自带字段，用 {text: id} 本地
+    映射反查回来（批186/C3）；反查不到给 None，绝不编造。
     全程静默兜底：超时/连接拒绝/空结果/JSON 异常 → []（记忆服务不可用
     绝不拖垮对话）。带 5 分钟健康缓存——服务不在线时短期内直接跳过，
     不让每轮对话白等 3 秒。纯查询无副作用，可直接单测。
@@ -2251,10 +2253,118 @@ def _hindsight_recall(query, limit=3):
                 return False   # 缺分=进不了门槛，宁少勿凑
 
         ranked = _semantic_rerank_texts([r for r in items if _above(r)], None)
-        return _fact_dedupe(ranked)[:limit]
+        dedup = _fact_dedupe(ranked)[:limit]
+        # 批186/C3：id 在 recall 返回体里本来就有（= memory_units.id），链路上
+        # 曾被降级成纯 text。这里建 {text: id} 本地映射反查（纯 dict，零网络）；
+        # 反查不到给 None，绝不编 id。_semantic_rerank_texts/_fact_dedupe 不动。
+        text2id = {}
+        for r in items:
+            t = str(r.get("text") or "").strip()
+            mid = r.get("id") or None
+            if t and mid and t not in text2id:
+                text2id[t] = mid
+        return [(t, text2id.get(t)) for t in dedup]
     except Exception:
         with _HINDSIGHT_LOCK:
             _hindsight_health_until = now + 300
+        return []
+
+
+_LINK_GRAPH_CACHE = {"ts": 0.0, "data": None}
+_LINK_GRAPH_TTL = 300          # 秒：链接只在服务端巩固时变，缓存 5 分钟足够
+
+
+def _load_link_graph():
+    """从 Hindsight 自己的图谱接口取全量节点/边（只读 HTTP，不连 PG）。
+
+    为什么走接口不走 SQL：生产机上没有任何 PostgreSQL 驱动（驱动包一个都没装），
+    直连驱动一导入就抛异常、被下面吞掉，邻居永远为空——看着绿其实从没工作过
+    （2026-11-27 秘书实抓）。图谱接口本机 473KB / 0.04s，零新依赖零口令。
+    失败一律返回 None，调用方当「没邻居」处理。
+    """
+    now = time.time()
+    cached = _LINK_GRAPH_CACHE
+    if cached["data"] is not None and (now - cached["ts"]) < _LINK_GRAPH_TTL:
+        return cached["data"]
+    try:
+        url = (_HINDSIGHT_BASE + "/v1/default/banks/" + _HINDSIGHT_BANK
+               + "/graph?limit=1000")
+        r = requests.get(url, timeout=8)
+        if r.status_code != 200:
+            return None
+        g = r.json() or {}
+        nodes = {}
+        for n in g.get("nodes") or []:
+            d = n.get("data") if isinstance(n, dict) else None
+            if not isinstance(d, dict):
+                d = n if isinstance(n, dict) else {}
+            nid = d.get("id")
+            txt = d.get("text") or d.get("label")
+            if nid and txt:
+                nodes[str(nid)] = str(txt)
+        edges = []
+        for e in g.get("edges") or []:
+            if not isinstance(e, dict):
+                continue
+            d = e.get("data")
+            edges.append(d if isinstance(d, dict) else e)
+        data = (nodes, edges)
+        cached["data"] = data
+        cached["ts"] = now
+        return data
+    except Exception:
+        return None
+
+
+def _pick_neighbors(nodes, edges, ids, max_n=2):
+    """纯函数：从图谱里挑与主命中相连的语义邻居（不碰网络，可单测）。
+
+    口径（秘书 #4680 侦查）：linkType=semantic、weight>=0.8、排自环、
+    双向对只取权重高的那一边、按权重降序取前 max_n 条。
+    返回 [(text, weight, id)]——带 id 才能进审计，事后查得到是谁进来的。
+    """
+    want = set(str(i) for i in (ids or []) if i)
+    if not want or not edges:
+        return []
+    best = {}
+    for e in edges or []:
+        if not isinstance(e, dict):
+            continue
+        if str(e.get("linkType") or "") != "semantic":
+            continue
+        try:
+            w = float(e.get("weight") or 0)
+        except (TypeError, ValueError):
+            continue
+        if w < 0.8:
+            continue
+        s, t = e.get("source"), e.get("target")
+        if not s or not t:
+            continue
+        s, t = str(s), str(t)
+        if s == t or s not in want or t not in nodes:
+            continue
+        pair = tuple(sorted((s, t)))
+        if pair not in best or w > best[pair][1]:
+            best[pair] = (t, w)
+    rows = sorted(best.values(), key=lambda r: -r[1])[:int(max_n)]
+    return [(nodes[t], w, t) for t, w in rows]
+
+
+def _link_neighbors(ids, max_n=2):
+    """批186/C3：主命中的语义邻居。取不到（服务不在/超时/解析失败）返回 []。
+
+    绝不许因为邻居让主回答链路挂掉——邻居是锦上添花。
+    """
+    ids = [i for i in (ids or []) if i]
+    if not ids:
+        return []
+    graph = _load_link_graph()
+    if not graph:
+        return []
+    try:
+        return _pick_neighbors(graph[0], graph[1], ids, max_n)
+    except Exception:
         return []
 
 
@@ -2280,7 +2390,15 @@ def hindsight_recall_parallel(queries, limit=2):
         out = []
         for f in futures:
             try:
-                out.append(f.result() or [])
+                res = f.result() or []
+                # 批186/C3：_hindsight_recall 现在返回 [(text, id)]；
+                # 并发补充块下游只吃 text（id 在主注入链用），此处降回 [text]。
+                texts = []
+                for item in res:
+                    t = item[0] if isinstance(item, tuple) else item
+                    if t:
+                        texts.append(t)
+                out.append(texts)
             except Exception:
                 out.append([])   # 单条失败只影响自己，绝不串毒整批
         return out
@@ -2345,13 +2463,50 @@ def _inject_hindsight_block(messages):
                           and m.get("role") == "user"), "")
         if not query.strip():
             return
-        texts = _hindsight_recall(query, limit=3)
-        if not texts:
+        pairs = _hindsight_recall(query, limit=3)
+        if not pairs:
             return
         existing = "\n".join(str(m.get("content", "")) for m in messages
                              if isinstance(m, dict)
                              and m.get("role") == "system")
-        lines = [t for t in texts if t[:60] not in existing][:3]
+        # 批186/C3：主命中 3 条（带 id）+ 语义邻居 ≤2 条（前缀「（关联）」）；
+        # 体量闸：单条 >200 字截断，整块 ≤1200 字；重复 text 只注入一次。
+        main_ids = []
+        lines = []
+        seen = set()
+        for item in pairs:
+            t, mid = item if isinstance(item, tuple) else (item, None)
+            if t[:60] in existing or t in seen:
+                continue
+            main_ids.append(mid)
+            seen.add(t)
+            lines.append(t)
+            if len(lines) >= 3:
+                break
+        neighbor_ids = []
+        if main_ids:
+            for ntext, _w, nid in _link_neighbors([i for i in main_ids if i],
+                                                  max_n=2):
+                ntext = str(ntext).strip()
+                if ntext[:60] in existing or ntext in seen:
+                    continue
+                neighbor_ids.append(nid)
+                seen.add(ntext)
+                lines.append("（关联）" + ntext)
+                if len(lines) >= 5:
+                    break
+        if not lines:
+            return
+        # 体量闸：单条 200 字截断；整块 1200 字上限
+        lines = [(l[:200] + "…") if len(l) > 200 else l for l in lines]
+        total = 0
+        kept = []
+        for l in lines:
+            if total + len(l) > 1200 and kept:
+                break
+            kept.append(l)
+            total += len(l)
+        lines = kept
         if not lines:
             return
         block = {"role": "system",
@@ -2376,6 +2531,30 @@ def _inject_hindsight_block(messages):
                 insert_at = 2
             messages.insert(insert_at, block)
         print("[Hindsight] 工程记忆注入 %d 条" % len(lines))  # 纯 ASCII：GBK stdout 下 emoji 会静默丢证据
+        # 批186/C4 审计：category=memory，暂不进今日履职屏（dashboard 不动）
+        try:
+            entry = {
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "level": "INFO",
+                "category": "memory",
+                "action": "inject_with_links",
+                "target": "本轮回答",
+                "result": "命中%d条+邻居%d条" % (len(main_ids), len(neighbor_ids)),
+                "details": {"main_ids": main_ids, "neighbor_ids": neighbor_ids},
+            }
+            # 落线上正在读的那本账：dashboard 的履职/事件读取首选
+            # AGENT_STATE_DIR/agent_events.jsonl；ntfy_push._events_path() 指向
+            # _internal/_dev 下的旧副本，写进去没人读（2026-11-27 秘书实抓）。
+            try:
+                _path = os.path.join(AGENT_STATE_DIR, "agent_events.jsonl")
+            except NameError:
+                import ntfy_push as _np
+                _path = _np._events_path()
+            os.makedirs(os.path.dirname(os.path.abspath(_path)), exist_ok=True)
+            with open(_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
     except Exception:
         pass   # 记忆注入永不阻断对话
 
