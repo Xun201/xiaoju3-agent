@@ -757,3 +757,23 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 **如实说明**：只跑了 `--quick` 预演 + 真包校验逻辑，**没有真拷 G 级数据**（守老板迁移类活不占磁盘 IO 的令），所以「整包拷完 → 新机校验 → 六步恢复」这条完整链仍未真跑，挂账。
 
 **坑库新条目（老板 2026-11-27 18:09 令「这是第几次了，给我记坑库」）**：已在本地坑库 `_dev/failure_patterns.md` 记 **#48「静默成功」家族第 12 次复发**（`_dev` 不入库，故在此同步要点）。计数口径：本库 48 条里同族 **12 条**（#2 / #21 / #23 / #24 / #26 / #28 / #29 / #32 / #34 / #43 / #46 / #48）。今天一天撞了 3 次同型：C3 邻居因 `except` 吞掉 `import psycopg2` 恒为空、TOTP 门从未执行导致 `settings_log` 表没建、迁移导出器 `REPO` 少一层致 4 个软件清单静默跳过。**新增强制硬闸**：①裸 `except: pass` 一律不许，要么重抛要么落审计；②清单/回执/manifest 必须显式 `missing=true` 且自校验条目数；③门/闸/断言上线前必须做负向实验（故意弄错必须红）；④路径根常量先打印再用。
+
+---
+
+## 批194（2026-11-27 18:0x–18:2x）派活演示脚本补齐会话令牌：真派活 HTTP 200 · 全仓 4458 tests / 4416 passed / 0 failed / 42 skipped
+
+**背景**：批193 派活脚本撞 `403 本机敏感操作需要会话令牌`。老板令「不许拆门」，所以这次是**按规矩带令牌**，不是绕过。zcode-包工头（套餐）执行，秘书派单时已把服务端源码口径查清给到（`xiaoju3_dashboard.py:344` 头名 `X-XJ3-Local-Token`、`:350` `/api/mesh/dispatch` 在敏感前缀清单里、`:361-392` 取值三条路径）。
+
+**做法**：`_ops/demo/dispatch_demo.py` 按服务端同口径自行派生令牌——env `XIAOJU3_LOCAL_TOKEN` 优先，否则 `HMAC-SHA256(master_secret, b"xiaoju3/local/session-token-v1").hexdigest()[:32]`，secret 从 `tunnel_client.read_master_secret_file()` 读，**全程本地、零云端**。令牌**不落盘、不写日志、不打印全文**，只打前 6 位掩码。拿不到就如实 `exit 1` 并打印「没绕门」。
+
+**验收实抓**：`HTTP 200 {"code":200,"created":true,...,"status":"queued","task_id":"7ba1f2515bc9"}`；负向两支都 fail-closed——master_secret 路径指错 → 派生失败 + `exit 1`；env 塞错令牌 → 服务端真实 403 + `exit 1`。
+
+**如实挂账（套餐主动报的，不是藏着的）**：45 秒内任务停在 `queued`、`assigned=null`——**板端没有 worker 来接活**（板子侧 mesh 执行体没在跑）。演示脚本职责到「成功派活 + 状态可见」，接活那半属板端侧，另有活。
+
+**秘书独立复核（不采信转述）**：
+- `git status` 实抓：只改了 `_ops/demo/dispatch_demo.py` + 新增 `tests/test_dispatch_demo_anchor.py`；**`xiaoju3_dashboard.py`、`tools.py` 零改动**。
+- 令牌卫生实抓：脚本里**没有一行写文件**（无 `open(...,"w")`）、只在第 66 行打 `mask(tok)`（`mask` = 前 6 位 + `****`），令牌全文不出现在任何输出。
+- **另写只读探针独立验令牌口径**（`.scratch/verify_token_194.py`，不派活、不写盘）：不带令牌 `GET /api/history` → **403**；带本地派生令牌 → **200**。→ 门在、派生口径对，且没有为验证再造一条排队任务。
+- 三套新锚（派活 4 条 + 值班 9 条 + 迁移 19 条）**32 passed**；全仓 **4416 passed / 0 failed / 42 skipped**（4416+42=4458，与套餐报的一致）。
+
+**没做**：未碰生产文件、未改 dashboard 门、未给板端接 worker；令牌换发/吊销流程仍未做。
