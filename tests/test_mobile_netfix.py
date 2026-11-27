@@ -105,12 +105,16 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
 
     def test_linkcheck_empty_base_guard(self):
         """linkCheck 空基址守卫（语句形态）：守卫分支内无任何请求语句，
-        直接离线态+配对门——同源探活在 APK 内必吃资产服务器劫持。"""
+        直接离线态——同源探活在 APK 内必吃资产服务器劫持。
+        批197 契约变更（队长 2026-11-27 拍板）：守卫改走连接状态机
+        updateConnAndRender()，门只由 unpaired 态渲染，不再直呼 ensurePairGate；
+        安全属性不变（分支内零请求 + unpaired 照样出配对门）。"""
         block = _span(self.js, "function linkCheck() {", "function startLinkCheck")
         guard_end = block.index("probeBase(BASE)")
         guard = _code_only(block[:guard_end])
         self.assertIn("if (!BASE && inApk() && !RELAY.on) {", guard)
-        self.assertIn("ensurePairGate();", guard)
+        self.assertIn("updateConnAndRender();", guard)
+        self.assertNotIn("ensurePairGate();", guard)
         self.assertNotIn("fetch(", guard, "守卫分支不得发任何请求")
         self.assertNotIn("probeBase(", guard, "守卫分支不得触发探活")
 

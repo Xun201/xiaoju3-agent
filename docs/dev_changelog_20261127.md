@@ -827,3 +827,55 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 - **VERSIONS.md 单一事实源同步**：PC 行刷新为 `v2.5.3.48`（原停 2.5.3.26）、手机行改为「线上 v1.0.3.2/vc1032，在打 v1.0.3.4/vc1034」，并新增「手机包 versionCode 实测台账」14 个包逐个 aapt2 量的表 + 口径五条；`v1.0.3.3` 标记**作废禁止分发**。
 
 **未做**：弹窗「连上到消失 ≤2 秒」仍等队长真机量（模拟器给不出中继真数）。
+
+---
+
+## 批197 / 197b / 197c（2026-11-27，手机端「连接小橘」弹窗死锁返工）
+
+### 老板下的令（真机 v1.0.3.4 截图：#mobile 收到欢迎消息，弹窗仍挡前台，顶部「正在重连电脑（第1次）」+ 底部「连接波动，正在重连…」同屏）
+
+1. 确立唯一最高优先级状态源：收到任何服务端有效业务消息 → 无条件立刻关弹窗、清黄条、清 Toast；
+2. 探活失败/重连中只作辅助显示，绝不挡聊天界面、不强制弹窗；
+3. 两态互斥：「弹窗挡住等待连接」与「进入聊天界面试重连」不许同屏；
+4. 改完在 x86 模拟器断网再恢复，确认收到消息后所有阻挡 UI 瞬间消失，再打包；版本号 1.0.3.5。
+
+### 真因（秘书实读 mobile_app.js 4422 行版，非猜测）
+
+- `ensureIdentityBeforeHistory()` 启动时探测身份，此时隧道尚未就绪 → 失败 → 直接走「访客路径」：
+  清聊天 DOM + 渲染欢迎气泡 + **`ensurePairGate(true)`**（force=true 绕过 `bootGateSuppressed()` 全部抑制）；
+- 中继每次 `wave_ack` 又调 `loadHistory()` → 身份探测再失败 → 门再弹一次 → 「关门」永远追不上「开门」；
+- 三套状态源各说各话：`relaySetState('connecting')` 无条件弹 Toast、`relayDegrade` 挂黄条、`:4152` 2s 兜底再弹门 → 必然同屏打架。
+
+### 改法（老板令：不许再加 if 补丁，重排状态机）
+
+- 新增 `CONN` 单一事实源 + 纯函数 `derivePhase()`（unpaired / connecting / linked / visitor 四态互斥）
+  + 唯一渲染出口 `renderConnUI()`；
+- `ws.onmessage` 任何解析成功的业务帧立即记 `CONN.lastBizAt` 并重渲染（业务帧=最高优先级证据）；
+- 黄条可见性收归 `renderConnUI` 一处（linked 立即隐藏、connecting >3s 才亮、门独占态强制隐藏）；
+  删掉 `setConnState()` 与回前台硬恢复里的 `banner.hidden` 写入；
+- 身份探测失败改判「未知」（不判访客、不弹门、不清聊天 DOM），只有服务端明确非 creator 才进 visitor；
+- `derivePhase` 里 visitor 判定提到「有配置」判定之前；日志全部读真实 DOM 值（原先把 `banner=false` 硬写在字符串里=假绿）。
+
+### 197c：包工头模拟器实测抓到的 LAN 形态回归（秘书认账，属 197b 引入）
+
+- 纯局域网直连没有 WS 业务帧 → `lastBizAt` 恒 0 → 永远 connecting → **黄条永亮、发消息全进草稿箱不送达**；
+- 黄条在文档流内占位 + `.app` 固定 100dvh → **输入栏被顶出屏外摸不到**（老板截图底部裁切即此）；
+- `mConnBanner` 同时被草稿箱文案复用（同一元素两个功能写）。
+
+修法：探活成功作为可达证据（`CONN.lastProbeOkAt`，20s 窗口）进状态机；新增 `isLinked()` 作为全端唯一连通判据，
+替换四处「拿 banner.hidden 当连通」；体改 `body` 纵向 flex + `.app` 吃剩余高度（min-height:0）→ 黄条占位时输入栏仍在屏内。
+
+### 证据
+
+- 新锚 `tests/test_mobile_conn_state_anchor.py`：5 条静态契约 + `derivePhase` 真身真值表（node 跑源码，不是复写逻辑）+ 5 条负向实验（逐条破坏必须判红）；实跑 3 passed。
+- LAN 形态 CDP 实测（headless Edge + 本地假电脑）：**9/9 PASS**——健康期黄条隐藏、输入栏 bottom 749 ≤ innerH 749；断网 26s 后黄条亮、无门、输入栏仍在屏内；恢复后黄条灭。
+- 中继形态（假 WS 中继 + 探活必失败）：**3/3 PASS**，业务帧后 205ms 三样全空、全程 `gateCreations=0`。
+- 全仓回归：**4422 passed / 0 failed / 43 skipped**（4465 条，226 秒，exit 0）。
+- 产物 v1.0.3.5：5,409,895 B，sha256 `1A5D953002E15DFAA79BC5030D760596A477CAEA0791035CCFCC92DAF9376607`，aapt2 1035/1.0.3.5，三道闸 PASS；
+  包内已核 `assets/public/mobile.css` 带三段式布局、`mobile_app.js` 带 `isLinked` + `lastProbeOkAt`、无 `banner.hidden` 当判据残留。
+
+### 坑
+
+- 坑库 #48 家族第 13 次复发形态：**日志把状态硬写在字符串里**（`[conn] phase=linked gate=false banner=false toast=false`），
+  gate 真做了、黄条假绿——已被「日志必须读真实值」写成测试锚。
+- 交接教训：把返工派出去后必须回读文件 mtime/哈希确认落地，不能拿回执当落地（本轮第一次派活没人真改）。

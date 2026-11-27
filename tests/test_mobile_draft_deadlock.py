@@ -163,6 +163,8 @@ class DraftPumpRuntimeTests(unittest.TestCase):
             " refreshSend = function () {}, appendUserMessage = function () {},"
             " appendErrorBubble = function () {}, followIfPinned = function () {};\n"
             "var banner = { hidden: true };\n"
+            # 批197c：连通判据唯一化后，桩按"横幅在场=不可达"补 isLinked
+            "var isLinked = function () { return !!banner.hidden; };\n"
             "var ensureLiveThink = function () { return { addText: function(){},"
             " fold: function(){}, row: null, buf: '', folded: false } ; };\n"
             "var streamAppend = function () {}, splitThinkBlock = function (t)"

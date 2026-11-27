@@ -55,7 +55,7 @@
      * 现行口径：本函数只记录构建号，绝不触碰任何 xj3_* 凭证（device_id/token/
      * identity/relay_url 全部跨版本保留）。要换主机或重新配对，走设置页
      * 「扫码配对 / 重连主机」（showPairGate）或「清除本页数据并刷新」。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.3.4';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
+    var APP_VERSION = '小橘3号手机端 v1.0.3.5';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -306,9 +306,8 @@
     }
 
     function setConnState(ok) {
-        /* M2.11.2 队长令（黄条秒弹案）：回前台 2s 静默宽限——宽限期内断连
-         * 不亮横幅（秒级网络波动当无事发生），宽限期过后仍断才温和亮条。 */
-        banner.hidden = ok || inGrace();
+        /* 批197b：黄条可见性已归 renderConnUI 唯一所有（含 3s 阈值与 linked 即灭），
+         * 此处只刷状态灯与能力分级——两处都写 hidden 就是"多套状态源"复发。 */
         /* 能力分级（2026-10-31 队长指令：移动端自适应降级）：探活状态唯一落点
          * 追加 body 能力属性切换——可达='l2' 全面板；不可达='l0' 重型模块
          * 由 CSS [data-needs-server] 统一门控隐藏。初值保守 'l0'（mobile.html
@@ -362,6 +361,7 @@
     }
 
     function applyProbeResult(ok) {
+        if (ok) { CONN.lastProbeOkAt = Date.now(); }   /* 批197c：探活成功=可达证据 */
         failStreak = ok ? 0 : (failStreak + 1);
         setConnState(ok);
         updateBannerText();
@@ -477,7 +477,7 @@
         /* M2.10.4 队长令：首败即弹配对门（原 failStreak===3 要等 45s）——
          * 真机实锤 30 秒白屏等配对门的根因。APK 内探活失败=主机不可达，
          * 立刻给用户配对入口，不许傻等 3 轮。 */
-        if (!ok && inApk() && failStreak >= 1) { ensurePairGate(); }
+        if (!ok && inApk() && failStreak >= 1) { updateConnAndRender(); }   /* 批197：探活失败=辅助显示 */
     }
 
     function linkCheck() {
@@ -491,7 +491,7 @@
         if (!BASE && inApk() && !RELAY.on) {
             setConnState(false);
             updateBannerText();
-            ensurePairGate();
+            updateConnAndRender();   /* 批197：unpaired 由状态机决定是否展示门 */
             return;
         }
         /* M2.10 队长令废除全部"未就绪跳过"逻辑——之前 state=down 时跳过
@@ -516,6 +516,7 @@
     function startLinkCheck() {
         linkCheck();                                   /* 启动即探一次 */
         if (!linkTimer) { linkTimer = setInterval(linkCheck, 15000); }   /* 15s 周期（同桌面）；幂等 */
+        if (!connRenderTimer) { connRenderTimer = setInterval(renderConnUI, 3000); }   /* 批197：状态机时钟 */
         fetchCapabilities();                           /* M3：能力清单拉取（幂等一次性） */
     }
 
@@ -537,7 +538,7 @@
         /* 让位守卫：①中继模式=隧道状态机独占云叙事（connecting/degraded 它在
          * 讲重连，up=隧道本身就是云验证，小条永远不掺和）；②主横幅在场
          * （L0 离线/断连）=连接叙事优先，双横幅=噪音。两态都不画小条。 */
-        var yieldToOthers = RELAY.on || (banner && !banner.hidden);
+        var yieldToOthers = RELAY.on || !isLinked();   /* 批197c：不可达=主横幅在场，小条让位 */
         if (yieldToOthers) { capsStripShown = false; return; }
         if (capsState === 'unknown' && !lanOnly) {
             relayBanner('网络未验证，云功能暂不可用——恢复后自动开启');
@@ -641,8 +642,7 @@
             RELAY.fastRetryUntil = Date.now() + 15000;
             setTimeout(function () {
                 if (RELAY.on && !relayUsable() && !inGrace()) {
-                    banner.hidden = false;
-                    updateBannerText();
+                    renderConnUI();   /* 批197b：显隐交给状态机（含 3s 阈值） */
                 }
             }, 2200);
             recoveringFromBg = true;
@@ -1093,7 +1093,99 @@
          * （protoMismatch）为确定性失败立即放门。用户主动动作走 force。 */
         return RELAY.on && !RELAY.protoMismatch && RELAY.reconnectFails < 3;
     }
+    /* ==================== 批197：连接状态机（唯一事实源，队长令 2026-11-27） ====================
+     * phase 四值互斥：unpaired（从未配对，唯一可展示配对门）/ connecting（已配对
+     * 但暂无可用通道，只许黄条）/ linked（有业务证据，门/黄条/Toast 全灭）/
+     * visitor（服务端明确非造物主，门+文案，不清已到消息）。
+     * 业务帧=最高优先级证据：收到任何服务端有效业务消息立即判 linked。
+     * 探活失败/重连中只是辅助显示，绝不挡门也绝不弹门。 */
+    var CONN = { phase: 'unpaired', lastBizAt: 0, lastFrameAt: 0,
+                 lastProbeOkAt: 0,   /* 批197c：最近一次探活成功=可达证据（LAN 直连靠它进 linked） */
+                 identityCreator: null, connectingSince: 0 };
+    var connRenderTimer = null;
+
+    function derivePhase(st) {
+        /* 纯函数（不碰 DOM，可单测）。 */
+        var now = st.now || 0;
+        if (st.lastBizAt && (now - st.lastBizAt) < 45000) { return 'linked'; }
+        if (st.wsOpen && st.lastFrameAt && (now - st.lastFrameAt) < 45000) { return 'linked'; }
+        /* 批197c：LAN 直连没有 WS 业务帧，探活成功就是可达证据（20s 窗口≈探活周期）。
+         * 缺这条会让纯局域网形态永远停在 connecting：黄条永亮、消息全进草稿箱。 */
+        if (st.lastProbeOkAt && (now - st.lastProbeOkAt) < 20000) { return 'linked'; }
+        /* 批197b：identityCreator===false 只来自服务端明确答复，优先于"有配置"判定，
+         * 否则配了中继的访客永远进不了 visitor。 */
+        if (st.identityCreator === false) { return 'visitor'; }
+        if (st.relayOn || st.hasBase || st.lanAlive) { return 'connecting'; }
+        return 'unpaired';
+    }
+
+    function isLinked() {
+        /* 批197c：全端唯一「当前是否连通」判据——任何地方都不许再用 banner.hidden
+         * 或 RELAY.state 自行推断（多套状态源就是这么长出来的）。 */
+        return CONN.phase === 'linked';
+    }
+
+    function renderConnUI() {
+        var st = {
+            relayOn: RELAY.on,
+            wsOpen: !!(RELAY.ws && RELAY.state === 'up'),
+            lastBizAt: CONN.lastBizAt,
+            lastFrameAt: (RELAY.lastAliveAt || CONN.lastFrameAt),
+            lastProbeOkAt: CONN.lastProbeOkAt,
+            lanAlive: !!LINK.lanAlive,
+            hasBase: !!BASE,
+            identityCreator: CONN.identityCreator,
+            now: Date.now()
+        };
+        var phase = derivePhase(st);
+        var prev = CONN.phase;
+        CONN.phase = phase;
+        var gate = document.getElementById('mPairGate');
+        if (phase === 'linked') {
+            /* 批197b：黄条可见性唯一归属本函数——收到业务帧即隐藏，不等探活回包。 */
+            if (gate) { pairGateDismissed = true; gate.remove(); }
+            if (banner) { banner.hidden = true; }
+            updateBannerText();
+            hideReconnectToast();
+            console.log('[conn] phase=linked gate=' + !!document.getElementById('mPairGate')
+                + ' banner=' + (banner ? !banner.hidden : 'n/a')
+                + ' toast=' + !!_reconnectToastEl);
+            return;
+        }
+        if (phase === 'connecting') {
+            if (gate) { pairGateDismissed = true; gate.remove(); }
+            if (!CONN.connectingSince) {
+                CONN.connectingSince = Date.now();
+                if (prev === 'linked') { toast('连接波动，正在重连…'); }   /* 仅跳变当次 */
+            }
+            var over3s = (Date.now() - CONN.connectingSince) > 3000;
+            if (banner) { banner.hidden = !over3s; }   /* 批197b：>3s 才亮，之前一律不挡 */
+            if (over3s) {
+                updateBannerText();   /* 文案由 degradeMsg/updateBannerText 组 */
+            }
+            console.log('[conn] phase=connecting gate=' + !!document.getElementById('mPairGate')
+                + ' banner=' + (banner ? !banner.hidden : 'n/a')
+                + ' toast=' + !!_reconnectToastEl);
+            return;
+        }
+        CONN.connectingSince = 0;
+        hideReconnectToast();
+        if (banner) { banner.hidden = true; }   /* 批197b：门独占，绝不与黄条同屏 */
+        updateBannerText();
+        if (phase === 'visitor') {
+            if (!gate) { ensurePairGate(true); }
+            console.log('[conn] phase=visitor gate=' + !!document.getElementById('mPairGate')
+                + ' banner=' + (banner ? !banner.hidden : 'n/a'));
+            return;
+        }
+        /* unpaired */
+        if (!gate && !pairGateDismissed) { ensurePairGate(); }
+        console.log('[conn] phase=unpaired gate=', !!document.getElementById('mPairGate'));
+    }
+    function updateConnAndRender() { renderConnUI(); }
+
     function ensurePairGate(force) {
+        if (typeof CONN !== 'undefined' && CONN.phase === 'linked') { return; }   /* 批197：已连通绝不弹门 */
         if (!force && pairGateDismissed) { return; }   /* 尊重离线使用的选择 */
         if (!force && bootGateSuppressed()) {
             console.log('[pairGate] 中继已配置且连接中——不弹门（加载态/等待横幅接管）');
@@ -1154,14 +1246,11 @@
         }
     }
     function relaySetState(s) {
-        /* 批195-A：RELAY.state 统一出口——凡变 up 即关门；断/重连给轻提示 */
+        /* 批195-A→批197：RELAY.state 统一出口；UI 全部由 renderConnUI 单向驱动
+         * （Toast 只在 linked→connecting 跳变弹一次，见渲染器）。 */
         RELAY.state = s;
-        if (s === 'up') {
-            hideReconnectToast();
-            notifyConnectionUsable('relay');
-        } else if ((s === 'down' || s === 'connecting') && RELAY.on) {
-            showReconnectToast();
-        }
+        if (s === 'up') { CONN.lastFrameAt = Date.now(); }
+        renderConnUI();
     }
     function notifyConnectionUsable(via) {
         /* 批195-A：连接可用的唯一出口——关门 + 收重连提示 */
@@ -1879,7 +1968,15 @@
         };
         ws.onmessage = function (ev) {
             RELAY.lastAliveAt = Date.now();   /* 任何入站帧都算活性证据（回前台判死用） */
-            try { relayOnFrame(JSON.parse(ev.data)); }
+            try {
+                var frame = JSON.parse(ev.data);
+                /* 批197（队长令）：任何解析成功的业务帧=连通的最高优先级证据，
+                 * 立即关门/清横幅/收 Toast，不等 wave_ack、不等探活、不等历史。 */
+                CONN.lastBizAt = Date.now();
+                CONN.lastFrameAt = CONN.lastBizAt;
+                renderConnUI();
+                relayOnFrame(frame);
+            }
             catch (e) { RELAY.lastErr = '坏帧: ' + e.message; }
         };
         ws.onclose = function () {
@@ -2783,7 +2880,7 @@
                 toast('草稿箱已清空');
                 return;
             }
-            if (banner && !banner.hidden) {        /* 中途又断线→留队等下轮恢复 */
+            if (!isLinked()) {                     /* 中途又断线→留队等下轮恢复 */
                 draftPumping = false;
                 updateBannerText();
                 return;
@@ -2813,12 +2910,12 @@
          * netfix：APK 空基址=无目标可发，同走草稿箱+唤起配对门（横幅
          * 文案引导），绝不向本地资产服务器发虚空请求。
          * M2：中继开且隧道 up=有路可发（BASE 可空，tunnelFetch 承运）。 */
-        if ((banner && !banner.hidden) || (!BASE && inApk() && !RELAY.on)) {
+        if (!isLinked() || (!BASE && inApk() && !RELAY.on)) {   /* 批197c：连通判据唯一化 */
             draftPush(text);
             appendUserMessage(text);   /* M2.11.5：死文本退役——草稿可视化由提示条+抽屉承担 */
             if (!BASE && inApk() && !RELAY.on) {
                 toast('未连接主机：消息已存草稿箱，连接后自动发送');
-                ensurePairGate(true);   /* 发送动作=明确要连，无视 dismissal */
+                ensurePairGate(true);   /* 发送动作=用户主动要连（人工入口；批197 linked 态下 ensurePairGate 自拒） */
             } else {
                 toast('当前离线：消息已存草稿箱，恢复后自动发送');
             }
@@ -3058,18 +3155,29 @@
      * 探测失败/超时/非 200 一律按访客（fail-closed：不拉历史不泄露）。 */
     var identityVerifiedCreator = false;
     function ensureIdentityBeforeHistory() {
+        /* 批197（根因修复）：探测必须与历史/对话同链路——中继可用走 tunnelFetch，
+         * 不再裸 fetch(BASE)（5G 下 BASE 是内网地址必失败→误判访客→弹门的死循环）。 */
         if (identityVerifiedCreator) { return Promise.resolve(true); }
-        return fetch(BASE + '/api/identity/status')
-            .then(function (r) { return r.ok ? r.json() : null; })
+        var doFetch;
+        if (relayUsable() && typeof tunnelFetch === 'function') {
+            doFetch = function () { return tunnelFetch('/api/identity/status'); };
+        } else {
+            doFetch = function () { return fetch(BASE + '/api/identity/status'); };
+        }
+        return doFetch()
+            .then(function (r) { return (r && r.ok) ? r.json() : null; })
             .then(function (j) {
-                var done = !!(j && j.data && (j.data.level === 'creator'
-                    || j.data.identity_id === 'ID-000001'));
+                if (!j || !j.data) { return 'unknown'; }
+                var done = (j.data.level === 'creator'
+                    || j.data.identity_id === 'ID-000001');
                 identityVerifiedCreator = done;
+                CONN.identityCreator = done;
+                renderConnUI();
                 return done;
             })
             .catch(function () {
-                identityVerifiedCreator = false;
-                return false;
+                /* 批197：失败=未知——不判访客、不弹门、不清聊天 DOM */
+                return 'unknown';
             });
     }
 
@@ -3082,12 +3190,18 @@
          * （零残留）+欢迎气泡+强制配对门。身份探测异步化后经 .then 接续，
          * 探测失败=访客路径（绝不静默拉历史）。 */
         ensureIdentityBeforeHistory().then(function (ok) {
-            if (!ok) {
+            if (ok === 'unknown') {
+                console.info('[history] 身份未知（探测失败）——等待可用通道后自动补拉');
+                showHistorySkeleton();
+                return;
+            }
+            if (ok === false) {
                 var s0 = streamEl();
                 if (s0) { while (s0.firstChild) { s0.removeChild(s0.firstChild); } }
                 renderWelcomeIfEmpty();
-                console.info('[history] 访客身份——历史已隔离（仅造物主可见），强制配对门');
-                ensurePairGate(true);
+                console.info('[history] 访客身份——历史已隔离（仅造物主可见）');
+                CONN.identityCreator = false;
+                updateConnAndRender();   /* visitor 态由渲染器建门 */
                 return;
             }
             loadHistoryAfterIdentityCheck();
@@ -3869,7 +3983,7 @@
         body.textContent = '';
         var info = el('div', 'panel-card');
         info.appendChild(el('div', 'panel-line', '连接地址：' + (BASE || '同源（当前页面托管地址）')));
-        var online = !banner.hidden ? '重连中' : '已连接';
+        var online = isLinked() ? '已连接' : '重连中';   /* 批197c：唯一判据 */
         info.appendChild(el('div', 'panel-line', '连接状态：' + online));
         body.appendChild(info);
         var addrWrap = el('div', 'panel-card');
@@ -4148,8 +4262,8 @@
         setTimeout(function () {
             if (inApk() && !document.getElementById('mPairGate')
                 && document.body.getAttribute('data-caps') !== 'l2') {
-                console.log('[init] 2s 兜底弹配对门（未连接且无门）');
-                ensurePairGate();
+                console.log('[init] 2s 兜底弹配对门（未连接且无门）——批197 走状态机');
+                updateConnAndRender();
             }
         }, 2000);
         /* M2.10.9→M2.11：加载态 4s 安全兜底（队长令收紧）——任何路径卡死也不许困 loader */

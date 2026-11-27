@@ -58,7 +58,7 @@ class CapsStripAnchorTests(unittest.TestCase):
     def test_yield_guards(self):
         """让位守卫：中继模式（RELAY.on）与主横幅在场都不画小条（防双横幅）。"""
         sec = _code_only(_span(self.js, "function capsStripUpdate() {", "function fetchCapabilities() {"))
-        self.assertIn("var yieldToOthers = RELAY.on || (banner && !banner.hidden);", sec)
+        self.assertIn("var yieldToOthers = RELAY.on || !isLinked();", sec)   # 批197c：连通判据唯一化
         self.assertIn("if (yieldToOthers) { capsStripShown = false; return; }", sec)
 
     def test_lan_only_never_shows_strip(self):
@@ -96,6 +96,8 @@ class CapsStripRuntimeTests(unittest.TestCase):
   global.relayBanner = function (t) { shown = t; };
   global.RELAY = { on: false };
   global.banner = { hidden: true };
+  /* 批197c：连通判据唯一化后，桩按"横幅在场=不可达"补 isLinked */
+  global.isLinked = function () { return !!banner.hidden; };
   var store = {};
   global.localStorage = { getItem: function (k) { return store[k] || null; } };
   %STRIP%

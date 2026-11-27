@@ -136,7 +136,7 @@ class DraftQueueAnchorTests(M27SourceBase):
         self.assertIn("if (!ok) {", pump)
         self.assertIn("q2.shift();", pump)
         self.assertIn("pumpNext();", pump)
-        self.assertIn("if (banner && !banner.hidden) {", pump)
+        self.assertIn("if (!isLinked()) {", pump)   # 批197c：连通判据唯一化
         self.assertIn("setTimeout(pumpNext, 800);", pump)
 
 

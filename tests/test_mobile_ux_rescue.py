@@ -311,12 +311,24 @@ class ThinkAndGraceAnchors(unittest.TestCase):
         self.assertIn("ansRow.parentNode.insertBefore(sc, ansRow)", js, "静态卡必须插在正文上方")
 
     def test_grace_period(self):
-        """锚㉑：回前台 2s 静默宽限（横幅双门+toast 门）。"""
+        """锚㉑：回前台 2s 静默宽限（横幅双门+toast 门）。
+
+        批197b 重锚：旧锚断言的 `banner.hidden = ok || inGrace()` 正是被收掉的
+        那一处"多套状态源"（老板真机 门+黄条+Toast 同屏的根因）。新契约=黄条
+        可见性唯一归属 renderConnUI，宽限语义由状态机 3s 阈值统一执行。
+        """
         js = _read("mobile_app.js")
         self.assertIn("function inGrace()", js, "宽限判定函数缺失")
-        self.assertIn("banner.hidden = ok || inGrace()", js, "setConnState 宽限门缺失")
         self.assertIn("RELAY.graceUntil = Date.now() + 2000", js, "回前台宽限置位缺失")
         self.assertIn("!inGrace()) { toast", js, "degrade toast 宽限门缺失")
+        # 重锚①：setConnState 不许再碰 banner.hidden（否则多源复发）
+        i = js.index("function setConnState(ok) {")
+        body = js[i:]
+        body = body[:body.index("\n    }")]
+        self.assertNotIn("banner.hidden", body,
+                         "setConnState 又写 banner.hidden 了——多源复发")
+        # 重锚②：状态机内的 3s 阈值显隐必须在
+        self.assertIn("banner.hidden = !over3s;", js, "状态机 3s 阈值显隐缺失")
 
 
 
