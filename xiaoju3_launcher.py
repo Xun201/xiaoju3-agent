@@ -264,7 +264,13 @@ def ensure_napcat(napcat_dir=None, popen=None, out=None, running_fn=None,
         try:
             from xiaoju3 import NAPCAT_DIR as napcat_dir
         except Exception:
-            napcat_dir = "D:\\NapCat"
+            napcat_dir = None
+    if napcat_dir is None:
+        # 批185 换机兜底：env 优先 → 常见盘探测 → 旧缺省 D:\NapCat
+        napcat_dir = (os.environ.get("NAPCAT_DIR")
+                      or next((f"{d}:\\NapCat" for d in ("D", "E", "C", "F")
+                               if os.path.isfile(os.path.join(f"{d}:\\NapCat", "launcher-user.bat"))),
+                              "D:\\NapCat"))
     bat = os.path.join(napcat_dir, "launcher-user.bat")
     if running_fn():
         out(NAPCAT_RUNNING_HINT)

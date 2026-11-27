@@ -36,10 +36,24 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-# 离线优先：模型已缓存 F:/Hindsight/models/hub，绝不联网拉权重。
+# 离线优先：模型已缓存 <Hindsight>/models/hub，绝不联网拉权重。
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
-os.environ.setdefault("HF_HOME", r"F:\Hindsight\models")
+
+
+def _hindsight_home():
+    """批185 换机兜底：env 优先 → 常见盘探测 → 旧缺省 F:\\Hindsight。"""
+    env = os.environ.get("HINDSIGHT_HOME")
+    if env and os.path.isdir(env):
+        return env
+    for drive in ("F", "D", "E", "C"):
+        cand = f"{drive}:\\Hindsight"
+        if os.path.isdir(cand):
+            return cand
+    return r"F:\Hindsight"
+
+
+os.environ.setdefault("HF_HOME", os.path.join(_hindsight_home(), "models"))
 os.environ.setdefault("XIAOJU3_MEMORY_BUFFER", "1")
 
 ROOT = os.path.dirname(os.path.abspath(__file__))

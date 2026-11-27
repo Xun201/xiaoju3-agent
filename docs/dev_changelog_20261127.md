@@ -273,3 +273,10 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
 - 资产盘点实测：必带约 2.3GB（仓库/生产 .env/xiaoju3_data 83.3MB/pg0 数据 245.5MB/密钥隔离区 102.6MB/APK 5.2MB）；重下约 5.2GB（Ollama 3258MB/whisper 1532MB）；重装 Python3.14+Node+Hindsight venv。
 - 产出落 交付中心/汇报资料/换机迁移_批184/：01 排查与修复计划、02 迁移包结构设计、03_software（winget 92 项/pip freeze/git config）、04 白皮书 v1；骨架脚本 _ops/migration_workbench/export_workbench.py（--quick 预演）与 restore.bat（六步）。
 - 本批零打包零压缩，未动生产。
+
+
+## 批185（2026-11-27 · zcode-包工头（套餐））：硬编码修复 + 迁移脚本实体化
+- 7 处硬点处置：install_gate 归档路径 env 化、NapCat 目录三级兜底（env NAPCAT_DIR→常见盘探测→旧缺省）、hindsight 双脚本 HINDSIGHT_HOME 三级兜底、build_exe.bat F:\Temp 回落系统 TEMP；.mcp.json 由 restore 阶段重写（JSON 无法 env 化）。全部改前 .bak-20261127-批185，旧机行为不变（探测首命中即原值）。
+- 全仓回归 4373 passed / 43 skipped / 0 failed。
+- export_workbench.py 实体化（--quick 干跑 manifest 9 条全带校验）、restore.bat 六步交互式；VSCode 插件清单导出 9 个。
+- 文档：01 排查表更新【已修复】标记、白皮书升 v2（含插件批量装回说明）。

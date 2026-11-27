@@ -491,8 +491,10 @@ def plan(expect: str) -> None:
     for e in sorted(points.values(), key=lambda x: x["path"]):
         if (not e.get("quarantined")
                 and os.path.dirname(e["path"]).lower() != root.lower()):
-            print('   move "%s" "F:\\归档\\小橘3号旧版\\%s-v%s"'
-                  % (os.path.dirname(e["path"]),
+            _archive = (os.environ.get("XIAOJU3_ARCHIVE_DIR")
+                        or (os.path.splitdrive(root)[0] + "\\归档"))
+            print('   move "%s" "%s\\小橘3号旧版\\%s-v%s"'
+                  % (os.path.dirname(e["path"]), _archive,
                      os.path.basename(os.path.dirname(e["path"])),
                      e["version"] or "unknown"))
     print("5) 统一活动指向，全部只留一个 root：")

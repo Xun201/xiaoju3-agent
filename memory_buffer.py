@@ -29,6 +29,24 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BUFFER = os.path.join(ROOT, "agent_state", "memory_buffer.json")
 WATERMARK = os.path.join(ROOT, "agent_state", ".memory_import_watermark")
 DEFAULT_VENV_PY = r"F:\Hindsight\venv\Scripts\python.exe"
+
+
+def _resolve_hindsight_home():
+    """批185 换机兜底：env 优先 → 常见盘自动探测 → 旧机缺省 F:\\Hindsight。
+    找不到 Hindsight 安装时返回旧缺省（行为与改前完全一致）。"""
+    env = os.environ.get("HINDSIGHT_HOME")
+    if env and os.path.isdir(env):
+        return env
+    for drive in ("F", "D", "E", "C"):
+        cand = f"{drive}:\\Hindsight"
+        if os.path.isdir(cand):
+            return cand
+    return r"F:\Hindsight"
+
+
+_HH = _resolve_hindsight_home()
+if os.path.isdir(os.path.join(_HH, "venv", "Scripts")):
+    DEFAULT_VENV_PY = os.path.join(_HH, "venv", "Scripts", "python.exe")
 IMPORT_SCRIPT = os.path.join(ROOT, "hindsight_batch_import.py")
 
 # 池子软上限：超过只告警不丢记忆（宁可文件大一点，也不丢老板的记忆）。
@@ -201,7 +219,7 @@ def _run_import_async():
     env = dict(os.environ)
     env.setdefault("HF_HUB_OFFLINE", "1")
     env.setdefault("TRANSFORMERS_OFFLINE", "1")
-    env.setdefault("HF_HOME", r"F:\Hindsight\models")
+    env.setdefault("HF_HOME", os.path.join(_HH, "models"))
     # 子进程 stdout 是管道、默认走 locale(GBK)，脚本里的 emoji 会 UnicodeEncodeError
     # 直接崩——这一层不设，脚本送进包里也照样灌不进去。
     env.setdefault("PYTHONIOENCODING", "utf-8")
