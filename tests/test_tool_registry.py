@@ -25,7 +25,9 @@ _LEGACY_WHITELIST = [
     "desktop_list_skills", "desktop_run_skill", "desktop_list_windows",
 ]
 _LEGACY_LV2 = {"read_file", "list_files", "extract_todos"}
-_LEGACY_LV3 = {"write_file"}
+# 2026-11-27 批193-B（老板批）：control_ha_device 补 level=3 并进高危门，
+# 故 LV3 快照加入 control_ha_device；write_file 维持原值。
+_LEGACY_LV3 = {"write_file", "control_ha_device"}
 _LEGACY_LV4 = {"adb_screenshot", "adb_tap", "adb_swipe", "ui_tap_element",
                "vision_tap_element", "send_image", "restart_service",
                "desktop_list_skills", "desktop_run_skill", "desktop_list_windows"}

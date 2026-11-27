@@ -20,9 +20,11 @@ class RiskClassManifestTests(unittest.TestCase):
     """manifest 形状锚：高危集合冻结 + 其余工具缺省旁路。"""
 
     def test_high_risk_set_frozen(self):
+        # 2026-11-27 批193-B（老板批）：write_file / control_ha_device 进高危门
         self.assertEqual(
             tool_registry.risk_high_set(),
-            {"system_manage", "restart_service", "desktop_run_skill"})
+            {"system_manage", "restart_service", "desktop_run_skill",
+             "write_file", "control_ha_device"})
 
     def test_high_tools_gate_precedence(self):
         """等级门形态锚：restart_service/desktop_run_skill 走 manifest
@@ -59,7 +61,8 @@ class RiskClassManifestTests(unittest.TestCase):
             tools.refresh_derived()
             self.assertEqual(
                 tools._HIGH_RISK_TOOLS,
-                {"system_manage", "restart_service", "desktop_run_skill"})
+                {"system_manage", "restart_service", "desktop_run_skill",
+                 "write_file", "control_ha_device"})  # 批193-B 扩集
         finally:
             tools._HIGH_RISK_TOOLS = old
 

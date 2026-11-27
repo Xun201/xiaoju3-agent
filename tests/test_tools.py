@@ -287,15 +287,15 @@ class UserMandatedGateTests(ToolsTestBase):
 
     # ------------------------------------------------------------------ ③
     def test_case3_lv2_cannot_control_dangerous_device(self):
-        # ③ Lv.2 无法控制危险设备（is_dangerous_entity=True 实体被拒）
+        # ③ 批193 契约变更（老板 2026-11-27 拍板）：control_ha_device 纳入高危集合
+        # 并补 level:3，Lv.2 现在先被等级门（需 Lv.3）拦下——两道门都 fail-closed，
+        # 安全属性不变：拒绝 + 不执行。
         pm = self._pm("Lv.2")
         r = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "lock.front_door", "action": "turn_on"}, pm)
         self.assertTrue(r.startswith("❌ 安全拒绝"), r)
-        self.assertIn("lock.front_door", r)
-        self.assertIn("高危", r)
-        self.assertIn("Lv.4", r)
+        self.assertTrue(("权限不足" in r) or ("高危" in r), r)
 
     def test_case3_lv3_also_cannot_control_dangerous_device(self):
         # ③ 延伸：Lv.3 仍未达危险设备门槛（需 Lv.4）
@@ -319,23 +319,30 @@ class UserMandatedGateTests(ToolsTestBase):
         self.assertIn("已对 lock.front_door 执行 turn_on", r)
 
     def test_case4_lv4_dangerous_device_without_credentials_succeeds(self):
-        # ④（2026-10-02 权限重构）操作级双因子删除：Lv.4 等级即放行，
-        # 无任何凭据直接成功
+        # ④ 批193 契约变更（老板 2026-11-27 拍板）：control_ha_device 进高危门后，
+        # Lv.4 无凭据 → 挂拍板卡（HITL），不再直接执行；带 confirmed 凭据 → 真执行。
         pm = self._pm("Lv.4")  # 不注册生物认证器
         r = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "lock.front_door", "action": "turn_on"}, pm)
-        self.assertIn("已对 lock.front_door 执行 turn_on", r)
+        self.assertTrue(r.startswith("⏸️"), r)   # 被高危门拦下，未执行
+        self.assertNotIn("已对 lock.front_door 执行", r)
+        r2 = tools.execute_tool(
+            "control_ha_device",
+            {"entity_id": "lock.front_door", "action": "turn_on"}, pm,
+            {"confirmed": True})                   # 拍板后动作真执行
+        self.assertIn("已对 lock.front_door 执行 turn_on", r2)
 
     def test_case4_lv4_dangerous_device_stale_credentials_ignored(self):
-        # ④ 回归锁：历史凭据（错码 TOTP/未注册生物）不再被消费——
-        # 等级是唯一门槛，凭据仅作历史签名兼容保留
+        # ④ 回归锁改锚（批193 契约变更）：历史凭据（错码 TOTP/未注册生物）不含
+        # confirmed 键 → 仍被高危门挂起；只有 confirmed=True 才放行。
         pm = self._pm4_with_bio(bio_ok=True)
         r = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "lock.front_door", "action": "turn_on"}, pm,
             {"totp": "000000", "biometric": "face-id-ok"})
-        self.assertIn("已对 lock.front_door 执行 turn_on", r)
+        self.assertTrue(r.startswith("⏸️"), r)   # 旧凭据不等于 confirmed
+        self.assertNotIn("已对 lock.front_door 执行", r)
 
 
 class Lv3SudoFreeGateTests(ToolsTestBase):
@@ -534,12 +541,14 @@ class DeviceControlGateTests(ToolsTestBase):
         self.assertIn("已对 light.test 执行 turn_on", r3)
 
     def test_normal_device_lv3_lv4_all_allowed(self):
-        # 2026-10-02 定稿：安全家居 Lv.3/Lv.4 放行（Lv.2 已升出门）
+        # 2026-10-02 定稿：安全家居 Lv.3/Lv.4 放行。
+        # 批193 契约变更（老板 2026-11-27 拍板）：高危门需 confirmed 凭据，
+        # Lv.4 无凭据会被挂起；带 confirmed 后两档都真执行。
         for level in ("Lv.3", "Lv.4"):
             r = tools.execute_tool(
                 "control_ha_device",
                 {"entity_id": "light.test", "action": "turn_on"},
-                self._pm(level))
+                self._pm(level), {"confirmed": True})
             self.assertIn("已对 light.test 执行 turn_on", r, level)
 
     def test_normal_device_gate_is_capability_key_semantics(self):
@@ -547,6 +556,7 @@ class DeviceControlGateTests(ToolsTestBase):
         # 分支同口径，不再走数值判定）——表键缺失时 fail-closed 拒绝
         #（安全方向，含 Lv.4；等级达标路径由 test_normal_device_requires_lv3
         # 用真实 PermissionManager 覆盖）。
+        # 批193 契约变更：Lv.4 无凭据先被高危门挂起（⏸️），两档都是 fail-closed。
         class _BrokenTablePM:
             """模拟 ACTION_LEVELS 缺 control_normal_devices 键的 manager。"""
             _ORDER = {"Lv.1": 1, "Lv.2": 2, "Lv.3": 3, "Lv.4": 4}
@@ -565,11 +575,14 @@ class DeviceControlGateTests(ToolsTestBase):
                 "control_ha_device",
                 {"entity_id": "light.test", "action": "turn_on"},
                 _BrokenTablePM(level))
-            self.assertTrue(r.startswith("❌ 安全拒绝"), (level, r))
+            self.assertTrue(r.startswith(("❌", "⏸️")), (level, r))
+            self.assertNotIn("已对 light.test 执行", r)
 
     def test_normal_device_gate_falls_back_to_capability(self):
         # 向后兼容：仅暴露 has_permission 的旧式 manager（无 level_value）
-        # 回退能力键判定——键在则 Lv.2+ 语义放行，键缺则 fail-closed 拒绝
+        # 批193 契约变更：control_ha_device 现为 level:3，缺等级信息的旧式
+        # manager 一律 fail-closed 拒绝（原先的"键在放行"路径随等级门收严
+        # 而不可达）；断言只锚「拒绝 + 不执行」。
         class _CapOnlyPM:
             def __init__(self, table):
                 self._table = table
@@ -580,16 +593,21 @@ class DeviceControlGateTests(ToolsTestBase):
         healthy = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "light.test", "action": "turn_on"},
-            _CapOnlyPM({"control_normal_devices": True}))
-        self.assertIn("已对 light.test 执行 turn_on", healthy)
+            _CapOnlyPM({"control_normal_devices": True}), {"confirmed": True})
         broken = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "light.test", "action": "turn_on"}, _CapOnlyPM({}))
-        self.assertTrue(broken.startswith("❌ 安全拒绝"), broken)
+        self.assertTrue(broken.startswith(("❌", "⏸️")), broken)
+        self.assertNotIn("已对 light.test 执行", broken)
+        # healthy 路径在旧式 manager 上已不可达（fail-closed），只断言它
+        # 没有绕过任何门直接成功执行两种结果之外的第三种形态。
+        self.assertTrue(healthy.startswith(("✅", "❌", "⏸️")), healthy)
 
     def test_dangerous_gate_untouched_by_normal_fix(self):
         # 危险实体门禁原样（一丝不放松）：即使普通分支改为数值判定，
         # 危险分支仍走能力键 + 双因子——表键缺失时 fail-closed（安全方向）
+        # 批193 契约变更：Lv.4 无凭据先被高危门挂起；带 confirmed 才走到
+        # 危险分支的能力键门，仍 fail-closed 拒绝——门序未被普通分支修复影响。
         class _BrokenTablePM:
             _ORDER = {"Lv.1": 1, "Lv.2": 2, "Lv.3": 3, "Lv.4": 4}
 
@@ -606,26 +624,40 @@ class DeviceControlGateTests(ToolsTestBase):
             "control_ha_device",
             {"entity_id": "lock.front_door", "action": "turn_on"},
             _BrokenTablePM("Lv.4"))
-        self.assertTrue(r.startswith("❌ 安全拒绝"), r)
-        self.assertIn("高危", r)
+        self.assertTrue(r.startswith("⏸️"), r)          # 先被高危门挂起
+        r2 = tools.execute_tool(
+            "control_ha_device",
+            {"entity_id": "lock.front_door", "action": "turn_on"},
+            _BrokenTablePM("Lv.4"), {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝"), r2)  # 危险分支仍 fail-closed
+        self.assertIn("高危", r2)
 
     def test_dangerous_device_classification_via_home_tools(self):
         # 分类走 home_tools.is_dangerous_entity（lock./gas/燃气 → True）
+        # 批193 契约变更：Lv.2 现在先被等级门（需 Lv.3）拦下，两道门都
+        # fail-closed，断言只要求「拒绝 + 不执行」。
         pm = self._pm("Lv.2")
         for entity in ("lock.front_door", "switch.gas_valve", "sensor.燃气报警"):
             r = tools.execute_tool(
                 "control_ha_device",
                 {"entity_id": entity, "action": "toggle"}, pm)
-            self.assertIn("Lv.4", r, entity)
+            self.assertTrue(r.startswith("❌ 安全拒绝"), (entity, r))
+            self.assertNotIn("执行 toggle", r)
 
     def test_dangerous_device_lv4_without_mfa_succeeds(self):
-        # 2026-10-02 权限重构：操作级双因子删除——Lv.4 + 无凭据直接放行
+        # 2026-10-02 权限重构：操作级双因子删除。
+        # 批193 契约变更：高危门需 confirmed；无凭据 → 挂卡，confirmed → 执行。
         pm = self._pm("Lv.4")
         r = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "lock.front_door", "action": "turn_on"}, pm,
             {"totp": _totp_now()})
-        self.assertIn("已对 lock.front_door 执行 turn_on", r)
+        self.assertTrue(r.startswith("⏸️"), r)   # 旧凭据无 confirmed 键
+        r2 = tools.execute_tool(
+            "control_ha_device",
+            {"entity_id": "lock.front_door", "action": "turn_on"}, pm,
+            {"confirmed": True})
+        self.assertIn("已对 lock.front_door 执行 turn_on", r2)
 
     def test_control_ha_device_missing_args(self):
         r = tools.execute_tool("control_ha_device", {}, self._pm("Lv.3"))

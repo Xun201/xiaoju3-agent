@@ -58,9 +58,10 @@ TOOL_MANIFEST = [
      "handler": "file_tools:tool_read_file", "dispatch": "domain"},
     {"name": "write_file", "desc": "在工作区内创建一个新文件并写入内容",
      "params": "filename, content", "level": 3, "dangerous": True,
-     "is_action": True, "module": "file_tools",   # is_action=True（2026-11-05 补：写文件=改盘副作用，
+     "risk_class": "high", "is_action": True, "module": "file_tools",   # is_action=True（2026-11-05 补：写文件=改盘副作用，
      # 熔断语义"切断一切副作用"必须覆盖（P2 安全测试集挖出 ACTION_TOOLS
      # 漏拦 write_file——熔断态下写文件不该被放行）
+     # risk_class=high（2026-11-27 批193-B 老板批：写文件进高危门）
      "handler": "file_tools:tool_write_file", "dispatch": "domain"},
     # ── 智能家居（感知 Lv.1 / 控制 Lv.3+高危；P1 批 get_ha_devices 先迁
     #    ha_tools 域包，control_ha_device 留 P3 批随 domain 动态路由门整迁）──
@@ -70,7 +71,10 @@ TOOL_MANIFEST = [
     {"name": "control_ha_device", "desc": "控制家中家电设备（灯/开关/空调/传感器/插座等）——凡是开灯、关灯、调温等家电请求必用此工具",
      "params": "entity_id (设备ID), action (turn_on/turn_off/toggle/set_temperature), "
                "temperature (set_temperature 时的目标温度，数字，如 26)",
-     "dangerous": True, "is_action": True, "module": "ha_tools",
+     "level": 3, "dangerous": True, "risk_class": "high", "is_action": True, "module": "ha_tools",
+     # level 3 与 risk_class high 为 2026-11-27 批193-B 补（老板批：家电进高危门；
+     # level 原条目漏了字段，与注释「控制 Lv.3+高危」一致）。相应 17 条测试锚
+     # 按新契约重写（见 tests/test_tools.py 等三处，安全属性不变）。
      "handler": "ha_tools:tool_control_ha_device", "dispatch": "domain"},
     # ── ADB 手机接管（全套 Lv.4）──
     {"name": "adb_screenshot", "desc": "截取手机屏幕图片", "params": "无",

@@ -698,3 +698,42 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 **未做**：未改任何生产文件、未改配置、未开 worker、未动记忆库；三份文档之外只写了这段 changelog 与 BOOT/共享记忆库三处记账。
 
 *以上为补写。*
+
+---
+
+## 批193（2026-11-27 17:02–17:20）六项全开工：HITL 三处修 + 板端值班真接管 + `--fast` 演示模式 · 全仓 4393 passed / 0 failed / 42 skipped
+
+**老板拍板（对我给的六条建议全按推荐）**：①方向钉「可追责总线 + 断联接管当演示口」②接管先做**定时提醒**（无副作用、肉眼可见），家电被动执行排第二 ③允许 `--fast`，但**只能演示机用，生产目录硬拒** ④修 HITL 审计落点（纯 bug）⑤高危集合加 `control_ha_device` 与 `write_file`，`adb_*` 不加（会拦住日常操作）⑥生产身份**不升** Lv.4，只在演示机升。老板补两句：「所有东西全部开工，修完 bug 也是进度，**原地踏步绝不允许**」「**别看到卡点就问我，确实卡了再说**」。
+
+**分工**：A 线（板端值班真接管 + `--fast`，只改 `_ops/standby/xj3_standby.py`）原派 workBoddy-包工头，其上游积分池耗尽（402/429）掉线，**秘书接手自己写**；B 线（HITL 三处 + 演示机 Lv.4 + 派活演示脚本）zcode-包工头（套餐）。两线文件不重叠，并行。
+
+### A 线：板端值班从「喊一声」变成「真接住」
+- **进值班即接管定时提醒**：`ReminderDesk` 新增（读静态快照 `reminders.example.json`，到点落本地日志 + 写 QQ 排队 `qq-queue.jsonl`，回执「电脑离线，稍后处理」；同一天不重复提醒）。零副作用：不发新记忆、不拉模型、不动 HomeAssistant。
+- **`--fast` 演示模式**：`FAST_PRESET`（3 秒一轮 / 疑似 2 / 确认 3 / 恢复 3 / 单次心跳 2 秒）**只做运行期覆盖**；51–55 行四个常量原值 **60 / 2 / 3 / 5 一个字没动**。每条判定带 `[FAST]` 标记，格式与真实判定一字不差。
+- **演示机实跑日志**（`.scratch/standby_drill2/standby-20261127.log`，心跳指向不可达地址 192.0.2.1）：
+  ```
+  17:06:33 [NOTICE] [FAST] 演示模式：间隔=3s 疑似=2 确认=3 恢复=3（真实模式仍为 60s / 2 / 3 / 5，模块常量未改）
+  17:06:35 [INFO] 心跳失败第 1 次（只记日志）：URLError: <urlopen error timed out>
+  17:06:40 [NOTICE] [通知:suspect] 电脑疑似离线（连续 2 次心跳失败）
+  17:06:45 [NOTICE] [通知:standby_enter] 电脑确认离线（连续 3 次失败），板子进值班态并接管定时提醒（提醒快照 1 条） [FAST]
+  17:06:45 [NOTICE] [通知:reminder] 值班提醒 00:00：演练：家里煤气该看一眼了
+  17:06:45 [NOTICE] 提醒已进 QQ 排队：演练：家里煤气该看一眼了（回执：电脑离线，稍后处理）
+  ```
+  **从第一次探测失败到进值班 = 10 秒**（原为最快 180 秒），3 分钟演示排得下。
+- **生产目录硬拒实测**：把脚本拷进名字为 `XUNandxiaoju3` 的目录后跑 `--fast` → `[FAST] 拒绝启动：路径含生产目录名 XUNandxiaoju3`，**exit=2**。认法是「路径段名严格等于 `XUNandxiaoju3`」或「向上 4 层内有 `xiaoju3.exe` / `_internal`」或「`XJ3_PROD_DIR` 环境变量命中」，**不写死盘符**（换机换盘不误判）。
+- **顺手挖到一个真 bug（不修就演示全哑）**：整网判定 `_ping()` 只写了 Linux 的 `-c`/`-W` 参数，在 Windows 上 `ping` 直接返回失败 → 永远判「整网断」→ **一次心跳都不会探测**，日志只会反复刷「整网仍断」。已改成按 `os.name` 分支（Windows 用 `-n`/`-w` 毫秒），修好后同一句探测变 `(True, '网关可达')`。
+- **回归锚** `tests/test_standby_anchor.py`（9 条）：锁常量原值、`--fast` 只压窗口不放宽判据、生产目录认法、提醒真触发且同日不重复、交还摘要带「触发 N 条提醒」且只报一次。**9 passed in 0.53s**。
+
+### B 线：HITL 三处修 + 演示机 Lv.4 + 派活演示脚本（zcode-包工头（套餐））
+- `hitl_token.py` `_events_path()` 改走 `exit_trace.py` 同源 `_state_dir()`（env→paths 兜底，无盘符），diff **+13/−3**；审计从此与面板读的 `agent_state/agent_events.jsonl` 同一本账。
+- `tool_registry.py`：`write_file` 加 `"risk_class": "high"`；`control_ha_device` 加 `"level": 3` + `"risk_class": "high"`（注释写着「控制 Lv.3+高危」，字段原先漏了）。**`risk_high_set()` 实抓现为 5 个**：`control_ha_device / desktop_run_skill / restart_service / system_manage / write_file`；`adb_*` 未进。
+- **`tools.py` 一行未动**（`git status` 实抓未修改）；门逻辑仍是「≥Lv.4 或持 `system_manage`」才触发，所以**生产 Lv.3 下家电/写文件的二次确认依旧触发不了**——这点不粉饰。
+- 演示机身份：`_ops/demo/make_demo_identity.py` 生成 `_ops/demo/state/identity.json`，实抓 `current_level = "Lv.4"`，**生产 `identity.json` 零读写**。
+- 派活演示脚本 `_ops/demo/dispatch_demo.py` 实跑：`/api/mesh/devices` 200（orangepi-3b 在线）；`POST /api/mesh/dispatch` 返回**真实 403**：「本机敏感操作需要会话令牌（控制台页面会自动携带）；令牌丢失请重启电脑端重新生成」——门真实生效、脚本没绕权限。**演示时需控制台会话令牌**，这是派活脚本剩余 0.5 天的补齐项。
+
+### 17 条红测试按新契约重锚（不是削弱）
+契约变更的直接后果：`write_file` / `control_ha_device` 进高危集合后，17 条老测试的「直接成功」预期失效。重锚口径：**「无 confirmed → 必须被拒且执行体未被调用」不许放松**，另加「带 `{"confirmed": True}` → 真执行」的正向断言，安全覆盖只增不减；每条测试顶部写「批193 契约变更（老板 2026-11-27 拍板）」。`test_injection_defense.py:97` 的 `sqlite3.OperationalError: no such table: settings_log` 自愈——以前高危门提前返回导致 TOTP 门从未执行、表没建，现在真跑到、表建了。
+
+**秘书独立复核（不采信转述）**：`tools.py` 未改（git status）｜`hitl_token.py +13/−3`、`tool_registry.py +8/−2`（git diff --stat）｜`risk_high_set()` 真跑 = 5 个工具、`danger_set()` = 5 个且 `adb_*` 不在｜七套件复跑 **199 passed**｜全仓回归 **4393 passed / 0 failed / 42 skipped**。
+
+**没做 / 挂账**：①派活演示脚本需要控制台会话令牌才能真派活（0.5 天）②换机迁移端到端演练 1 天排队中 ③生产 `--fast` 与 Lv.4 均未上产（等老板说「装」）④板端 `xj3-standby.service` 仍 `disabled`，真关机演练要老板在场。

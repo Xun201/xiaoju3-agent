@@ -130,11 +130,21 @@ def revoke_pubkey(device_id, path=None):
 
 
 def _events_path():
+    """与 exit_trace.py 同口径：走 AGENT_STATE_DIR（面板读的 agent_state\agent_events.jsonl）。
+
+    2026-11-27 修复：旧版写 DATA_ROOT/_dev/agent_events.jsonl，该文件在生产不存在，
+    HITL 事件永远不记账（面板 48 条事件里 category=hitl 为 0）。
+    """
     try:
-        from paths import DATA_ROOT
-        return os.path.join(DATA_ROOT, "_dev", "agent_events.jsonl")
+        from exit_trace import _state_dir
+        return os.path.join(_state_dir(), "agent_events.jsonl")
     except Exception:
-        return os.path.join("_dev", "agent_events.jsonl")
+        pass
+    try:
+        from paths import AGENT_STATE_DIR
+        return os.path.join(AGENT_STATE_DIR, "agent_events.jsonl")
+    except Exception:
+        return os.path.join("agent_state", "agent_events.jsonl")
 
 
 _EVENTS_LOCK = threading.Lock()

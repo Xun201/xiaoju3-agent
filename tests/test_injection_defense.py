@@ -42,7 +42,7 @@ class TestToolHardGate:
         return pm
 
     def _write(self, gate_env, memory_context, user_message=None,
-               exists=True, totp_mock=None):
+               exists=True, totp_mock=None, confirmed=False):
         fname = "target.txt"
         fpath = os.path.join(gate_env["ws"], fname)
         if exists:
@@ -59,39 +59,49 @@ class TestToolHardGate:
                 "write_file", {"filename": fname, "content": "新内容"},
                 self._pm(),
                 credentials={"memory_context": memory_context,
-                             "user_message": user_message})
+                             "user_message": user_message,
+                             # 批193 契约变更：write_file 进高危门，confirmed 才放行进 TOTP 门
+                             "confirmed": confirmed})
         finally:
             for p in patches:
                 p.stop()
         return out, fpath
 
     def test_overwrite_with_memory_context_no_code_denied(self, gate_env):
+        # 批193 契约变更：write_file 进高危门——无 confirmed 先被挂请示卡，
+        # 安全属性不变（拒绝 + 未执行），不锚死具体文案。
         out, _ = self._write(gate_env, memory_context=True, exists=True)
-        assert "安全门" in out and "TOTP" in out
+        assert out.startswith(("⏸️", "❌")), out
+        assert "写入成功" not in out
 
     def test_overwrite_with_valid_code_allowed(self, gate_env):
+        # 批193 契约变更：confirmed=True 放行进 TOTP 硬门，有效动态码仍写入成功。
         out, fpath = self._write(
             gate_env, memory_context=True, exists=True,
             user_message="帮我覆盖它，动态码 123456",
-            totp_mock=lambda secret, code, **k: code == "123456")
+            totp_mock=lambda secret, code, **k: code == "123456",
+            confirmed=True)
         assert "写入成功" in out
         with open(fpath, encoding="utf-8") as f:
             assert f.read() == "新内容"
 
     def test_new_file_no_gate(self, gate_env):
-        # 新建文件不拦（误伤面控制）
-        out, _ = self._write(gate_env, memory_context=True, exists=False)
+        # 新建文件不拦（误伤面控制）；批193 后需 confirmed 过高危门。
+        out, _ = self._write(gate_env, memory_context=True, exists=False,
+                             confirmed=True)
         assert "写入成功" in out
 
     def test_no_memory_context_legacy_behavior(self, gate_env):
-        # 无记忆上下文：旧行为（R2 .bak 备份+直写），门不介入
-        out, fpath = self._write(gate_env, memory_context=False, exists=True)
+        # 无记忆上下文：旧行为（R2 .bak 备份+直写）；批193 后需 confirmed 过高危门。
+        out, fpath = self._write(gate_env, memory_context=False, exists=True,
+                                 confirmed=True)
         assert "写入成功" in out
         baks = [f for f in os.listdir(gate_env["ws"]) if ".bak-" in f]
         assert len(baks) == 1
 
     def test_gate_audited(self, gate_env):
-        self._write(gate_env, memory_context=True, exists=True)
+        # 批193 契约变更：confirmed=True 走到 TOTP 硬门，审计照旧落 settings_log。
+        self._write(gate_env, memory_context=True, exists=True, confirmed=True)
         db = sqlite3.connect(os.path.join(gate_env["state"], "trace.db"))
         try:
             rows = db.execute(
