@@ -629,3 +629,34 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 - 全程水位 69.1%→70.0%，只起 1.5b，未碰 7b。
 
 *以上为补写。*
+
+
+---
+
+## 批191 · C1 灌库批次收尾（三条路全不采用）—— 2026-11-27 16:35
+
+**【真实发生时间】2026-11-27 16:26–16:35｜【补写时间】2026-11-27 16:35**
+
+**老板拍板**：新货带邻居的可行路径（开 worker / 灌库自写链接 / 降门槛到 0.70）**三条全部不采用**，本批到此为止，不动生产。
+
+**收尾状态（秘书实抓）**
+- 分库 **356** / 总库 **363** / 差集 **0**；新货 15 条分库 15/15、总库 `origin_document_id` 15/15。
+- 隔离库 `xiaoju3-ds-decision-staging` **15 条原样保留**（不删、不巩固）。
+- 队列里 `consolidation` operation `8036616f-ca6d-4051-9d53-d5e8f551666b` **保持 pending 原样**（不取消、不重试）。
+- 不追新货带邻居。
+
+**本批查清的两个真因（以后别再猜）**
+1. **巩固接口只入队、不执行**：`POST /consolidate` 回 200 与 `{"operation_id":"8036616f-…","deduplicated":false}`，但 `GET /banks/{bank}/operations` 显示 `status=pending`、`created_at==updated_at`（16:29:32 后再没被碰）。根因 `HINDSIGHT_API_WORKER_ENABLED=false`——干巩固的是 worker，worker 关着，任务永远排队。连带 `ENABLE_AUTO_CONSOLIDATION=false`、`ENABLE_OBSERVATIONS=false`、`RECONCILE_INTERVAL=0`。
+2. **新货邻居为 0 不是「没长链接」**：新货 from 侧 441 条 / to 侧 242 条；主库 15 条的 semantic 边 32 条 = 15 自环 + 17 真边，真边权重实测 0.7047 / 0.7069 / 0.7188 / 0.7220 / 0.7716，**全部低于 C3 的 0.8 门槛**。旧货对照：全库 semantic 27350 条里 weight=1.0 有 14342、0.8 有 5656，是 11-05~11-10 巩固开着时长的。
+
+**四条待办（进群 todo，本批不解决）**
+1. C1 每日采集与 C3 0.8 门槛长期冲突（todo 00c2be30）：评估按来源分门槛，或让巩固跟采集自动跑。
+2. worker 开与不开单独立项评估（todo 0c272cc0）：牵涉内存纪律、三道锁、1.5b 调用。
+3. 开 worker 前先验 tag 作用域能否匹配（todo 37382e70）：本次 operation 记录 `items_count=0`，未验证 `source:ds_decision` 是否真圈得住 15 条。
+4. 4C 演示口径（todo 65d66aad）：带邻居只讲旧货 semantic 真边（已验证），新货价值另讲「记忆在增长」，两条线分开，不硬凑。
+
+**未做 / 红线**
+- 未开 worker、未改生产配置（start.bat 一字未动）、未删隔离库、未动主库、未取消 pending 任务。
+- 隔离库冷备 `F:\XJ3_rollback\20261127_before_ds_decision\staging_before_consolidate_20261127.json`（15,161 B / 15 条）在位，可随时重建隔离库。
+
+*以上为补写。*
