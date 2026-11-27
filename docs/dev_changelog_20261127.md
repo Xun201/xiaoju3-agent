@@ -266,3 +266,10 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
 - memory_sync_auto.py 第一层修复（老板批「覆盖」）：干跑 argv 剥离 --apply/--allow-lossy，改前备份 .bak-20261126-批181；测试锚 tests/test_memory_sync_auto_dryrun.py 2 passed（锚1 mock 断言干跑 argv 无 --apply；锚2 真连库只查前后两库 total 零变化）。
 - 清库事故（坑库 #44，全责在我）：探 Hindsight 删除接口时 DELETE /memories?document_id= 忽略过滤清空整个 xiaoju3-project bank（343→0）。删除前两条空壳已导出 _ops/hollow_memories_export_20261127.jsonl；总库 348 未动。恢复由秘书完成：板端 hindsight-20261126-0330.dump 快照回灌 343 条原样（含主键），指纹比对 0 缺失；教训=Hindsight 无安全删单条 API，删除类操作必须先在测试 bank 验证真实行为。
 - 当前态：分库 343 / 总库 348，待回传 2（两条空壳，去留等老板拍板）；C+ 三层拦截秘书三方实测全 PASS。
+
+
+## 批184（2026-11-27 · zcode-包工头（套餐））：换机工作台一键迁移方案（只设计不压包）
+- 硬编码路径全仓扫描：294 个文件含绝对路径，核心代码 24 文件、真正阻碍换机的硬点 7 处（install_gate、NapCat launcher×2、hindsight 双脚本、.mcp.json、build 脚本）；明细 .scratch/hardcoded_paths_20261127.json。
+- 资产盘点实测：必带约 2.3GB（仓库/生产 .env/xiaoju3_data 83.3MB/pg0 数据 245.5MB/密钥隔离区 102.6MB/APK 5.2MB）；重下约 5.2GB（Ollama 3258MB/whisper 1532MB）；重装 Python3.14+Node+Hindsight venv。
+- 产出落 交付中心/汇报资料/换机迁移_批184/：01 排查与修复计划、02 迁移包结构设计、03_software（winget 92 项/pip freeze/git config）、04 白皮书 v1；骨架脚本 _ops/migration_workbench/export_workbench.py（--quick 预演）与 restore.bat（六步）。
+- 本批零打包零压缩，未动生产。
