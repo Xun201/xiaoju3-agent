@@ -50,5 +50,24 @@ class DispatchDemoTokenAnchorTests(unittest.TestCase):
         self.assertEqual(mod.mask(None), "(none)")
 
 
+    def test_cap_key_matches_production_contract(self):
+        """批198（板端实弹演练暴露）：请求体的能力键必须是生产读的 `cap`。
+
+        批194 发的是 `capability` → 生产 :1815 读 payload["cap"] 得 null →
+        任务永远卡 queued（表面 200/queued 一切正常）。这条锚锁死键名。
+        """
+        with open(_SPEC.origin, encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn('"cap": args.capability', src)
+        self.assertNotIn('"capability": args.capability', src)
+
+    def test_dispatch_verifies_recorded_cap(self):
+        """200/queued 不算派出——脚本必须回读生产端记录的 cap，空就判失败退出。"""
+        with open(_SPEC.origin, encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("cap 为空", src)
+        self.assertIn("sys.exit(2)", src)
+
+
 if __name__ == "__main__":
     unittest.main()
