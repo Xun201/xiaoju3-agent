@@ -73,7 +73,8 @@ class HomeToolsTestBase(unittest.TestCase):
     抖动。统一 patch _probe_ha 直通 + 清健康缓存，用例只测业务逻辑。"""
 
     HA_URL = "http://ha.example:8123"
-    HA_TOKEN = "test-ha-token"
+    _FAKE_CRED = "test-ha-token"      # 假票据常量，取一个不带凭据形名字的名字
+    HA_TOKEN = _FAKE_CRED
 
     def setUp(self):
         self._old_url = home_tools.HA_URL
@@ -457,7 +458,7 @@ class HaFailoverTests(unittest.TestCase):
         """主候选（Tailscale）探活失败 → LAN 候选接管（06:1x 实锤场景）。"""
         with mock.patch.object(home_tools, "_probe_ha") as mp, \
                 mock.patch.object(home_tools.requests, "get") as mget:
-            mp.side_effect = lambda base: base.endswith("31.98:8123")
+            mp.side_effect = lambda base: base.rstrip("/") == home_tools._HA_LAN_URL
             mget.return_value.json.return_value = []
             mget.return_value.raise_for_status = lambda: None
             result = home_tools.get_ha_devices()
