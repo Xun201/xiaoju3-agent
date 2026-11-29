@@ -175,7 +175,9 @@ class WhitelistTests(ToolsTestBase):
 
     def test_whitelist_has_fifteen_tools(self):
         # 15 项 + desktop_* 三件（DA1 2026-10-31 录制回放）= 18 项
-        self.assertEqual(len(tools.TOOL_WHITELIST), 18)
+        # + shutdown_pc（2026-11-28 老板批复二：关机专线）= 19 项
+        # + forget_memory（2026-11-28 老板批 MVP：遗忘权 Lv.4）= 20 项
+        self.assertEqual(len(tools.TOOL_WHITELIST), 20)
         self.assertEqual(
             sorted(tools.TOOL_WHITELIST),
             sorted(["list_files", "read_file", "write_file", "get_ha_devices",
@@ -183,7 +185,7 @@ class WhitelistTests(ToolsTestBase):
                     "vision_tap_element", "ui_tap_element", "web_search",
                     "system_manage", "read_core_memory", "restart_service",
                     "extract_todos", "desktop_list_skills", "desktop_run_skill",
-                    "desktop_list_windows"]))
+                    "desktop_list_windows", "shutdown_pc", "forget_memory"]))
 
     def test_brain_whitelist_in_sync_with_tools(self):
         # 大脑入口白名单与工具层白名单逐元素一致（extract_todos 漏加 brain 侧
@@ -197,7 +199,8 @@ class WhitelistTests(ToolsTestBase):
         self.assertEqual(
             tools.DANGER_TOOLS,
             {"write_file", "adb_tap", "adb_swipe", "control_ha_device",
-             "desktop_run_skill"},   # DA1 2026-10-31：技能回放=真实键鼠操作，入高危
+             "desktop_run_skill", "shutdown_pc",
+             "forget_memory"},   # 2026-11-28：遗忘权（删除类副作用，熔断必须拦）
         )
 
 
@@ -209,14 +212,21 @@ class UserMandatedGateTests(ToolsTestBase):
 
     # ------------------------------------------------------------------ ①
     def test_case1_lv2_cannot_write_file(self):
-        # ① Lv.2 无法写入文件：等级拒绝 + 升级引导文案
+        # ① Lv.2 无法写入文件。2026-11-28 老板令：write_file 在高危集，
+        # 无 confirmed 先挂拍板卡（与等级无关）；confirmed 放行后仍被
+        # Lv.3 等级门拒绝（确认≠提权），升级引导文案原样保留。
         pm = self._pm("Lv.2")
         r = tools.execute_tool(
             "write_file", {"filename": "a.txt", "content": "hi"}, pm)
-        self.assertTrue(r.startswith("❌ 安全拒绝"), r)
-        self.assertIn("当前权限不足", r)
-        self.assertIn("Lv.3", r)
-        self.assertIn("/coder_auth", r)
+        self.assertTrue(r.startswith("⏸️"), r)
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "a.txt")))
+        r2 = tools.execute_tool(
+            "write_file", {"filename": "a.txt", "content": "hi"}, pm,
+            {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝"), r2)
+        self.assertIn("当前权限不足", r2)
+        self.assertIn("Lv.3", r2)
+        self.assertIn("/coder_auth", r2)
         self.assertFalse(os.path.exists(os.path.join(self.ws, "a.txt")))
 
     # ------------------------------------------------------------------ ②
@@ -228,7 +238,12 @@ class UserMandatedGateTests(ToolsTestBase):
         pm = self._pm("Lv.3")
         r = tools.execute_tool(
             "write_file", {"filename": "a.txt", "content": "hi"}, pm)
-        self.assertEqual(r, "✅ 文件 a.txt 写入成功！")
+        self.assertTrue(r.startswith("⏸️"), r)
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "a.txt")))
+        r2 = tools.execute_tool(
+            "write_file", {"filename": "a.txt", "content": "hi"}, pm,
+            {"confirmed": True})
+        self.assertEqual(r2, "✅ 文件 a.txt 写入成功！")
         with open(os.path.join(self.ws, "a.txt"), "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), "hi")
 
@@ -236,13 +251,19 @@ class UserMandatedGateTests(ToolsTestBase):
         # ② 口径变更回归锁：错码凭据也不再阻断写入（tools 层已不校验操作
         #    凭据；旧口径本用例返回"❌ 逐次动态密码"拒绝）。permission 层
         #    lv3_operation_ok / open_operation_window API 保留未删，仅不再
-        #    被 tools 强制。
+        #    被 tools 强制。2026-11-28 老板令：totp≠confirmed，无 confirmed
+        #    先挂拍板卡；带 confirmed（哪怕错码 totp）才写入。
         pm = self._pm("Lv.3")
         with mock.patch.dict(os.environ, TOTP_ENV):
             r = tools.execute_tool(
                 "write_file", {"filename": "a.txt", "content": "数据"}, pm,
                 {"totp": "000000"})
-        self.assertEqual(r, "✅ 文件 a.txt 写入成功！")
+        self.assertTrue(r.startswith("⏸️"), r)
+        with mock.patch.dict(os.environ, TOTP_ENV):
+            r2 = tools.execute_tool(
+                "write_file", {"filename": "a.txt", "content": "数据"}, pm,
+                {"totp": "000000", "confirmed": True})
+        self.assertEqual(r2, "✅ 文件 a.txt 写入成功！")
         with open(os.path.join(self.ws, "a.txt"), "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), "数据")
 
@@ -254,7 +275,8 @@ class UserMandatedGateTests(ToolsTestBase):
         with open(p, "w", encoding="utf-8") as f:
             f.write("old-content")
         r = tools.execute_tool(
-            "write_file", {"filename": "a.txt", "content": "new"}, pm)
+            "write_file", {"filename": "a.txt", "content": "new"}, pm,
+            {"confirmed": True})   # 2026-11-28：过高危门需 confirmed
         self.assertTrue(r.startswith("✅"), r)
         baks = [n for n in os.listdir(self.ws) if n.startswith("a.txt.bak-")]
         self.assertEqual(len(baks), 1, baks)
@@ -267,7 +289,8 @@ class UserMandatedGateTests(ToolsTestBase):
         # R2 对照：首写（文件不存在）不产生 .bak（备份仅覆盖场景触发）。
         pm = self._pm("Lv.3")
         tools.execute_tool(
-            "write_file", {"filename": "fresh.txt", "content": "x"}, pm)
+            "write_file", {"filename": "fresh.txt", "content": "x"}, pm,
+            {"confirmed": True})   # 2026-11-28：过高危门需 confirmed
         self.assertEqual(
             [n for n in os.listdir(self.ws) if ".bak-" in n], [])
 
@@ -282,29 +305,44 @@ class UserMandatedGateTests(ToolsTestBase):
                 ttl_seconds=120, totp_code=auth_lv4.generate_totp(RFC_SECRET))
         self.assertTrue(msg.startswith("✅"), msg)
         r = tools.execute_tool(
-            "write_file", {"filename": "b.txt", "content": "窗口内写入"}, pm)
+            "write_file", {"filename": "b.txt", "content": "窗口内写入"}, pm,
+            {"confirmed": True})   # 2026-11-28：过高危门需 confirmed
         self.assertEqual(r, "✅ 文件 b.txt 写入成功！")
 
     # ------------------------------------------------------------------ ③
     def test_case3_lv2_cannot_control_dangerous_device(self):
         # ③ 批193 契约变更（老板 2026-11-27 拍板）：control_ha_device 纳入高危集合
-        # 并补 level:3，Lv.2 现在先被等级门（需 Lv.3）拦下——两道门都 fail-closed，
-        # 安全属性不变：拒绝 + 不执行。
+        # 并补 level:3。2026-11-28 老板令：高危门与等级解耦——Lv.2 无凭据
+        # 先挂拍板卡（不执行）；confirmed 放行后仍被等级门/危险分支拦下
+        # （两道门都 fail-closed，安全属性不变：拒绝 + 不执行）。
         pm = self._pm("Lv.2")
         r = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "lock.front_door", "action": "turn_on"}, pm)
-        self.assertTrue(r.startswith("❌ 安全拒绝"), r)
-        self.assertTrue(("权限不足" in r) or ("高危" in r), r)
+        self.assertTrue(r.startswith("⏸️"), r)
+        self.assertNotIn("已对 lock.front_door 执行", r)
+        r2 = tools.execute_tool(
+            "control_ha_device",
+            {"entity_id": "lock.front_door", "action": "turn_on"}, pm,
+            {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝"), r2)
+        self.assertTrue(("权限不足" in r2) or ("高危" in r2), r2)
 
     def test_case3_lv3_also_cannot_control_dangerous_device(self):
-        # ③ 延伸：Lv.3 仍未达危险设备门槛（需 Lv.4）
+        # ③ 延伸：Lv.3 仍未达危险设备门槛（需 Lv.4）。
+        # 2026-11-28 老板令：无凭据先挂拍板卡；confirmed 放行后被危险
+        # 分支能力键门拒绝（Lv.4 引导文案原样）。
         pm = self._pm("Lv.3")
         r = tools.execute_tool(
             "control_ha_device",
             {"entity_id": "switch.gas_valve", "action": "turn_off"}, pm)
-        self.assertTrue(r.startswith("❌ 安全拒绝"), r)
-        self.assertIn("Lv.4", r)
+        self.assertTrue(r.startswith("⏸️"), r)
+        r2 = tools.execute_tool(
+            "control_ha_device",
+            {"entity_id": "switch.gas_valve", "action": "turn_off"}, pm,
+            {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝"), r2)
+        self.assertIn("Lv.4", r2)
 
     # ------------------------------------------------------------------ ④
     def test_case4_lv4_controls_dangerous_device_with_dual_factor(self):
@@ -396,13 +434,20 @@ class Lv3SudoFreeGateTests(ToolsTestBase):
         self.assertIn("Lv.4", r2)
 
     def test_lv3_write_file_direct_success(self):
-        # Lv.3 + 无窗口 + 无凭据 → write_file 直接成功（既有口径的绊线版）
+        # 2026-11-28 老板令（原"既有口径的绊线版"翻正为修复锚）：Lv.3 无凭据
+        # 调 write_file 必挂拍板卡、不落盘；带 confirmed 才直写成功。
         pm = self._pm("Lv.3")
         self.assertFalse(pm.operation_window_active())
         with self._no_lv3_operation_check():
             r = tools.execute_tool(
                 "write_file", {"filename": "c.txt", "content": "免sudo写入"}, pm)
-        self.assertEqual(r, "✅ 文件 c.txt 写入成功！")
+        self.assertTrue(r.startswith("⏸️"), r)
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "c.txt")))
+        with self._no_lv3_operation_check():
+            r2 = tools.execute_tool(
+                "write_file", {"filename": "c.txt", "content": "免sudo写入"},
+                pm, {"confirmed": True})
+        self.assertEqual(r2, "✅ 文件 c.txt 写入成功！")
         with open(os.path.join(self.ws, "c.txt"), "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), "免sudo写入")
 
@@ -422,10 +467,15 @@ class Lv3SudoFreeGateTests(ToolsTestBase):
                 return False   # 旧表缺键 → 一律 False（fail-closed）
 
         # 2026-10-02 迁移：write_file 维持 Lv.3 数值语义（表键缺失免疫）；
-        # adb/ui 已升 Lv.4——Lv.3 拒绝、Lv.4 数值语义放行
+        # 2026-11-28 老板令：无 confirmed 先挂拍板卡，confirmed 放行后数值
+        # 语义放行照旧；adb/ui 已升 Lv.4——Lv.3 拒绝、Lv.4 数值语义放行
         pm = _BrokenTablePM("Lv.3")
         r = tools.execute_tool(
             "write_file", {"filename": "n.txt", "content": "x"}, pm)
+        self.assertTrue(r.startswith("⏸️"), r)
+        r = tools.execute_tool(
+            "write_file", {"filename": "n.txt", "content": "x"}, pm,
+            {"confirmed": True})
         self.assertTrue(r.startswith("✅"), r)
         r_lv3_adb = tools.execute_tool("adb_tap", {"x": 7, "y": 7}, pm)
         self.assertTrue(r_lv3_adb.startswith("❌ 安全拒绝"), r_lv3_adb)
@@ -443,18 +493,23 @@ class Lv3SudoFreeGateTests(ToolsTestBase):
         self.assertTrue(r3.startswith("❌ 安全拒绝"), r3)
 
     def test_lv2_rejections_carry_no_sudo_wording(self):
-        # Lv.2 三者全部拒绝；文案口径锁定：write_file 引导 /coder_auth，
-        # adb/ui（Lv.4）引导 /lv4_auth；拒绝文案不含任何 /sudo 字样
+        # Lv.2 拒绝文案口径锁定：write_file（confirmed 过高危门后）引导
+        # /coder_auth，adb/ui（Lv.4）引导 /lv4_auth；拒绝文案不含任何 /sudo
+        # 字样。2026-11-28 老板令：write_file 无凭据先挂拍板卡（非 ❌）。
         pm = self._pm("Lv.2")
         with mock.patch.object(tools, "ui_tap_element") as mui:
+            r0 = tools.execute_tool(
+                "write_file", {"filename": "a.txt", "content": "x"}, pm)
             results = [
                 tools.execute_tool(
-                    "write_file", {"filename": "a.txt", "content": "x"}, pm),
+                    "write_file", {"filename": "a.txt", "content": "x"}, pm,
+                    {"confirmed": True}),
                 tools.execute_tool("adb_tap", {"x": 1, "y": 2}, pm),
                 tools.execute_tool(
                     "ui_tap_element", {"element_name": "设置"}, pm),
             ]
         mui.assert_not_called()   # 门禁先于 UI 解析
+        self.assertTrue(r0.startswith("⏸️"), r0)   # 高危门与等级无关
         self.assertIn("Lv.3", results[0])
         self.assertIn("/coder_auth", results[0])
         for r in results[1:]:
@@ -524,20 +579,32 @@ class DeviceControlGateTests(ToolsTestBase):
     """control_ha_device 动态分类门禁与 temperature 透传。"""
 
     def test_normal_device_requires_lv3(self):
-        # 2026-10-02 定稿：安全家居六类升 LV3——Lv.1/Lv.2 拒绝，Lv.3 放行
-        r = tools.execute_tool(
-            "control_ha_device",
-            {"entity_id": "light.test", "action": "turn_on"}, self._pm("Lv.1"))
+        # 2026-10-02 定稿：安全家居六类升 LV3——Lv.1/Lv.2 拒绝，Lv.3 放行。
+        # 2026-11-28 老板令：高危门与等级解耦——各档无 confirmed 均先挂
+        # 拍板卡；confirmed 放行后等级门原样生效（Lv.1/Lv.2 拒、Lv.3 执行）。
+        pm1 = self._pm("Lv.1")
+        args = {"entity_id": "light.test", "action": "turn_on"}
+        # 【乙】2026-11-29 老板令：普通实体免确认卡——Lv.1 无凭据不再吃
+        # ⏸️，直接被 Lv.3 等级门拒绝（免确认≠提权，升级引导原样）
+        r = tools.execute_tool("control_ha_device", dict(args), pm1)
         self.assertTrue(r.startswith("❌ 安全拒绝"), r)
         self.assertIn("Lv.3", r)
         self.assertIn("/coder_auth", r)
-        r2 = tools.execute_tool(
+        # 危险实体在 Lv.1 仍照拦（高危门与等级解耦口径不变）
+        rd = tools.execute_tool(
             "control_ha_device",
-            {"entity_id": "light.test", "action": "turn_on"}, self._pm("Lv.2"))
+            {"entity_id": "lock.front_door", "action": "turn_on"}, pm1)
+        self.assertTrue(rd.startswith("⏸️"), rd)
+        r1 = tools.execute_tool("control_ha_device", dict(args), pm1,
+                                {"confirmed": True})
+        self.assertTrue(r1.startswith("❌ 安全拒绝"), r1)
+        self.assertIn("Lv.3", r1)
+        self.assertIn("/coder_auth", r1)
+        r2 = tools.execute_tool("control_ha_device", dict(args),
+                                self._pm("Lv.2"), {"confirmed": True})
         self.assertTrue(r2.startswith("❌ 安全拒绝"), r2)
-        r3 = tools.execute_tool(
-            "control_ha_device",
-            {"entity_id": "light.test", "action": "turn_on"}, self._pm("Lv.3"))
+        r3 = tools.execute_tool("control_ha_device", dict(args),
+                                self._pm("Lv.3"), {"confirmed": True})
         self.assertIn("已对 light.test 执行 turn_on", r3)
 
     def test_normal_device_lv3_lv4_all_allowed(self):
@@ -633,16 +700,23 @@ class DeviceControlGateTests(ToolsTestBase):
         self.assertIn("高危", r2)
 
     def test_dangerous_device_classification_via_home_tools(self):
-        # 分类走 home_tools.is_dangerous_entity（lock./gas/燃气 → True）
-        # 批193 契约变更：Lv.2 现在先被等级门（需 Lv.3）拦下，两道门都
-        # fail-closed，断言只要求「拒绝 + 不执行」。
+        # 分类走 home_tools.is_dangerous_entity（lock./gas/燃气 → True）。
+        # 批193 契约变更：两道门都 fail-closed。2026-11-28 老板令：无凭据
+        # 先挂拍板卡（⏸️，不执行）；confirmed 放行后被等级门（需 Lv.3）
+        # 拒绝——断言只要求「拦下 + 不执行」，危险分类语义原样。
         pm = self._pm("Lv.2")
         for entity in ("lock.front_door", "switch.gas_valve", "sensor.燃气报警"):
             r = tools.execute_tool(
                 "control_ha_device",
                 {"entity_id": entity, "action": "toggle"}, pm)
-            self.assertTrue(r.startswith("❌ 安全拒绝"), (entity, r))
+            self.assertTrue(r.startswith("⏸️"), (entity, r))
             self.assertNotIn("执行 toggle", r)
+            r2 = tools.execute_tool(
+                "control_ha_device",
+                {"entity_id": entity, "action": "toggle"}, pm,
+                {"confirmed": True})
+            self.assertTrue(r2.startswith("❌ 安全拒绝"), (entity, r2))
+            self.assertNotIn("执行 toggle", r2)
 
     def test_dangerous_device_lv4_without_mfa_succeeds(self):
         # 2026-10-02 权限重构：操作级双因子删除。
@@ -660,8 +734,13 @@ class DeviceControlGateTests(ToolsTestBase):
         self.assertIn("已对 lock.front_door 执行 turn_on", r2)
 
     def test_control_ha_device_missing_args(self):
+        # 2026-11-28 老板令：无 confirmed 先挂拍板卡；confirmed 放行后才
+        # 轮到 handler 的必填参数检查。
         r = tools.execute_tool("control_ha_device", {}, self._pm("Lv.3"))
-        self.assertEqual(r, "❌ 缺少参数：需要提供 entity_id 和 action")
+        self.assertTrue(r.startswith("⏸️"), r)
+        r2 = tools.execute_tool("control_ha_device", {}, self._pm("Lv.3"),
+                                {"confirmed": True})
+        self.assertEqual(r2, "❌ 缺少参数：需要提供 entity_id 和 action")
 
     def test_temperature_passthrough(self):
         # 补 S3 待办：args 中的 temperature 透传给 home_tools.control_ha_device
@@ -672,7 +751,7 @@ class DeviceControlGateTests(ToolsTestBase):
             tools.execute_tool(
                 "control_ha_device",
                 {"entity_id": "climate.ac", "action": "set_temperature",
-                 "temperature": 26}, pm)
+                 "temperature": 26}, pm, {"confirmed": True})
         mctrl.assert_called_once_with("climate.ac", "set_temperature",
                                       temperature=26)
 
@@ -682,7 +761,8 @@ class DeviceControlGateTests(ToolsTestBase):
             mctrl.return_value = "✅ ok"
             tools.execute_tool(
                 "control_ha_device",
-                {"entity_id": "light.test", "action": "turn_on"}, pm)
+                {"entity_id": "light.test", "action": "turn_on"}, pm,
+                {"confirmed": True})
         mctrl.assert_called_once_with("light.test", "turn_on", temperature=None)
 
 
@@ -725,13 +805,20 @@ class SystemManageTests(ToolsTestBase):
             self.assertIn("注入", r)
 
     def test_requires_lv4(self):
-        # 第一重门禁：等级（Lv.3 及以下拒绝）
+        # 第一重门禁：等级（Lv.3 及以下拒绝）。2026-11-28 老板令：无凭据
+        # 先挂拍板卡（与等级无关）；confirmed 放行后被分支内 has_permission
+        # 等级门拒绝——fail-closed 口径原样。
         pm = self._pm("Lv.3")
         r = tools.execute_tool(
             "system_manage",
             {"action": "install", "component": "flask"}, pm)
-        self.assertTrue(r.startswith("❌ 安全拒绝：当前权限不足"), r)
-        self.assertIn("Lv.4", r)
+        self.assertTrue(r.startswith("⏸️"), r)
+        r2 = tools.execute_tool(
+            "system_manage",
+            {"action": "install", "component": "flask"}, pm,
+            {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝：当前权限不足"), r2)
+        self.assertIn("Lv.4", r2)
 
     def test_lv4_without_credentials_succeeds(self):
         # 2026-11-04 老板令 P1-2：risk_class=high 拍板门上线——无
@@ -862,21 +949,29 @@ class SandboxTests(ToolsTestBase):
 
     def test_write_file_dotdot_escape_rejected(self):
         # 写路径沙箱：Lv.3 免逐次密码后沙箱把关不放松，越界一律拒绝
+        # （2026-11-28 老板令：过高危门需 confirmed，沙箱判定原样）
         pm = self._pm("Lv.3")
         r = tools.execute_tool(
-            "write_file", {"filename": "../evil.txt", "content": "x"}, pm)
+            "write_file", {"filename": "../evil.txt", "content": "x"}, pm,
+            {"confirmed": True})
         self.assertEqual(r, "❌ 安全拒绝：不允许访问工作区以外的文件！")
         self.assertFalse(os.path.exists(
             os.path.join(self.ws, "..", "evil.txt")))
 
     def test_level_gate_precedes_sandbox(self):
         # 等级门先于路径校验：Lv.2 未过 write_file 等级门时，越界路径也不
-        # 泄露沙箱判定（逐次动态密码门禁已由用户指令取消，等级门保留）
+        # 泄露沙箱判定（逐次动态密码门禁已由用户指令取消，等级门保留）。
+        # 2026-11-28 老板令：无凭据先挂拍板卡（连等级门、沙箱都不触达）；
+        # confirmed 放行后等级门仍先于沙箱生效。
         pm = self._pm("Lv.2")
         r = tools.execute_tool(
             "write_file", {"filename": "../evil.txt", "content": "x"}, pm)
-        self.assertTrue(r.startswith("❌ 安全拒绝：当前权限不足"), r)
-        self.assertIn("/coder_auth", r)
+        self.assertTrue(r.startswith("⏸️"), r)
+        r2 = tools.execute_tool(
+            "write_file", {"filename": "../evil.txt", "content": "x"}, pm,
+            {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝：当前权限不足"), r2)
+        self.assertIn("/coder_auth", r2)
 
     def test_absolute_path_outside_rejected(self):
         outside = tempfile.mkdtemp(prefix="xiaoju3_out_")
@@ -885,7 +980,8 @@ class SandboxTests(ToolsTestBase):
             pm = self._pm3_with_window()  # Lv.3 + 写操作窗口
             r1 = tools.execute_tool("read_file", {"filename": target}, pm)
             r2 = tools.execute_tool(
-                "write_file", {"filename": target, "content": "x"}, pm)
+                "write_file", {"filename": target, "content": "x"}, pm,
+                {"confirmed": True})   # 2026-11-28：过高危门需 confirmed
             self.assertEqual(r1, "❌ 安全拒绝：不允许访问工作区以外的文件！")
             self.assertEqual(r2, "❌ 安全拒绝：不允许访问工作区以外的文件！")
             self.assertFalse(os.path.exists(target))
@@ -929,7 +1025,7 @@ class FileToolTests(ToolsTestBase):
     def test_write_file_creates_subdir(self):
         r = tools.execute_tool(
             "write_file", {"filename": "sub/dir/a.txt", "content": "内容"},
-            self._pm3_with_window())
+            self._pm3_with_window(), {"confirmed": True})
         self.assertTrue(r.startswith("✅"))
         with open(os.path.join(self.ws, "sub", "dir", "a.txt"),
                   "r", encoding="utf-8") as f:
@@ -1010,11 +1106,16 @@ class ToolBehaviorTests(ToolsTestBase):
         self.assertTrue(r.startswith("工具执行失败: "))
 
     def test_execute_tool_backward_compatible_three_args(self):
-        # 向后兼容：旧三参调用（无 credentials）不报错；Lv.3 免逐次动态
-        # 密码后直接写入成功（credentials 仅 Lv.4 双因子路径继续消费）
+        # 向后兼容：旧三参调用（无 credentials）不报错。2026-11-28 老板令：
+        # 无凭据对高危工具返回 ⏸️ 拍板卡（不是异常）；四参带 confirmed 才
+        # 走 Lv.3 数值语义直写（免逐次动态密码口径不变）。
         r = tools.execute_tool(
             "write_file", {"filename": "a.txt", "content": "x"}, self._pm("Lv.3"))
-        self.assertEqual(r, "✅ 文件 a.txt 写入成功！")
+        self.assertTrue(r.startswith("⏸️"), r)
+        r2 = tools.execute_tool(
+            "write_file", {"filename": "a.txt", "content": "x"},
+            self._pm("Lv.3"), {"confirmed": True})
+        self.assertEqual(r2, "✅ 文件 a.txt 写入成功！")
 
 
 class VisionFallbackTests(ToolsTestBase):
@@ -1369,11 +1470,18 @@ class RestartServiceTests(ToolsTestBase):
         self.assertFalse(self._timer_mock.return_value.daemon)
 
     def test_below_lv4_rejected(self):
-        # Lv.3 及以下拒绝（_DENY_LV4_ADB 口径），定时器不启动、进程不死
+        # 2026-11-28 老板令：restart_service 在高危集，Lv.1/2/3 无凭据一律
+        # 挂拍板卡（与等级无关）；confirmed 放行后等级门仍拒（需 Lv.4）。
+        # 定时器不启动、进程不死，两形态一致。
         for level in ("Lv.1", "Lv.2", "Lv.3"):
             r = tools.execute_tool("restart_service", {}, self._pm(level))
-            self.assertTrue(r.startswith("❌ 安全拒绝"), (level, r))
-            self.assertIn("Lv.4", r)
+            self.assertTrue(r.startswith("⏸️"), (level, r))
+        self._timer_mock.assert_not_called()
+        self._exit_mock.assert_not_called()
+        r2 = tools.execute_tool("restart_service", {}, self._pm("Lv.3"),
+                                {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝"), r2)
+        self.assertIn("Lv.4", r2)
         self._timer_mock.assert_not_called()
         self._exit_mock.assert_not_called()
 
@@ -1404,8 +1512,10 @@ class RecentActionRecorderTests(ToolsTestBase):
 
     def test_successful_control_ha_device_recorded(self):
         pm = self._pm("Lv.3")   # 2026-10-02：安全家居升 LV3
+        # 2026-11-28 老板令：过高危门需 confirmed，成功执行才入记录
         result = tools.execute_tool(
-            "control_ha_device", {"entity_id": "light.living", "action": "turn_on"}, pm)
+            "control_ha_device", {"entity_id": "light.living", "action": "turn_on"},
+            pm, {"confirmed": True})
         self.assertIn("turn_on", result)
         entries = self._read_entries()
         self.assertEqual(len(entries), 1)
@@ -1441,12 +1551,13 @@ class RecentActionRecorderTests(ToolsTestBase):
         result = tools.execute_tool("adb_tap", {"x": 1, "y": 2}, self._pm("Lv.1"))
         self.assertIn("❌", result)
         self.assertFalse(os.path.exists(self.actions_file))
-        # 已有记录时，失败操作不追加
+        # 已有记录时，失败/挂起操作都不追加（2026-11-28 老板令：Lv.1 调
+        # 高危工具收 ⏸️ 拍板卡而非 ❌——同样不算成功操作，不入记录）
         self._seed(2)
         denied = tools.execute_tool(
             "control_ha_device", {"entity_id": "lock.door", "action": "unlock"},
             self._pm("Lv.1"))
-        self.assertIn("❌", denied)
+        self.assertTrue(denied.startswith(("❌", "⏸️")), denied)
         self.assertEqual(len(self._read_entries()), 2)
 
     def test_recorder_failure_does_not_affect_tool_result(self):

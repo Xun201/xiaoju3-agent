@@ -175,6 +175,18 @@ class StateManager:
         ''')
         # 幂等闸 KV：睡眠/召回审计状态属记忆库——不走 get_meta/set_meta
         # （那连的是 todos_meta=todos.db，拆库后跨库）
+        # 遗忘权墓碑（2026-11-28 老板批 MVP）：被主人「忘掉」的记忆正文名单，
+        # 召回三口（get_recent/get_emotional/recall_memories）与 Hindsight
+        # 注入前统一过滤——本地行已真删，墓碑防同文从 Hindsight 侧再被召回。
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS memory_tombstones (
+                memory_id INTEGER,
+                content TEXT NOT NULL,
+                content_sha256 TEXT NOT NULL,
+                category TEXT,
+                forgotten_at TEXT
+            )
+        ''')
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS memory_meta
             (key TEXT PRIMARY KEY, value TEXT)
@@ -343,10 +355,13 @@ class StateManager:
             pass
 
     def get_recent_memories(self, limit=5):
-        """获取最近几条记忆，用于注入 Prompt"""
+        """获取最近几条记忆，用于注入 Prompt（遗忘权：墓碑名单不过召回）"""
         conn = sqlite3.connect(self.memory_db)
         cursor = conn.cursor()
-        cursor.execute("SELECT category, content FROM memories ORDER BY timestamp DESC LIMIT ?", (limit,))
+        cursor.execute("SELECT category, content FROM memories "
+                       "WHERE content NOT IN "
+                       "(SELECT content FROM memory_tombstones) "
+                       "ORDER BY timestamp DESC LIMIT ?", (limit,))
         results = cursor.fetchall()
         conn.close()
         return results
@@ -365,6 +380,8 @@ class StateManager:
                     "SELECT category, content, emotion_tag, emotional_impact, "
                     "timestamp FROM memories "
                     "WHERE COALESCE(sink_status,'active')='active' "
+                    "AND content NOT IN "
+                    "(SELECT content FROM memory_tombstones) "
                     "AND emotion_tag IS NOT NULL AND emotion_tag != 'neutral' "
                     "AND ABS(emotional_impact) >= ? "
                     "AND timestamp >= datetime('now', ?) "
@@ -436,6 +453,8 @@ class StateManager:
             if not seeds:
                 return conn.execute(
                     "SELECT category, content FROM memories"
+                    " WHERE content NOT IN"
+                    " (SELECT content FROM memory_tombstones)"
                     " ORDER BY timestamp DESC LIMIT ?",
                     (limit,)).fetchall()
             seed_ids = {r[0] for r in seeds}
@@ -465,7 +484,9 @@ class StateManager:
 
             all_rows = conn.execute(
                 "SELECT id, category, content, weight, emotion_tag"
-                " FROM memories WHERE sink_status='active' OR id IN (%s)"
+                " FROM memories WHERE (sink_status='active' OR id IN (%s))"
+                " AND content NOT IN"
+                " (SELECT content FROM memory_tombstones)"
                 % ",".join("?" * len(seed_ids)),
                 list(seed_ids)).fetchall()
             scored = []

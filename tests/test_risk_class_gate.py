@@ -36,14 +36,19 @@ class RiskClassManifestTests(unittest.TestCase):
         self.assertNotIn("system_manage", lv4)   # 分支内门（勿误改）
 
     def test_lv3_gets_permission_denial_not_card(self):
-        """fail-closed 顺序锚：低级用户调高危工具先收 ❌ 权限拒绝，
-        绝不收到 ⏸️ 拍板卡（等级门优先于风险门）。"""
+        """2026-11-28 老板令重锚：高危门与等级解耦——Lv.3 无凭据调
+        system_manage 收 ⏸️ 拍板卡（不再吃 ❌）；confirmed 放行后分支内
+        has_permission 等级门仍 fail-closed 拒绝（确认≠提权）。"""
         from permission import PermissionManager
         pm = PermissionManager()
         pm.current_level = "Lv.3"
         r = tools.execute_tool(
             "system_manage", {"action": "install", "component": "flask"}, pm)
-        self.assertTrue(r.startswith("❌ 安全拒绝：当前权限不足"), r)
+        self.assertTrue(r.startswith("⏸️"), r)
+        r2 = tools.execute_tool(
+            "system_manage", {"action": "install", "component": "flask"},
+            pm, {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝：当前权限不足"), r2)
 
     def test_other_tools_default_low(self):
         """未显式标 high 的工具一律缺省旁路（新增工具零感知）。"""
@@ -68,7 +73,8 @@ class RiskClassManifestTests(unittest.TestCase):
 
 
 class RiskGateBehaviorTests(unittest.TestCase):
-    """行为锚：门在等级门之后生效；confirmed 放行；低风险零感知。"""
+    """行为锚：2026-11-28 老板令起门在一切等级门之前（与等级解耦）；
+    confirmed 放行后仍过等级门；低风险零感知。"""
 
     def setUp(self):
         self.ws = tempfile.mkdtemp(prefix="xiaoju3_rc_")
@@ -91,7 +97,7 @@ class RiskGateBehaviorTests(unittest.TestCase):
 
     def test_high_tool_without_confirmed_hangs(self):
         """高危工具无 confirmed → ⏸️ 挂起文案（非 ❌，不进熔断）。
-        用 Lv.4（拍板门只对能过等级门的用户挂起——等级感知设计）。"""
+        2026-11-28 老板令：挂起与等级无关（Lv.1 也照拦）。"""
         tools._HIGH_RISK_TOOLS = {"list_files"}   # 无害工具借门一用
         r = tools.execute_tool("list_files", {}, self._pm("Lv.4"))
         self.assertTrue(r.startswith("⏸️"), r)
@@ -104,11 +110,12 @@ class RiskGateBehaviorTests(unittest.TestCase):
                                {"confirmed": True})
         self.assertFalse(r.startswith("⏸️"), r)
 
-    def test_low_level_user_no_card(self):
-        """等级不过的用户连拍板卡都不收（fail-closed 顺序）。"""
+    def test_low_level_user_gets_card_too(self):
+        """2026-11-28 老板令重锚：挂起与等级无关——Lv.2 调高危工具同样
+        收 ⏸️ 拍板卡（旧口径"低级用户不收卡"废止）。"""
         tools._HIGH_RISK_TOOLS = {"list_files"}
         r = tools.execute_tool("list_files", {}, self._pm("Lv.2"))
-        self.assertFalse(r.startswith("⏸️"), r)
+        self.assertTrue(r.startswith("⏸️"), r)
 
     def test_low_risk_tool_zero_awareness(self):
         """缺省 low（不在高危集）→ 门完全旁路，行为与从前一致。"""
@@ -116,11 +123,15 @@ class RiskGateBehaviorTests(unittest.TestCase):
         r = tools.execute_tool("list_files", {}, self._pm("Lv.2"))
         self.assertFalse(r.startswith("⏸️"), r)
 
-    def test_level_gate_still_precedes_risk_gate(self):
-        """等级门在前：低级用户调高危工具仍收 ❌ 安全拒绝（升级引导）。"""
+    def test_level_gate_still_guards_after_confirmation(self):
+        """2026-11-28 老板令重锚：Lv.1 无凭据调高危工具收 ⏸️ 卡（照拦）；
+        confirmed 放行后等级门仍生效——升级引导 ❌ 保留在确认路径上。"""
         tools._HIGH_RISK_TOOLS = {"list_files"}
         r = tools.execute_tool("list_files", {}, self._pm("Lv.1"))
-        self.assertTrue(r.startswith("❌ 安全拒绝"), r)
+        self.assertTrue(r.startswith("⏸️"), r)
+        r2 = tools.execute_tool("list_files", {}, self._pm("Lv.1"),
+                                {"confirmed": True})
+        self.assertTrue(r2.startswith("❌ 安全拒绝"), r2)
 
     def test_gate_does_not_count_into_fuse(self):
         """⏸️ 挂起不是 ❌ 拒绝——防死循环熔断计数口径不受影响

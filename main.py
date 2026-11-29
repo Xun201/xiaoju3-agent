@@ -1467,6 +1467,15 @@ def _game_monitor_loop():
                 game_gone_since = None
                 print(f"🎮 [game_mode] 游戏启动 {hits[:2]} → 切游戏模式")
                 _ollama_unload()
+                # 哇塞第一枪（2026-11-28 老板批复）：游戏模式出口——通知主人。
+                # 容错调用：notify_owner 可能缺席/异常，绝不拖垮游戏模式主链。
+                try:
+                    import proactive as _pro
+                    _pro.notify_owner(
+                        "看到你开游戏啦，本地模型我先卸了腾内存，不打扰你咯",
+                        kind="game_on", dedupe_key="game_on")
+                except Exception as _ne:
+                    print(f"🎮 [game_mode] 通知失败（不影响模式切换）: {_ne}")
             elif not hits and _game_mode_active:
                 if game_gone_since is None:
                     game_gone_since = now
@@ -1475,6 +1484,15 @@ def _game_monitor_loop():
                     game_gone_since = None
                     print("🎮 [game_mode] 防抖 3min → 切回日常（Ollama 恢复）")
                     _ollama_reload()
+                    # 哇塞第一枪：切回通知（180s 防抖已在上层判定内，
+                    # dedupe_key 再加 10 分钟去重，游戏反复开关不刷屏）。
+                    try:
+                        import proactive as _pro
+                        _pro.notify_owner(
+                            "游戏结束，小橘重新上线待命",
+                            kind="game_off", dedupe_key="game_off")
+                    except Exception as _ne:
+                        print(f"🎮 [game_mode] 通知失败（不影响模式切换）: {_ne}")
             elif hits and _game_mode_active:
                 game_gone_since = None
         except Exception as e:
@@ -1493,6 +1511,154 @@ def _start_game_monitor():
                                     name="game_mode_monitor")
     _game_thread.start()
     print("🎮 [game_mode] 监控线程已启动")
+
+
+# ---- 📬 备份简报（2026-11-28 老板批复一）：每天 08:30 一条，走 state 桶 ----
+# 数据源全是现成的：_ops/memory_sync_ledger.jsonl 末行（回传台账）+
+# Hindsight 两库条数（口径照抄 xiaoju3_dashboard._hindsight_bank_total，
+# 活数拉不到回退台账行内 source_total/target_after）。通知经 notify_owner
+# kind="backup" → state 桶（不占主动关怀 5 次/天的额度，批复④拆桶）。
+_BACKUP_REPORT_AT = (8, 30)     # 每天首次 ≥08:30 的循环 tick 触发（本地时间）
+_BACKUP_REPORT_TICK_S = 60      # 分段睡眠：60s 一醒，退出不被长 sleep 卡住
+_BACKUP_REPORT_META_KEY = "backup_report_last_date"  # 本地标记存 proactive_meta
+_backup_report_stop = threading.Event()
+_backup_report_thread = None
+
+
+def _backup_ledger_last(data_root=None):
+    """读回传台账末行（只读；文件缺/空/坏一律返回 None，绝不抛）。
+    路径锚 paths.DATA_ROOT：冻结=exe 所在目录（生产根，与生产
+    _ops/memory_sync_ledger.jsonl 同位）；直跑=仓库根。"""
+    try:
+        import paths as _paths
+        root = data_root or _paths.DATA_ROOT
+        p = os.path.join(root, "_ops", "memory_sync_ledger.jsonl")
+        if not os.path.exists(p):
+            return None
+        with open(p, encoding="utf-8", errors="ignore") as f:
+            lines = [ln for ln in f.read().splitlines() if ln.strip()]
+        return lines[-1] if lines else None
+    except Exception:
+        return None
+
+
+def _bank_total(base, bank):
+    """Hindsight 某库条数只读拉取（list?limit=1 取 total；失败返回 None，
+    口径与 xiaoju3_dashboard._hindsight_bank_total 一致，绝不抛）。"""
+    try:
+        import urllib.request
+        url = str(base).rstrip("/") + "/v1/default/banks/" + str(bank) + \
+            "/memories/list?limit=1"
+        with urllib.request.urlopen(url, timeout=3.0) as r:
+            j = json.loads(r.read().decode("utf-8", "ignore"))
+        return int(j.get("total") or 0)
+    except Exception:
+        return None
+
+
+def _backup_brief_text(last_line, src_total=None, tgt_total=None, today=None):
+    """台账末行 + 两库条数 → 简报文案（纯函数，测试锚用）。四态（老板批的
+    格式）：成功 / 无新记忆跳过 / 失败带原因 / 无台账（台账空、坏行、或
+    末行不是今天=今天没跑）。应写=本机分库条数、实写=总库条数、差=应写-实写
+    （与控制台「备份健康」卡同一条数口径——三路一条数）；活数拉不到回退
+    台账行内 source_total / target_after，再拿不到写「未知」。"""
+    from datetime import datetime as _dt
+    today = today or _dt.now().strftime("%Y-%m-%d")
+    row = None
+    if last_line:
+        try:
+            row = json.loads(last_line)
+        except (ValueError, TypeError):
+            row = None
+    if not isinstance(row, dict):
+        return "今天没有备份记录（台账空的或今天没跑），要去看看。"
+    ts = str(row.get("ts") or "")
+    if not ts.startswith(today):
+        return "今天没有备份记录（台账空的或今天没跑），要去看看。"
+
+    def _num(*vals):
+        for v in vals:
+            if v is None:
+                continue
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    hhmm = ts[11:16] if len(ts) >= 16 else ts
+    expect = _num(src_total, row.get("source_total"))
+    actual = _num(tgt_total, row.get("target_after"))
+    diff = None if (expect is None or actual is None) else expect - actual
+    fmt = lambda n: "未知" if n is None else str(n)
+    if row.get("skipped") is True:
+        return f"今天的记忆备份没活干：{row.get('reason') or '无新记忆'}。"
+    if row.get("applied") is True:
+        return (f"今天的记忆备份好了：应写 {fmt(expect)} / 实写 {fmt(actual)}"
+                f" / 差 {fmt(diff)}，最近一次 {hhmm} 成功。")
+    reason = str(row.get("reason") or row.get("error") or "原因未知")
+    return (f"今天的记忆备份没成：应写 {fmt(expect)} / 实写 {fmt(actual)}"
+            f" / 差 {fmt(diff)}。原因：{reason}。")
+
+
+def _run_backup_report(today):
+    """组一条简报并交 notify_owner（kind="backup" → state 桶）。异常只打
+    日志绝不抛——简报是附赠品，绝不影响主程序。"""
+    import proactive as _pro
+    last_line = _backup_ledger_last()
+    row = None
+    try:
+        row = json.loads(last_line) if last_line else None
+    except (ValueError, TypeError):
+        row = None
+    src_total = tgt_total = None
+    if isinstance(row, dict) and row.get("base") and row.get("target"):
+        src_total = _bank_total(row["base"],
+                                str(row.get("source") or "xiaoju3-project"))
+        tgt_total = _bank_total(row["base"], str(row["target"]))
+    text = _backup_brief_text(last_line, src_total, tgt_total, today)
+    result = _pro.notify_owner(text, kind="backup",
+                               dedupe_key=f"backup:{today}")
+    print(f"📬 [backup_report] {today} 简报处理完: sent={result.get('sent')} "
+          f"why={result.get('why')} | {text}")
+    return result
+
+
+def _backup_report_loop():
+    """简报主循环：每天 08:30 后第一条 tick 触发一次。当天只发一次的
+    判据写死用**本地标记**（proactive_meta 键 backup_report_last_date，
+    跨重启有效）；dedupe_key=backup:{今天} 只作 10 分钟双保险防重启竞态，
+    不作当日判重（它的窗口只有 10 分钟）。标记在发送动作后无条件落
+    （当天最多尝试一次；QQ 临时失败宁可明天再报，不许一分钟一刷）。"""
+    from datetime import datetime as _dt
+    print(f"📬 [backup_report] 简报线程启动（每天 "
+          f"{_BACKUP_REPORT_AT[0]:02d}:{_BACKUP_REPORT_AT[1]:02d} 一条，"
+          f"state 桶）")
+    while not _backup_report_stop.wait(_BACKUP_REPORT_TICK_S):
+        try:
+            now_d = _dt.now()
+            if (now_d.hour, now_d.minute) < _BACKUP_REPORT_AT:
+                continue
+            today = now_d.strftime("%Y-%m-%d")
+            import proactive as _pro
+            if _pro.get_meta(_BACKUP_REPORT_META_KEY, "") == today:
+                continue
+            _run_backup_report(today)
+            _pro.set_meta(_BACKUP_REPORT_META_KEY, today)
+        except Exception as e:
+            print(f"📬 [backup_report] 简报异常（不影响主链）: {e}")
+
+
+def _start_backup_report():
+    """拉起简报线程（幂等：已活不重复起；与 _start_game_monitor 同风格）。"""
+    global _backup_report_thread
+    if _backup_report_thread is not None and _backup_report_thread.is_alive():
+        return
+    _backup_report_stop.clear()
+    _backup_report_thread = threading.Thread(target=_backup_report_loop,
+                                             daemon=True,
+                                             name="backup_briefing")
+    _backup_report_thread.start()
 
 
 def handle_remember_command(content):
@@ -2404,6 +2570,234 @@ CommandBus.register(_stock_matcher, lambda text, reply, meta:
 CommandBus.register(_math_matcher, _math_responder)
 
 
+# ==================== 遗忘权硬路由（2026-11-29 老板令甲方案） ====================
+# 生产实锚（2026-11-29 真机）：主人 Lv.4 下说「忘掉某条记忆」，模型只反问
+# 或自称没能力，从不调 forget_memory。除提示词硬规则外，总线加一道硬路由：
+# 命中「忘掉/删除记忆」族直接进工具，不靠模型自觉。
+# 【误伤边界】只认「动作动词+记忆」同现（间隔≤6字且不含标点）或「忘掉某条」；
+# 「忘掉这件事」这类口语没有「记忆」宾语绝不命中；编码语境（写脚本/代码里/
+# 怎么实现）一律放行原链路，不劫持。
+
+_FORGET_MEM_RE = re.compile(
+    r"(忘掉|删除|删掉|删了|抹掉|清除|清掉)[^。\n！？!?，,；;]{0,10}记忆"
+    r"|记忆[^。\n！？!?，,；;]{0,6}(删除|删掉|删了|抹掉|清除|忘掉)"
+    r"|(忘掉|删除|删掉|抹掉|清除|清掉)某条")
+
+_CODING_CONTEXT_RE = re.compile(
+    r"(写|改|看|讲|解释)[^。\n！？!?]{0,6}(脚本|代码|函数|程序|模块|实现)"
+    r"|脚本|源码|代码里|怎么实现|如何实现")
+
+_FORGET_VAGUE_KW = {"某条", "一条", "那条", "这条", "一些", "部分",
+                    "那些", "这些", "某个", "它"}
+
+
+def _forget_memory_matcher(text, meta):
+    """遗忘权硬路由判定：消息含「动作动词+记忆」即命中（通道无关）。"""
+    t = str(text or "")
+    if _CODING_CONTEXT_RE.search(t):
+        return False
+    return bool(_FORGET_MEM_RE.search(t))
+
+
+def _extract_forget_keyword(text):
+    """从主人话里抠关键词：引号优先，其次动词后到「记忆」前的内容；
+    抠不到或只是指代词（某条/那些…）返回空串，由反问接手。"""
+    t = str(text or "")
+    m = re.search(r"[「『\"']([^」』\"']{1,20})[」』\"']", t)
+    if m:
+        kw = m.group(1).strip()
+        return "" if kw in _FORGET_VAGUE_KW else kw
+    m = re.search(r"(?:忘掉|删除|删掉|删了|抹掉|清除|清掉)"
+                  r"「?([^「」。\n！？!?，,；;]{1,20}?)」?(?:相关|有关)?的?记忆",
+                  t)
+    if m:
+        kw = m.group(1).strip().lstrip("了掉的个是把")
+        kw = (kw.replace("这件事", "").replace("这个", "")
+               .replace("那个", "").replace("一下", "")
+               .replace("但是", "").strip())
+        kw = re.sub(r"^(关于|有关)", "", kw).strip()
+        if not kw or kw in _FORGET_VAGUE_KW:
+            return ""
+        return kw
+    return ""
+
+
+_FORGET_ASK_KEYWORD_TEXT = (
+    "主人想忘掉关于什么的记忆呀？说个关键词（比如「脖子疼」），"
+    "小橘马上去翻清单～")
+
+
+def _forget_memory_responder(text, reply, meta):
+    """命中即走遗忘权工具：有关键词直接 search 出清单；没关键词先反问。
+    权限由 execute_tool 等级门判定（Lv.3 拒绝文案原样转告）——路由层绝不
+    自行判权限，那正是本次生产事故的病灶。"""
+    kw = _extract_forget_keyword(text)
+    if not kw:
+        reply(_FORGET_ASK_KEYWORD_TEXT)
+        return
+    out = execute_tool("forget_memory", {"action": "search",
+                                         "keyword": kw},
+                       permission_manager)
+    out_text = str(out)
+    if out_text.startswith("找到"):
+        # 登记已出清单的编号集（forget pending），供「删 <编号>」劫持判态
+        ids = set(int(m.group(1)) for m in
+                  re.finditer(r"(?m)^(\d+)\. ", out_text))
+        _FORGET_PENDING["ids"] = ids
+        _FORGET_PENDING["at"] = time.time()
+    reply(out_text)
+
+
+CommandBus.register(_forget_memory_matcher, _forget_memory_responder)
+
+# ==================== 遗忘权选号/确认路由（2026-11-29 老板令，2.5.3.56） ====================
+# 生产实测：第 1 步 search 出清单后，「删 14」没被接住（模型反问"是第14条吗"）。
+# 本段补两步硬路由：
+#   选号「删/删掉/删除 <编号>」→ 仅当已出清单（_FORGET_PENDING 新鲜期内）劫持为
+#     arm(memory_id=N)；无 pending 一律放行——老板可能真想删待办；
+#   确认「确认删除/确认忘掉」→ 仅在待确认槽在时直进 confirm（2026-11-29
+#     老板拍板去 6 位码：真防呆=轮次闸隔主人新消息；槽位/时效由
+#     memory_forget 自校验，拒绝文案原样转告）。
+# 空格宽容：全角/半角空格与制表符全剥，数字被拆开（删 1 4）同样认。
+# 轮次闸：劫持消息不过 brain.smart_ask，responder 入口自己 note_user_turn()
+# ——arm 记 issued_turn，confirm 必须 now_turn > issued_turn（同轮自证拒绝）。
+
+_FORGET_PENDING = {"ids": set(), "at": 0.0}   # 已出清单的编号集 + 时间戳
+_FORGET_PENDING_TTL_S = 600                   # 清单等选号新鲜期 10 分钟
+_DIGIT_TRANS = str.maketrans("０１２３４５６７８９", "0123456789")
+_FORGET_SELECT_RE = re.compile(r"^删(?:掉|除)?(\d{1,6})$")
+_FORGET_CONFIRM_RE = re.compile(r"^确认(?:删除|忘掉)")
+
+
+def _forget_norm(text):
+    """剥全角/半角空格与制表符、全角数字转半角——「删 1 4」=「删14」。"""
+    t = str(text or "").replace("\u3000", " ").replace("\t", " ")
+    return t.translate(_DIGIT_TRANS).replace(" ", "")
+
+
+def _forget_pending_fresh():
+    """已出清单且还在等选号新鲜期内。"""
+    return (time.time() - _FORGET_PENDING["at"]) < _FORGET_PENDING_TTL_S \
+        and bool(_FORGET_PENDING["ids"])
+
+
+def _forget_select_matcher(text, meta):
+    m = _FORGET_SELECT_RE.match(_forget_norm(text))
+    if not m:
+        return False
+    return _forget_pending_fresh()   # 无 pending 一律放行原链路
+
+
+def _forget_confirm_matcher(text, meta):
+    """「确认删除/确认忘掉」仅在遗忘权处于待确认（armed 槽在）时接管；
+    其余一律放行。槽位判定读 memory_forget 进程内字典，不碰库。"""
+    if not _FORGET_CONFIRM_RE.match(_forget_norm(text)):
+        return False
+    try:
+        from agent_state import memory_forget as _mf
+        return _mf.pending_mid() is not None
+    except Exception:
+        return False
+
+
+def _forget_select_responder(text, reply, meta):
+    m = _FORGET_SELECT_RE.match(_forget_norm(text))
+    num = int(m.group(1))
+    from tools import note_user_turn as _nut
+    _nut()   # 劫持消息不过 brain，轮次必须自己推
+    out = execute_tool("forget_memory", {"action": "arm", "memory_id": num},
+                       permission_manager)
+    reply(str(out))
+
+
+def _forget_confirm_responder(text, reply, meta):
+    from tools import note_user_turn as _nut
+    _nut()   # 与 arm 隔开一轮：now_turn 必须 > issued_turn（模型自证闸）
+    out = execute_tool("forget_memory",
+                       {"action": "confirm",
+                        "confirm_token": str(text or "").strip()},
+                       permission_manager)
+    if "已删除" in str(out) or "完成" in str(out):
+        _FORGET_PENDING["ids"] = set()   # 删完收摊，别让旧清单吊着
+    reply(str(out))
+
+
+CommandBus.register(_forget_select_matcher, _forget_select_responder)
+CommandBus.register(_forget_confirm_matcher, _forget_confirm_responder)
+
+# ==================== 关机专线硬路由（2026-11-29 老板令，2.5.3.58） ====================
+# 生产实测：主人发「关机」，模型当闲聊回玩笑话，shutdown_pc 没被调用——
+# 与遗忘权同款认知病。总线加硬路由：
+#   第 1 步「关机/给我关机/关闭电脑/把电脑关掉」短命令句 → 直接进
+#     shutdown_pc 第一步：只签发确认码绝不真关；挂机检测、60 秒时效、
+#     「中断挂机」确认词全在工具内原样保留，路由层一根手指都不碰红线。
+#   第 2 步「确认关机」→ 仅当待确认标记新鲜且消息含「确认关机」时
+#     劫持进确认（2026-11-29 去码：真防呆=轮次闸+挂机词+时效+用后即焚）。
+# 疑问句（怎么办/为什么/能关机吗）、定时/取消/预约类、编码语境一律放行。
+
+_SHUTDOWN_RE = re.compile(r"关机|把电脑关[掉了机]|关(?:闭|掉)电脑")
+_SHUTDOWN_QUESTION_RE = re.compile(
+    r"怎么办|为什么|为啥|怎么|咋|能不能|可以不|要不要|吗|"
+    r"[？?]|定时|几点|自动|取消|撤销|预约")
+_SHUTDOWN_MAXLEN = 20   # 关机命令就是短句；长句多半在说别的事
+
+
+def _shutdown_pending_token():
+    """当前待确认码（存在且未过期）；否则 None。只读进程内字典不碰库。"""
+    import tools as _tools
+    from datetime import datetime as _dt
+    tok = _tools._shutdown_pending.get("token")
+    if not tok:
+        return None
+    exp = _tools._shutdown_pending.get("expires")
+    try:
+        if exp is not None and _dt.now() > exp:
+            return None
+    except Exception:
+        pass
+    return str(tok)
+
+
+def _shutdown_step1_matcher(text, meta):
+    t = _forget_norm(text)   # 复用全角/半角空格归一
+    if not t or len(t) > _SHUTDOWN_MAXLEN:
+        return False
+    if _SHUTDOWN_QUESTION_RE.search(t) or _CODING_CONTEXT_RE.search(t):
+        return False
+    if not _SHUTDOWN_RE.search(t):
+        return False
+    # 已有待确认码且消息带码 → 是确认不是重新发起，让给第二步
+    tok = _shutdown_pending_token()
+    if tok and tok in t:
+        return False
+    return True
+
+
+def _shutdown_step1_responder(text, reply, meta):
+    from tools import note_user_turn as _nut
+    _nut()
+    out = execute_tool("shutdown_pc", {}, permission_manager)
+    reply(str(out))
+
+
+def _shutdown_step2_matcher(text, meta):
+    tok = _shutdown_pending_token()
+    return bool(tok and tok in _forget_norm(text))
+
+
+def _shutdown_step2_responder(text, reply, meta):
+    from tools import note_user_turn as _nut
+    _nut()   # 与签发隔开一轮：now_turn 必须 > issued_turn（同轮自证闸）
+    out = execute_tool("shutdown_pc",
+                       {"confirm_token": str(text or "").strip()},
+                       permission_manager)
+    reply(str(out))
+
+
+CommandBus.register(_shutdown_step2_matcher, _shutdown_step2_responder)
+CommandBus.register(_shutdown_step1_matcher, _shutdown_step1_responder)
+
+
 def _stock_screen_reply_qq():
     """插件 QQ 纯文本入口（插件总线模块名；生产启动时装载后可达）。"""
 
@@ -2916,6 +3310,12 @@ def start_background_services():
         _start_game_monitor()
     except Exception as _gm_e:
         print(f"🎮 [game_mode] 启动失败（不影响）: {_gm_e}")
+
+    # 📬 备份简报（2026-11-28 老板批复一）：每天 08:30 一条，state 桶不占关怀额度
+    try:
+        _start_backup_report()
+    except Exception as _br_e:
+        print(f"📬 [backup_report] 启动失败（不影响）: {_br_e}")
 
 
 # === 🧩 插件总线启动装载（#312 一期 D3）：main 完整初始化后扫描

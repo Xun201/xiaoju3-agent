@@ -15,8 +15,12 @@ def test_r2_form_gets_honest_body():
            '[计划] 1. 说明我没有删除工具；2. 列出我实际能做的事，让主人决定。'
            '这个我真干不了——我手上的工具只能列目录、读文件、写文件。')
     out = brain._seal_bare_cot(raw)
+    # 【甲方案 2026-11-29 重锚】闲聊 bypass 放行剥标记回填：R2 形态的
+    # 诚实原话（含"这个我真干不了"）整段升为正文——比占位文案更实；
+    # 占位仅在剥空链保留。"绝不虚假完成"红线不变。
     assert "操作已完成" not in out
-    assert brain.NO_ABILITY_BODY_PLACEHOLDER in out
+    assert "这个我真干不了" in out
+    assert "没有删除功能" in out
 
 
 # 2 真完成场景回归：思考无否定+不可回补 → 原兜底"操作已完成。"逐字节不变
@@ -28,7 +32,9 @@ def test_true_complete_keeps_default_placeholder():
 
 # 3 回补路径不受守卫影响：思考可回补时正文=思考内容（守卫不触发）
 def test_promotion_path_unaffected():
-    out = brain._wrap_think("[思考] 操作执行成功。", "")
+    # 甲方案 2026-11-29：回填改开关制（默认关，闲聊 bypass 放行）
+    out = brain._wrap_think("[思考] 操作执行成功。", "",
+                            allow_body_backfill=True)
     assert "<think>[思考] 操作执行成功。</think>操作执行成功。" == out
 
 
@@ -143,8 +149,10 @@ def test_v3_completed_tense_untouched():
 
 
 def test_v3_single_think_promotion_untouched():
-    """单[思考]前缀真完成提升路径不受扰（既有 ④ 行为零回归）。"""
-    r = brain._wrap_think("[思考] 已删除桌面的测试文件。", "")
+    """单[思考]前缀真完成提升路径不受扰（既有 ④ 行为零回归）。
+    甲方案 2026-11-29：机制单测显式带开关（默认关，bypass 放行）。"""
+    r = brain._wrap_think("[思考] 已删除桌面的测试文件。", "",
+                          allow_body_backfill=True)
     assert r.split("</think>", 1)[1] == "已删除桌面的测试文件。"
 
 

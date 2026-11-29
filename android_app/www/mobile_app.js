@@ -3375,6 +3375,17 @@
             };
             es.addEventListener('bus_reply', busReplyHandler);
             es.addEventListener('collab_msg', collabMsgHandler);
+            es.addEventListener('owner_whisper', function (ev) {
+                /* 哇塞第一枪（2026-11-28）：主动关怀直达——SSE 命名事件
+                 * owner_whisper（proactive.notify_owner ④ 发布）。渲染成
+                 * 机器人气泡+轻前缀，避免与正常聊天回复混淆；
+                 * bus_reply/collab_msg 既有逻辑一字不动。 */
+                var d = null;
+                try { d = JSON.parse(ev.data); } catch (e) { d = null; }
+                var t = (d && (d.text || d.reply)) || '';
+                if (!t) { return; }
+                appendBotMessage('（小橘悄悄说）' + t);
+            });
         }
         var busReplyHandler = function (ev) {
             try {

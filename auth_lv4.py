@@ -217,8 +217,8 @@ ROOT_WARNING = """🚨🚨🚨 类 Root 权限警告（LV4 · 解放全部权限
   3. ADB 接管手机 —— 可在手机上执行任意点击、滑动等触控操作；
   4. 删除数据 —— 不可恢复地删除文件与记忆数据。
 后果说明：误操作可能导致数据丢失、设备误控乃至安全事故，请确认你完全理解上述风险。
-二次确认：理解并接受后，请先调用 acknowledge_risk(user_id) 完成风险确认，再申请 grant_lv4(user_id)。
-撤销途径：随时可调用 revoke_lv4(user_id) 撤销 LV4 权限，立即生效。"""
+二次确认：理解并接受后，发送 /lv4_auth confirm <6位动态密码> 完成双因子授权。
+撤销途径：随时发送 /lv4_revoke，LV4 权限立即撤销。"""
 
 
 def root_warning(print_warning=True):

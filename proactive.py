@@ -356,6 +356,37 @@ def set_daily_limit(n):
         return None
 
 
+def get_meta(key, default=None):
+    """proactive_meta 只读取值（键缺/库坏返回 default，绝不抛）。
+    备份简报「当天已报」标记等跨重启标记的通用读口。"""
+    try:
+        con = _connect()
+        row = con.execute(
+            "SELECT value FROM proactive_meta WHERE key = ?",
+            (str(key),)).fetchone()
+        con.close()
+        if row is not None:
+            return row[0]
+    except Exception:
+        pass
+    return default
+
+
+def set_meta(key, value):
+    """proactive_meta 写值（UPSERT；失败静默返回 False——标记绝不影响主链）。"""
+    try:
+        con = _connect()
+        con.execute(
+            "INSERT INTO proactive_meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(key), str(value)))
+        con.commit()
+        con.close()
+        return True
+    except Exception:
+        return False
+
+
 def _today_fire_count(con, today):
     """当日 fire 计数（查表式记账，design §2.2——proactive_log 本身就是
     事实源，零计数器状态可漂移）。"""
@@ -596,6 +627,143 @@ def is_work_proc(proc):
 _sense_notes = []          # [{ts, note}] 最新在后，仅内存（不落盘不外发）
 SENSE_NOTES_MAX = 30       # 容量上限（防长挂内存膨胀）
 
+# ---- 哇塞第一枪（2026-11-28 老板批复）：主动关怀唯一出口 notify_owner ----
+# QQ 私聊为主（ONEBOT 现成通道，在外面也收得到）、手机 SSE 为辅
+# （owner_whisper 命名事件，仅中继关闭时手机建连）。每日上限与去重都在
+# 出口内做，调用方（add_sense_note / 游戏模式）不许绕过。
+_NOTIFY_DEDUPE = {}            # dedupe_key -> 最近发送 datetime（进程内）
+NOTIFY_DEDUPE_WINDOW_S = 600   # 同键 10 分钟内不重发（游戏模式防抖用）
+
+# ---- 通知额度拆分（2026-11-28 老板批复④）：care / state 两桶 ----
+# care 桶=主动关怀（sense 察觉等）：沿用 proactive_meta 每日上限（缺省 5）；
+# state 桶=状态事件（game_on / game_off / backup 备份简报）：不占关怀额度，
+# 但设硬上限 NOTIFY_STATE_DAILY_LIMIT=20 次/天防刷屏。
+# 桶的判定只认 _notify_bucket 这一处；proactive_log 计数对账靠 sent 行
+# reason 里的「bucket=state」标记：state 桶=带标记，care 桶=不带标记
+# （历史旧行没有标记，一律按 care 计——只收紧不放松，防旧格式绕过关怀上限）。
+_NOTIFY_STATE_KINDS = ("game_on", "game_off", "backup")
+NOTIFY_STATE_DAILY_LIMIT = 20
+
+
+def _notify_bucket(kind):
+    """kind → 配额桶（唯一判定点，两桶计数都从这里出发）。
+    state=状态事件；其余（含 sense / 未知 / None）一律 care——
+    宁可错关进严桶，不许漏进松桶。"""
+    return "state" if str(kind or "") in _NOTIFY_STATE_KINDS else "care"
+
+
+def _qq_notify_owner(text):
+    """QQ 私聊推主人。口径照抄 main.py:167-190（ONEBOT /send_private_msg +
+    timeout 10s + Bearer 头）；失败只 print 绝不抛——推送是附赠品，
+    绝不影响 proactive 主链。返回 True=请求已发出。"""
+    import os as _os
+    try:
+        import requests as _requests
+    except Exception as e:
+        print(f"[proactive] QQ 推送跳过（无 requests）: {e}")
+        return False
+    api = str(_os.environ.get("ONEBOT_API_URL", "") or "").strip()
+    owner = str(_os.environ.get("XIAOJU3_OWNER_QQ", "") or "").strip()
+    if not api or not owner:
+        print("[proactive] QQ 推送跳过（ONEBOT_API_URL/XIAOJU3_OWNER_QQ 未配置）")
+        return False
+    tok = str(_os.environ.get("ONEBOT_TOKEN", "") or "").strip()
+    try:
+        _requests.post(api.rstrip("/") + "/send_private_msg",
+                       json={"user_id": int(owner), "message": text},
+                       timeout=10,
+                       headers={"Authorization": "Bearer " + tok})
+        return True
+    except Exception as e:
+        print(f"[proactive] QQ 推送失败（不影响主链）: {e}")
+        return False
+
+
+def notify_owner(text, kind="sense", dedupe_key=None, now=None):
+    """主动关怀唯一出口（哇塞第一枪，接口契约由秘书 2026-11-28 定死）：
+    ①每日上限（2026-11-28 批复④拆两桶）：care 桶（sense 等关怀类）沿用
+      proactive_meta 配额（缺省 5）；state 桶（game_on/game_off/backup）
+      硬上限 20/天不占关怀额度。当日 action='notify_owner'/decision='sent'
+      的同桶行数≥上限即抑制（查表式记账，与 _today_fire_count 同口径——
+      proactive_log 是事实源，桶标记见 _notify_bucket 注释）；
+    ②dedupe_key 去重：同键 NOTIFY_DEDUPE_WINDOW_S 秒内只发一次；
+    ③QQ 私聊推主人（失败只记日志不抛）；
+    ④ui_events.publish("owner_whisper", text=..., kind=...)（手机端
+      EventSource 按命名事件订阅）；
+    ⑤proactive_log 记 action=notify_owner / decision=sent|suppressed / reason。
+    返回 {"sent": bool, "why": str}；sent=过闸放行（QQ/SSE 送达结果记在
+    why）。本函数自身不抛异常（异常静默转 suppressed 记录）。"""
+    try:
+        now = now or datetime.now()
+        text = str(text or "").strip()
+        if not text:
+            return {"sent": False, "why": "empty_text"}
+        today = now.strftime("%Y-%m-%d")
+        bucket = _notify_bucket(kind)
+        # ① 每日上限（分桶查表式记账，零计数器漂移）：state 桶带
+        # 「bucket=state」标记、按 NOTIFY_STATE_DAILY_LIMIT 计；care 桶=
+        # 不带该标记的行（历史旧行无标记也计入 care，只收紧不放松）。
+        try:
+            con = _connect()
+            if bucket == "state":
+                limit = NOTIFY_STATE_DAILY_LIMIT
+                bucket_sql = "AND reason LIKE ?"
+            else:
+                limit = _daily_limit(con)
+                bucket_sql = "AND reason NOT LIKE ?"
+            sent_today = con.execute(
+                "SELECT COUNT(*) FROM proactive_log "
+                "WHERE action = 'notify_owner' AND decision = 'sent' "
+                "AND ts >= ? " + bucket_sql,
+                (f"{today} 00:00:00", "%bucket=state%")).fetchone()[0]
+            con.close()
+        except Exception:
+            sent_today = 0
+            limit = (NOTIFY_STATE_DAILY_LIMIT if bucket == "state"
+                     else DAILY_LIMIT_DEFAULT)
+        if sent_today >= limit:
+            _append_log("notify_owner", "suppressed",
+                        f"daily_limit {sent_today}/{limit} kind={kind} "
+                        f"bucket={bucket}", now)
+            return {"sent": False, "why": "daily_limit"}
+        # ② dedupe_key 去重（同键 10 分钟）
+        if dedupe_key:
+            last = _NOTIFY_DEDUPE.get(str(dedupe_key))
+            if last is not None and \
+                    (now - last).total_seconds() < NOTIFY_DEDUPE_WINDOW_S:
+                _append_log("notify_owner", "suppressed",
+                            f"dedupe {dedupe_key} kind={kind}", now)
+                return {"sent": False, "why": "dedupe"}
+        # ③ QQ 私聊（失败不抛）④ SSE owner_whisper（发布异常不抛）
+        qq_ok = _qq_notify_owner(text)
+        try:
+            import ui_events
+            ui_events.publish("owner_whisper", text=text, kind=kind)
+            sse_ok = True
+        except Exception as e:
+            print(f"[proactive] SSE owner_whisper 发布失败: {e}")
+            sse_ok = False
+        if dedupe_key:
+            _NOTIFY_DEDUPE[str(dedupe_key)] = now
+            stale = [k for k, v in _NOTIFY_DEDUPE.items()
+                     if (now - v).total_seconds() > NOTIFY_DEDUPE_WINDOW_S * 6]
+            for k in stale:
+                _NOTIFY_DEDUPE.pop(k, None)
+        _append_log("notify_owner", "sent",
+                    f"kind={kind} bucket={bucket} "
+                    f"qq={'ok' if qq_ok else 'fail'} "
+                    f"sse={'ok' if sse_ok else 'fail'}", now)
+        return {"sent": True,
+                "why": f"qq={'ok' if qq_ok else 'fail'},"
+                       f"sse={'ok' if sse_ok else 'fail'}"}
+    except Exception as e:
+        try:
+            _append_log("notify_owner", "suppressed",
+                        f"exception {type(e).__name__}", now or datetime.now())
+        except Exception:
+            pass
+        return {"sent": False, "why": f"exception:{type(e).__name__}"}
+
 
 def add_sense_note(note, now=None):
     """记一条「小橘察觉」结论（展示层③）：只收结论文案，绝收进程名/
@@ -615,6 +783,9 @@ def add_sense_note(note, now=None):
     # 就凭空消失，控制台「今日履职」首屏变空）。decision='note' 与出手/静默
     # 两态区分开，不参与 fire 计数，也不进「看到了但没打扰」的静默原因列表。
     _append_log("sense_note", "note", text[:120], now)
+    # 哇塞第一枪（2026-11-28 老板批复）：察觉文案不再只躺内存/日志——经唯一
+    # 出口 notify_owner 推主人（每日上限与去重都在出口内做，此处不许绕过）。
+    notify_owner(text[:120], kind="sense")
 
 
 def get_sense_notes(limit=10):

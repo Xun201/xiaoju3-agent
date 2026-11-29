@@ -140,6 +140,31 @@ TOOL_MANIFEST = [
      "（回放前确认目标窗口是否在场）", "params": "无",
      "level": 4, "module": "desktop_tools",
      "handler": "desktop_tools:tool_list_windows"},
+    # ── 关机专线（2026-11-28 老板批复二）：单工具白名单 + 工具内双步确认，
+    #    与全局 HITL/等级解耦——绝不升全局 Lv.4，不进 risk_class=high 全局
+    #    请示卡路径（老板红线：日常使用不许被弹窗烦死，关机单独校验双步）。
+    #    level=3（生产主人即 Lv.3 即可发起）；is_action=True（紧急熔断总闸
+    #    必须能拦关机这种副作用）。双步细节见 tools.tool_shutdown_pc。──
+    {"name": "shutdown_pc",
+     "desc": "关闭电脑本机（仅主人可用；两步确认：第一步「关机」发起进入待确认，"
+             "第二步主人新消息回「确认关机」才真关机，60 秒内有效、只能用一次）",
+     "params": "confirm_token (第二步确认时传「确认关机」；第一步发起时"
+               "不传此参数)",
+     "level": 3, "dangerous": True, "is_action": True, "module": "tools",
+     "handler": "tools:tool_shutdown_pc", "dispatch": "domain"},
+    # ── 遗忘权（2026-11-28 老板批 MVP）：单条记忆删除。Lv.4 主人级
+    #    （permission.py「读私有记忆」即 Lv.4，删更重；Lv.3 家里人拒），
+    #    双步确认 + 冷备 + SQL 单条 + 墓碑，绝不调 Hindsight 删除接口。
+    #    is_action=True（熔断总闸必须能拦删除类副作用）。──
+    {"name": "forget_memory",
+     "desc": "遗忘权：删除一条本地长期记忆（仅主人 Lv.4；三步：search 查候选 →"
+             " arm 选号复述原文 → confirm 带主人新消息里的「确认删除」"
+             "才真删（须隔主人新消息，60 秒内）；Hindsight 侧只标记不再召回，不真删）",
+     "params": "action (search/arm/confirm), keyword (search 用), "
+               "memory_id (arm 用；confirm 可省自动取待确认槽), "
+               "confirm_token (confirm 用，须为「确认删除」)",
+     "level": 4, "dangerous": True, "is_action": True, "module": "tools",
+     "handler": "tools:tool_forget_memory", "dispatch": "domain"},
     # ── 非协议能力声明（不进白名单/工具协议，仅权限分组在案）──
     {"name": "send_image", "desc": "QQ 发图（能力声明；实际门禁在 main.py "
      "/send_image 指令，模型不可直接调用）", "params": "无",

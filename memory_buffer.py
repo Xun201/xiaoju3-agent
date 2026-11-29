@@ -236,6 +236,29 @@ def _run_import_async():
         print(f"⚠️ [记忆池] 批量直灌异常（池子原样保留，可手动重试）: {e}")
 
 
+def _purge_tombstoned():
+    """遗忘权消费点（2026-11-28 老板批 MVP）：把正文已进「不再召回」名单的
+    待灌条目从池里摘除——防止被主人忘掉的内容次日又被批量直灌进 Hindsight。
+    池文件原样保留其余条目；任何异常静默（绝不拖垮直灌主链）。"""
+    try:
+        from agent_state.memory_forget import active_tombstone_texts
+        tom = active_tombstone_texts()
+        if not tom:
+            return
+        with _LOCK:
+            doc = _load()
+            items = doc.get("items") or []
+            kept = [it for it in items
+                    if str(it.get("text") or "").strip() not in tom]
+            dropped = len(items) - len(kept)
+            if dropped:
+                doc["items"] = kept
+                _save(doc)
+                print(f"🧠 [记忆池] 遗忘权墓碑摘除 {dropped} 条待灌条目")
+    except Exception:
+        pass
+
+
 def daily_tick(base_dir=None, force=False):
     """每日空闲触发一次批量灌库（watermark 幂等）。
 
@@ -244,6 +267,7 @@ def daily_tick(base_dir=None, force=False):
     """
     if not enabled():
         return None
+    _purge_tombstoned()
     st = stats()
     if not st["pending"] and not force:
         return None
@@ -261,7 +285,10 @@ def daily_tick(base_dir=None, force=False):
 
 def flush_now():
     """手动触发（不等 watermark），返回线程对象或 None。"""
-    if not enabled() or not stats()["pending"]:
+    if not enabled():
+        return None
+    _purge_tombstoned()
+    if not stats()["pending"]:
         return None
     t = threading.Thread(target=_run_import_async, daemon=True,
                          name="xj3-memory-import-manual")

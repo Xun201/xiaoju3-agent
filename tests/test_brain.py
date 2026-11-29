@@ -746,7 +746,8 @@ class SmartAskToolTests(unittest.TestCase):
 
     def test_whitelist_matches_fifteen_tools(self):
         # 2026-10-02：+restart_service（14）；2026-10-04：+extract_todos（15）；
-        # 2026-10-31 DA1：+desktop_* 三件（18）
+        # 2026-10-31 DA1：+desktop_* 三件（18）；
+        # 2026-11-28 批复二：+shutdown_pc 关机专线（19）；遗忘权 MVP：+forget_memory（20）
         self.assertEqual(
             sorted(tools.TOOL_WHITELIST),   # #312 R1-a：brain 快照退役，消费口=tools 属性访问
             sorted(["list_files", "read_file", "write_file", "get_ha_devices",
@@ -754,7 +755,7 @@ class SmartAskToolTests(unittest.TestCase):
                     "vision_tap_element", "ui_tap_element", "web_search",
                     "system_manage", "read_core_memory", "restart_service",
                     "extract_todos", "desktop_list_skills", "desktop_run_skill",
-                    "desktop_list_windows"]))
+                    "desktop_list_windows", "shutdown_pc", "forget_memory"]))
 
     def test_build_messages_keeps_wired_system_entries(self):
         """前情提要/长期记忆注入的 system 条目应保留，其余 system 剔除（§10 #2/#3 接线）。"""
@@ -908,18 +909,29 @@ class SmartAskToolTests(unittest.TestCase):
         mcloud.assert_not_called()
 
     def test_real_gate_lv1_denies_write_file_and_cuts_retry(self):
-        # 走真实 tools.execute_tool：LV1 请求 write_file → 门禁拒绝 → 切断
-        raw = '{"tool": "write_file", "args": {"filename": "a.txt", "content": "x"}}'
+        # 走真实 tools.execute_tool。2026-11-28 老板令（高危门与等级解耦）：
+        # LV1 请求 write_file → ⏸️ 拍板卡（⏸️ 非 ❌，不切断重试、不进熔断，
+        # 等用户拍板）；同链路 adb_tap（非高危集）仍吃 ❌ Lv.4 门禁拒绝并
+        # 切断重试——两条意图各自保留。
+        raw_w = ('{"tool": "write_file", '
+                 '"args": {"filename": "a.txt", "content": "x"}}')
+        raw_a = '{"tool": "adb_tap", "args": {"x": 1, "y": 2}}'
         with mock.patch.object(brain, "requests") as mr, \
                 mock.patch.object(brain, "permission_manager", _DenyPermissionManager()), \
                 mock.patch.object(brain, "ask_cloud") as mcloud, _quiet():
             mr.get.return_value = mock.Mock()
-            mr.post.return_value = _local_resp(raw)
-            reply, source = brain.smart_ask("帮我写文件", [])
+            mr.post.return_value = _local_resp(raw_w)
+            reply_w, _ = brain.smart_ask("帮我写文件", [])
+            mr.post.return_value = _local_resp(raw_a)
+            reply_a, source_a = brain.smart_ask("帮我点屏幕", [])
 
-        self.assertTrue(reply.startswith("<think>"), reply)
-        self.assertIn("❌ 安全拒绝：当前权限不足", reply)
-        self.assertEqual(source, "☁️ 云端 (工具)")
+        # write_file：挂起路径不切断（回复里绝无 ❌ 门禁拒绝文案）
+        self.assertTrue(reply_w.startswith("<think>"), reply_w)
+        self.assertNotIn("❌ 安全拒绝", reply_w)
+        # adb_tap：❌ 拒绝 → 切断，直接返回拒绝文案
+        self.assertTrue(reply_a.startswith("<think>"), reply_a)
+        self.assertIn("❌ 安全拒绝：当前权限不足", reply_a)
+        self.assertEqual(source_a, "☁️ 云端 (工具)")
         mcloud.assert_not_called()
 
     def test_at_most_one_tool_call_per_round(self):
@@ -1388,7 +1400,8 @@ class ThinkWrapTests(unittest.TestCase):
         # body 为 None（剥空）而 thinking 含真实内容 → 正文回补（T5 新口径：
         # 剥除 [思考] 前缀后的内容提升为正文，思考卡同时保留）
         with _quiet():
-            out2 = brain._wrap_think("<THINK >x</THINK>y", None)
+            out2 = brain._wrap_think("<THINK >x</THINK>y", None,
+                                     allow_body_backfill=True)
             # 2026-10-02 出口去重口径：回补后思考与正文完全相同（无 [思考]
             # 标记前缀的裸形态，think==body）→ 思考卡降级默认占位符，正文
             # 保留一份——绝不再产出"卡片与正文同文"的重复显示
@@ -1398,7 +1411,8 @@ class ThinkWrapTests(unittest.TestCase):
             self._assert_single_think_pair(out2)
             self.assertEqual(brain._wrap_think(None, "正文"),
                              f"<think>{brain.CHAT_THINKING_PLACEHOLDER}</think>正文")
-            self.assertEqual(brain._wrap_think("[思考] x", None),
+            self.assertEqual(brain._wrap_think("[思考] x", None,
+                                               allow_body_backfill=True),
                              "<think>[思考] x</think>x")
 
     def test_wrap_think_clean_input_format_unchanged(self):
@@ -1625,8 +1639,10 @@ class ThinkPairGuaranteeTests(unittest.TestCase):
     def test_user_defect_placeholder_body_backfilled_from_thinking(self):
         # 纯函数复现：喂入会产生旧畸形态 <think>[思考] ...</think>（操作已执行）
         # 的输入（[思考] 内容 + 占位 body）→ 真实回复回到正文，思考卡同时保留
+        # （甲方案 2026-11-29：回填开关由闲聊 bypass 放行，单测显式带开关）
         with _quiet():
-            out = brain._wrap_think(self.DEFECT_THINKING, "（操作已执行）")
+            out = brain._wrap_think(self.DEFECT_THINKING, "（操作已执行）",
+                                    allow_body_backfill=True)
         self.assertEqual(out, self.DEFECT_FIXED)
         self._assert_paired(out)
         # 负例：占位符绝不作为正文出现（全文断言，卡内也不允许）
@@ -1679,14 +1695,18 @@ class ThinkPairGuaranteeTests(unittest.TestCase):
             self.assertNotIn(brain.BARE_COT_BODY_PLACEHOLDER, out)
 
     def test_backfill_skipped_when_marker_would_leak_body(self):
-        # 多段思考（[思考]+[计划]）不可整段提升——裸标记绝不借回补漏进正文，
-        # 以"操作已完成。"兜底（正文回补只服务单段纯文本的真实回复）
+        # 【甲方案 2026-11-29 老板拍板重锚】多段思考（[思考]+[计划]）剥净
+        # 标记后整段升为正文——旧契约"含标记即拒绝回补落占位"废止（正是
+        # 2026-11-28 17:07 关心话全在 think、正文落"操作已完成。"的病灶）；
+        # 防漏红线不变：标记字面绝不借回补漏进正文；工具轮（含 [行动]）
+        # 仍否决回补走封口（见 test_cot_with_whitelist_rejected_tool_still_sealed）。
         with _quiet():
             out = brain._wrap_think("[思考] 先定位入口。\n[计划] 点击蓝牙图标",
-                                    "（操作已执行）")
+                                    "（操作已执行）", allow_body_backfill=True)
         self.assertEqual(
             out,
-            "<think>[思考] 先定位入口。\n[计划] 点击蓝牙图标</think>操作已完成。")
+            "<think>[思考] 先定位入口。\n[计划] 点击蓝牙图标</think>"
+            "先定位入口。\n点击蓝牙图标")
         self.assertNotIn("[计划]", out.split("</think>", 1)[1])
         self.assertNotIn(brain.BARE_COT_BODY_PLACEHOLDER, out)
 
@@ -3342,8 +3362,11 @@ class ReplyDedupeTests(unittest.TestCase):
 
     def test_recovery_form_not_collapsed(self):
         """设计形态零回退：正文回补"<think>[思考] X</think>X"（思考含标记
-        前缀、比较保留标记差异）不命中 think==body 去重。"""
-        out = self._wrap("[思考] 我在呢", "")
+        前缀、比较保留标记差异）不命中 think==body 去重。
+        （甲方案 2026-11-29：回填仅闲聊 bypass 放行，单测显式带开关）"""
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = brain._wrap_think("[思考] 我在呢", "",
+                                    allow_body_backfill=True)
         self.assertEqual(out, "<think>[思考] 我在呢</think>我在呢")
 
     def test_no_duplicate_body_byte_identical(self):

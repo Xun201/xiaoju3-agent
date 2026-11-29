@@ -44,18 +44,29 @@ class SenseNotePersistTests(unittest.TestCase):
         now = datetime(2026, 11, 25, 15, 0, 0)
         proactive.add_sense_note("有个程序长时间占着前台，我先没打扰", now=now)
         rows = self._rows()
-        self.assertEqual(len(rows), 1, rows)
-        ts, action, decision, reason = rows[0]
+        # 哇塞第一枪（2026-11-28）：add_sense_note 现在还会经唯一出口
+        # notify_owner 追加一条 action='notify_owner' 台账行（老板批复）。
+        # 本锚意图是「察觉行必须落盘」，故按 action 过滤断言，不锁总行数。
+        sense_rows = [r for r in rows if r[1] == "sense_note"]
+        self.assertEqual(len(sense_rows), 1, rows)
+        ts, action, decision, reason = sense_rows[0]
         self.assertEqual(action, "sense_note", rows)
         self.assertEqual(decision, "note", "不许伪装成 fire/suppress 两态")
         self.assertIn("没打扰", reason)
+        # 新增台账行也不许冒充出手两态（只能是 notify_owner 的 sent/suppressed）
+        for r in [r for r in rows if r[1] != "sense_note"]:
+            self.assertEqual(r[1], "notify_owner", rows)
+            self.assertIn(r[2], ("sent", "suppressed"), rows)
 
     def test_survives_memory_clear(self):
         proactive.add_sense_note("察觉一", now=datetime(2026, 11, 25, 15, 1, 0))
         proactive.clear_sense_notes()          # 模拟进程重启后内存清空
         self.assertEqual(proactive.get_sense_notes(), [])
         rows = self._rows()
-        self.assertEqual(len(rows), 1, "重启后库里必须还在，否则当天证据丢失")
+        # 同上（2026-11-28）：按 action 过滤锁察觉行，不锁总行数。
+        sense_rows = [r for r in rows if r[1] == "sense_note"]
+        self.assertEqual(len(sense_rows), 1,
+                         "重启后库里必须还在，否则当天证据丢失")
 
     def test_empty_and_sensitive_rejected(self):
         proactive.add_sense_note("   ", now=datetime(2026, 11, 25, 15, 2, 0))

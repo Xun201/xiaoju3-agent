@@ -23,22 +23,27 @@ _LEGACY_WHITELIST = [
     "vision_tap_element", "ui_tap_element", "web_search", "system_manage",
     "read_core_memory", "restart_service", "extract_todos",
     "desktop_list_skills", "desktop_run_skill", "desktop_list_windows",
+    "shutdown_pc",   # 2026-11-28 老板批复二：关机专线（双步确认在工具内）
+    "forget_memory",  # 2026-11-28 老板批 MVP：遗忘权（Lv.4 + 双步确认）
 ]
 _LEGACY_LV2 = {"read_file", "list_files", "extract_todos"}
 # 2026-11-27 批193-B（老板批）：control_ha_device 补 level=3 并进高危门，
 # 故 LV3 快照加入 control_ha_device；write_file 维持原值。
-_LEGACY_LV3 = {"write_file", "control_ha_device"}
+# 2026-11-28 批复二：shutdown_pc level=3（生产主人 Lv.3 可发起，不升全局 Lv.4）。
+_LEGACY_LV3 = {"write_file", "control_ha_device", "shutdown_pc"}
 _LEGACY_LV4 = {"adb_screenshot", "adb_tap", "adb_swipe", "ui_tap_element",
                "vision_tap_element", "send_image", "restart_service",
-               "desktop_list_skills", "desktop_run_skill", "desktop_list_windows"}
+               "desktop_list_skills", "desktop_run_skill", "desktop_list_windows",
+               "forget_memory"}   # 2026-11-28：遗忘权 Lv.4（秘书更正口径）
 _LEGACY_DANGER = {"write_file", "adb_tap", "adb_swipe", "control_ha_device",
-                  "desktop_run_skill"}
+                  "desktop_run_skill", "shutdown_pc", "forget_memory"}
 # ACTION 名单 2026-11-05 扩容 4→8（P2 安全测试集挖出熔断漏拦：
 # write_file/system_manage/ui_tap_element/vision_tap_element 补入——
 # 副作用工具熔断必须拦，详见 tests/test_security_battery.py）
+# 2026-11-28 批复二：shutdown_pc 入 ACTION（紧急熔断总闸必须能拦关机）。
 _LEGACY_ACTION = {"control_ha_device", "adb_tap", "adb_swipe", "desktop_run_skill",
                   "write_file", "system_manage", "ui_tap_element",
-                  "vision_tap_element"}
+                  "vision_tap_element", "shutdown_pc", "forget_memory"}
 
 # 工具协议 15 行字面量快照（prompts.py 重构前原文，派生行必须逐字节一致）
 _LEGACY_PROMPT_BLOCK = """1. list_files - 列出工作区内的所有文件。参数：无
@@ -58,7 +63,9 @@ _LEGACY_PROMPT_BLOCK = """1. list_files - 列出工作区内的所有文件。�
 15. extract_todos - 提取 DeepSeek 分享链接里的待办事项并存入待办清单（后台处理，受理后立即返回）。参数：url（完整分享链接，须以 https://chat.deepseek.com/share/ 开头）。当主人发来分享链接并表达“记下待办/整理清单”类意图时使用。
 16. desktop_list_skills - 列出已保存的桌面操作技能（录制回放，控制台 🧰 面板可录制）。参数：无
 17. desktop_run_skill - 回放一个已保存的桌面操作技能（会真实执行录制时的鼠标键盘操作；敏感窗口自动拦截中止）。参数：name (技能名，先 desktop_list_skills 查询)
-18. desktop_list_windows - 列出当前打开的桌面窗口标题（回放前确认目标窗口是否在场）。参数：无"""
+18. desktop_list_windows - 列出当前打开的桌面窗口标题（回放前确认目标窗口是否在场）。参数：无
+19. shutdown_pc - 关闭电脑本机（仅主人可用；两步确认：第一步「关机」发起进入待确认，第二步主人新消息回「确认关机」才真关机，60 秒内有效、只能用一次）。参数：confirm_token (第二步确认时传「确认关机」；第一步发起时不传此参数)
+20. forget_memory - 遗忘权：删除一条本地长期记忆（仅主人 Lv.4；三步：search 查候选 → arm 选号复述原文 → confirm 带主人新消息里的「确认删除」才真删（须隔主人新消息，60 秒内）；Hindsight 侧只标记不再召回，不真删）。参数：action (search/arm/confirm), keyword (search 用), memory_id (arm 用；confirm 可省自动取待确认槽), confirm_token (confirm 用，须为「确认删除」)"""
 
 # 模拟"新增插件模型工具"：一条登记 + handler 字符串（json:dumps 为
 # 离线可执行的真实函数，dumps(obj=..) 形参对应 args 键）
@@ -76,7 +83,7 @@ class ToolRegistrySnapshotTests(unittest.TestCase):
     def test_whitelist_matches_legacy(self):
         self.assertEqual(sorted(tool_registry.whitelist_names()),
                          sorted(_LEGACY_WHITELIST))
-        self.assertEqual(len(tool_registry.whitelist_names()), 18)
+        self.assertEqual(len(tool_registry.whitelist_names()), 20)
 
     def test_permission_sets_match_legacy(self):
         self.assertEqual(tool_registry.level_set(2), _LEGACY_LV2)
@@ -155,13 +162,13 @@ class NewToolRegistryOnlyTests(unittest.TestCase):
     def test_new_tool_appears_in_all_derivations(self):
         wl = tool_registry.whitelist_names(_EXTENDED)
         self.assertIn("weather_probe", wl)
-        self.assertEqual(len(wl), 19)                     # 18 + 1
+        self.assertEqual(len(wl), 21)                     # 20 + 1
         self.assertIn("weather_probe", tool_registry.level_set(3, _EXTENDED))
         self.assertIn("weather_probe", tool_registry.danger_set(_EXTENDED))
         self.assertIn("weather_probe", tool_registry.action_set(_EXTENDED))
         lines = tool_registry.prompt_tool_lines(_EXTENDED)
-        self.assertEqual(len(lines), 19)
-        self.assertTrue(lines[-1].startswith("19. weather_probe - 探测天气"))
+        self.assertEqual(len(lines), 21)
+        self.assertTrue(lines[-1].startswith("21. weather_probe - 探测天气"))
         self.assertIn("weather_probe",
                       tool_registry.plugin_tool_names(_EXTENDED))
 

@@ -69,8 +69,10 @@ class TestManifestContract(unittest.TestCase):
 
     def test_derived_sets_unchanged(self):
         """迁移只加字段不改派生语义：白名单 18 项、等级组、高危组、
-        动作组内容与迁移前完全一致（锚值来自迁移前实抓）。"""
-        self.assertEqual(len(tool_registry.whitelist_names()), 18)
+        动作组内容与迁移前完全一致（锚值来自迁移前实抓）。
+        2026-11-28 批复二：+shutdown_pc → 19 项；遗忘权 MVP：+forget_memory
+        → 20 项（其余成员未动）。"""
+        self.assertEqual(len(tool_registry.whitelist_names()), 20)
         for name in ("list_files", "read_file"):
             self.assertIn(name, tool_registry.level_set(2))
         self.assertIn("write_file", tool_registry.level_set(3))
@@ -131,16 +133,23 @@ class TestDomainBehavior:
             assert out.startswith("❌ 安全拒绝：不允许访问工作区以外的文件")
 
     def test_write_file_lv2_denied(self, _file_env):
+        # 2026-11-28 老板令：无 confirmed 先挂拍板卡；confirmed 放行后被
+        # Lv.3 等级门拒绝（Lv.2 写入仍被拦，拒绝文案带 Lv.3）。
         out = tools.execute_tool(
             "write_file", {"filename": "a.txt", "content": "x"}, _pm("Lv.2"))
-        assert "Lv.3" in out
+        assert out.startswith("⏸️")
+        out2 = tools.execute_tool(
+            "write_file", {"filename": "a.txt", "content": "x"}, _pm("Lv.2"),
+            {"confirmed": True})
+        assert "Lv.3" in out2
 
     def test_write_file_lv3_ok_with_backup(self, _file_env):
         fpath = os.path.join(_file_env["ws"], "a.txt")
         with open(fpath, "w", encoding="utf-8") as f:
             f.write("旧")
         out = tools.execute_tool(
-            "write_file", {"filename": "a.txt", "content": "新"}, _pm("Lv.3"))
+            "write_file", {"filename": "a.txt", "content": "新"}, _pm("Lv.3"),
+            {"confirmed": True})   # 2026-11-28：过高危门需 confirmed
         assert "写入成功" in out
         with open(fpath, encoding="utf-8") as f:
             assert f.read() == "新"
@@ -153,7 +162,8 @@ class TestDomainBehavior:
         with open(fpath, "w", encoding="utf-8") as f:
             f.write("旧")
         pm = _pm("Lv.3")
-        cred = {"memory_context": True, "user_message": "覆盖它"}
+        cred = {"memory_context": True, "user_message": "覆盖它",
+                "confirmed": True}   # 2026-11-28：过高危门需 confirmed
         out = tools.execute_tool(
             "write_file", {"filename": "t.txt", "content": "新"},
             pm, credentials=cred)
@@ -163,7 +173,8 @@ class TestDomainBehavior:
             out = tools.execute_tool(
                 "write_file", {"filename": "t.txt", "content": "新"},
                 pm, credentials={"memory_context": True,
-                                 "user_message": "动态码 123456"})
+                                 "user_message": "动态码 123456",
+                                 "confirmed": True})
         assert "写入成功" in out
 
     def test_audit_trail_in_state_dir(self, _file_env):
@@ -174,7 +185,8 @@ class TestDomainBehavior:
             f.write("旧")
         tools.execute_tool(
             "write_file", {"filename": "t2.txt", "content": "新"},
-            _pm("Lv.3"), credentials={"memory_context": True})
+            _pm("Lv.3"), credentials={"memory_context": True,
+                                      "confirmed": True})   # 2026-11-28：过高危门
         db = sqlite3.connect(
             os.path.join(_file_env["state"], "trace.db"))
         try:

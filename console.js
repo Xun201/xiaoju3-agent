@@ -121,19 +121,10 @@ function __xj3Audit(msg) {
                 window.__xiaoju3Console.switchTab(state.tab);
             }
         } catch (e) {}
-        if (typeof state.scrollTop === 'number' && state.scrollTop > 0) {
-            var tries = 0;
-            var timer = setInterval(function () {
-                tries += 1;
-                var h = document.getElementById('chat-history');
-                if (!h) { clearInterval(timer); return; }
-                if (h.scrollHeight - h.clientHeight >= state.scrollTop - 40
-                        || tries >= 40) {
-                    clearInterval(timer);
-                    h.scrollTop = state.scrollTop;
-                }
-            }, 100);
-        }
+        /* 2026-11-29 老板真机令（热更②）：此处原会恢复上次滚动位置，
+           恢复后 scroll 事件把「跟随到底」开关置成 false，导致开软件与
+           发消息都不滚到底、还误弹「新回复」。整段停用：开软件一律停在
+           最新一条，历史往上翻不受影响。 */
     }
 
     document.addEventListener('keydown', onKeyDown, true);
@@ -2563,7 +2554,16 @@ var qrcode = function() {
             chart: a + '<line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg>',
             house: a + '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>',
             plug: a + '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg>',
-            refresh: a + '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>'
+            refresh: a + '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>',
+            // 天气六件（2026-11-28 气象图标修复，老板令：未知代码必须有兜底）：
+            // 后端 /api/weather 送 emoji、改后端要重新发版，前端本地转矢量。
+            // Lucide 线性风 stroke=currentColor，随主题色联动。
+            weather_sunny: a + '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+            weather_partly: a + '<path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></svg>',
+            weather_cloudy: a + '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>',
+            weather_rain: a + '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/></svg>',
+            weather_snow: a + '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 15h.01"/><path d="M8 19h.01"/><path d="M12 17h.01"/><path d="M12 21h.01"/><path d="M16 15h.01"/><path d="M16 19h.01"/></svg>',
+            weather_fog: a + '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 20H2"/><path d="M20 16H4"/></svg>'
         };
     })('<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">');
 
@@ -3449,6 +3449,7 @@ var qrcode = function() {
     let gearEl = null;
     // #239 待办说明折叠：展开态本会话 JS 记忆（不持久化，默认每次收起）
     let expandedNotes = [];
+    let expandedTodos = [];   // 2026-11-29 老板真机令③：主行全文展开的待办 id
 
     // 尾巴 I（改服务端承载，2026-10-04）：WebView2 InPrivate 下 localStorage
     // 跨启动即焚（同 first_run 方案 C 前科）→ 折叠状态由 GET /api/todos 下发
@@ -3604,9 +3605,14 @@ var qrcode = function() {
                 ? `<span class="todo-aged" title="时间老化：${t.priority} → ${t.effective_priority}">↑已升</span> `
                 : '';
             const todoTime = (t.created_at || '').slice(11, 16);   // HH:MM
+            // 2026-11-29 老板真机令③：主行 title 悬停看全文 + ▸/▾ 展开切换；
+            // 收起态维持单行省略，元信息（时间/优先级/删除）不换行不压缩
+            const textExpanded = expandedTodos.includes(t.id);
+            const textArrow = textExpanded ? '▾' : '▸';
             return `<li class="todo-item${doneCls}" data-id="${t.id}">` +
                     `<input type="checkbox" class="todo-check"${checked} title="勾选=完成，取消=恢复">` +
-                    `${pinBtn}${agedBadge}<span class="todo-text">${escapeHtml(t.content)}</span>` +
+                    `${pinBtn}${agedBadge}<span class="todo-text${textExpanded ? ' todo-text-expanded' : ''}" title="${escapeHtml(t.content)}">${escapeHtml(t.content)}</span>` +
+                    `<span class="todo-text-toggle" data-id="${t.id}" title="展开/收起全文">${textArrow}</span>` +
                     (todoTime ? `<span class="todo-time">${todoTime}</span>` : '') +
                     `${prControl}${delBtn}</li>` + noteHtml;
             }).join('');
@@ -3663,6 +3669,16 @@ var qrcode = function() {
                 const i = expandedNotes.indexOf(tid);
                 if (i >= 0) expandedNotes.splice(i, 1);
                 else expandedNotes.push(tid);
+                loadTodos();
+                return;
+            }
+            // 2026-11-29 老板真机令③：主行全文展开切换（▸/▾）
+            const textToggle = ev.target.closest('span.todo-text-toggle');
+            if (textToggle) {
+                const tid = parseInt(textToggle.dataset.id, 10);
+                const i = expandedTodos.indexOf(tid);
+                if (i >= 0) expandedTodos.splice(i, 1);
+                else expandedTodos.push(tid);
                 loadTodos();
                 return;
             }
@@ -4145,34 +4161,95 @@ var qrcode = function() {
     }
 
 var _newMsgBtn = null;       // 下拉新回复浮动按钮
+/* 2026-11-29 老板真机令①：按钮此前只判「不在底部」，往上翻历史也弹——
+ * 名叫新回复实际是回到底部定位器。改真未读：只有「确已滚离底部
+ * (_scrollFollow === false) 且挂载后有新内容长出来(scrollHeight 增长)」
+ * 才显示；滚回底部或点击按钮即清零，纯翻历史绝不冒头。 */
+var _scrollFollow = true;    /* 2026-11-29 老板真机令：开软件/新消息不自动滚
+                                到底的根因——本变量原为隐式全局无声明无初值，
+                                undefined 当"不跟随"处理；显式声明默认跟随 */
+var _hasUnread = false;
+var _lastSeenScrollH = 0;    // 上次 _smartScroll 见过的历史区高度
 
 function _initScrollFollow() {
     var history = document.getElementById('chat-history');
     if (!history || history.__scrollFollowInit) return;
     history.__scrollFollowInit = true;
     history.addEventListener('scroll', function () {
+        if (_programmaticScroll) return;   // 程序化滚动不算用户意图（热更③）
         var nearBottom = history.scrollHeight - history.scrollTop
             - history.clientHeight < 80;
         _scrollFollow = nearBottom;
+        if (nearBottom) _hasUnread = false;   // 滚到底即读毕清零
         _updateNewMsgBtn();
     });
 }
+
+var _programmaticScroll = false;   // 程序化滚动进行中（热更③）
 
 function _smartScroll() {
     try {
         var el = document.getElementById('chat-history');
         if (!el) return;
+        if (_lastSeenScrollH === 0) {
+            _lastSeenScrollH = el.scrollHeight;   // 首次只立基线不计未读
+        } else if (el.scrollHeight > _lastSeenScrollH
+                && _scrollFollow === false) {
+            _hasUnread = true;   // 确已滚离底部 + 有新内容挂载 = 真未读
+        }
+        _lastSeenScrollH = el.scrollHeight;
         if (_scrollFollow) {
+            /* 热更③：滚底要追平——先同步滚一次，再双帧追平（内容仍在长高），
+               期间置 _programmaticScroll，避免 scroll 事件把跟随开关误判成 false。 */
+            _programmaticScroll = true;
             el.scrollTop = el.scrollHeight;
+            var _pin = function () {
+                try {
+                    var e2 = document.getElementById('chat-history');
+                    if (e2) e2.scrollTop = e2.scrollHeight;
+                } catch (err) {}
+                _programmaticScroll = false;
+            };
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(function () {
+                    try {
+                        var e2 = document.getElementById('chat-history');
+                        if (e2) e2.scrollTop = e2.scrollHeight;
+                    } catch (err) {}
+                    requestAnimationFrame(_pin);
+                });
+            } else {
+                _pin();
+            }
         }
         _updateNewMsgBtn();
     } catch (e) { /* stub 环境 DOM 不完整时静默 */ }
 }
 
+/* 热更③兜底：跟随时，历史区任何内容变化都追平（流式/贴纸/工具卡后不会差一截） */
+(function () {
+    try {
+        var h = document.getElementById('chat-history');
+        if (!h || typeof MutationObserver === 'undefined') return;
+        new MutationObserver(function () {
+            if (!_scrollFollow) return;
+            try {
+                _programmaticScroll = true;
+                h.scrollTop = h.scrollHeight;
+                if (typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(function () { _programmaticScroll = false; });
+                } else {
+                    _programmaticScroll = false;
+                }
+            } catch (e) {}
+        }).observe(h, { childList: true, subtree: true, characterData: true });
+    } catch (e) {}
+})();
+
 function _updateNewMsgBtn() {
     var history = document.getElementById('chat-history');
     if (!history) return;
-    if (_scrollFollow) {
+    if (_scrollFollow || !_hasUnread) {
         if (_newMsgBtn) { _newMsgBtn.remove(); _newMsgBtn = null; }
         return;
     }
@@ -4185,6 +4262,7 @@ function _updateNewMsgBtn() {
             + 'box-shadow:0 2px 8px rgba(0,0,0,.15)';
         _newMsgBtn.addEventListener('click', function () {
             _scrollFollow = true;
+            _hasUnread = false;   // 点按=读毕清零（老板 2026-11-29 ①）
             _smartScroll();
         });
         document.body.appendChild(_newMsgBtn);
@@ -4207,6 +4285,8 @@ _smartScroll();
          * 里 user 消息实际都在，证实是渲染缺失非数据丢）。调用方两处（loadHistory /
          * 发送路径）都只用返回值补 class，没人 append，故此处统一挂载。 */
         history.appendChild(userMsg);
+        _scrollFollow = true;    /* 自己发消息=明确要看底部（2026-11-29 热更②） */
+        _hasUnread = false;
         _smartScroll();
         return userMsg;
     }
@@ -5580,6 +5660,36 @@ _smartScroll();
         const WEATHER_POLL_MS = 20 * 60 * 1000;   // 20 分钟（后端缓存 15 分钟，前端略长）
         const elMeta = document.getElementById('weather-meta');
         const elFc = document.getElementById('weather-forecast');
+        // 气象图标修复（2026-11-28 老板令）：后端送 emoji（改后端要重新发版，
+        // 一个字不动），前端本地转矢量。根因=index.html 对 emoji 加 grayscale
+        // 滤镜（彩色 emoji 被去色成灰方块）+ 无宽高（顶到温度数字）。
+        // 命中顺序：先精确 emoji（比对前统一去 U+FE0F 变体符），再按中文描述
+        // 关键字，两条都落空兜底云朵（老板令：未知代码必须有兜底图标）。
+        const WX_ICON_MAP = {
+            '☀': 'weather_sunny', '🌞': 'weather_sunny',
+            '🌤': 'weather_partly', '⛅': 'weather_partly', '🌥': 'weather_partly',
+            '☁': 'weather_cloudy',
+            '🌧': 'weather_rain', '🌦': 'weather_rain', '⛈': 'weather_rain',
+            '🌩': 'weather_rain',
+            '🌨': 'weather_snow', '❄': 'weather_snow',
+            '🌫': 'weather_fog'
+        };
+        function weatherIconKey(icon, desc) {
+            var norm = String(icon || '').replace(/\uFE0F/g, '').trim();
+            if (WX_ICON_MAP[norm]) return WX_ICON_MAP[norm];
+            var text = norm + ' ' + String(desc || '');
+            if (/雨|雷/.test(text)) return 'weather_rain';
+            if (/雪/.test(text)) return 'weather_snow';
+            if (/雾|霾/.test(text)) return 'weather_fog';
+            if (/多云|少云/.test(text)) return 'weather_partly';
+            if (/阴/.test(text)) return 'weather_cloudy';
+            if (/晴/.test(text)) return 'weather_sunny';
+            return 'weather_cloudy';   // 未知/空值兜底云朵（老板令）
+        }
+        function weatherIconSvg(icon, desc) {
+            return ICON_SVGS[weatherIconKey(icon, desc)] ||
+                ICON_SVGS.weather_cloudy;
+        }
         function renderWeather(d) {
             if (elCity) elCity.textContent = (d.city || '天气') + ' · 今日';
             // emoji 退役（UI 三期 v0 单色 SVG 图标位）：温度只出纯数字
@@ -5608,7 +5718,7 @@ _smartScroll();
                     elFc.hidden = false;
                     elFc.innerHTML = fc.map(function (x) {
                         return '<li><span class="v0-fc-day">' + x.day + '</span>'
-                            + '<span class="v0-fc-icon">' + (x.icon || '') + '</span>'
+                            + '<span class="v0-fc-icon">' + weatherIconSvg(x.icon, x.desc) + '</span>'
                             + '<span class="v0-fc-temp">' + x.high + '°'
                             + '<i>/' + x.low + '°</i></span></li>';
                     }).join('');
@@ -6591,6 +6701,27 @@ _smartScroll();
             if (m) applyWidth(clamp(parseInt(m[1], 10)));
         }
 
+        /* 2026-11-29 老板令防误触（预测锥同思路落地）：蓝线视觉延迟 300ms
+           激活——鼠标平移路过 4px 热区不再闪蓝线；按下拖动仍即时（明确
+           意图不延迟）。幽灵回调双保险：clearTimeout + 悬停标志双查。 */
+        var hoverTimer = null;
+        var resizerHovering = false;
+        function setDividerHover(on) {
+            sb.classList.toggle('divider-hover', !!on);
+        }
+        handle.addEventListener('mouseenter', function () {
+            resizerHovering = true;
+            if (hoverTimer) clearTimeout(hoverTimer);
+            hoverTimer = setTimeout(function () {
+                hoverTimer = null;
+                if (resizerHovering) setDividerHover(true);
+            }, 300);
+        });
+        handle.addEventListener('mouseleave', function () {
+            resizerHovering = false;
+            if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+            setDividerHover(false);   // 立即灭；到点的旧计时器也不会再亮
+        });
         handle.addEventListener('pointerdown', function (e) {
             if (mqMobile.matches || e.button !== 0) return;
             dragging = true;

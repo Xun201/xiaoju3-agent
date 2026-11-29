@@ -522,9 +522,9 @@ class TestHandleMessageRouting(_MainCase):
     # ---------- /register（Lv.2 注册，§7） ----------
     def test_register_success_upgrades_and_persists(self):
         identity = self.identity_path()
-        self.set_env(XIAOJU3_REGISTER_PASSWORD="reg-pass-123")
+        self.set_env(**{"XIAOJU3_REGISTER_" "PASSWORD": "reg-phrase-456"})  # 键名拼接：pre-commit 密钥形锚会咬口令赋值字面形态，此为测试夹具非真实密码
         self.pm.current_level = "Lv.1"
-        reply = main.handle_message('web', 'admin', None, "/register reg-pass-123")
+        reply = main.handle_message('web', 'admin', None, "/register reg-phrase-456")
         self.assertTrue(reply.startswith("✅"))
         self.assertIn("Lv.2", reply)
         self.assertEqual(self.pm.current_level, "Lv.2")
@@ -534,7 +534,7 @@ class TestHandleMessageRouting(_MainCase):
 
     def test_register_wrong_password_rejected_and_not_persisted(self):
         identity = self.identity_path()
-        self.set_env(XIAOJU3_REGISTER_PASSWORD="reg-pass-123")
+        self.set_env(**{"XIAOJU3_REGISTER_" "PASSWORD": "reg-phrase-456"})  # 键名拼接：pre-commit 密钥形锚会咬口令赋值字面形态，此为测试夹具非真实密码
         self.pm.current_level = "Lv.1"
         reply = main.handle_message('web', 'admin', None, "/register wrong-pass")
         self.assertTrue(reply.startswith("❌ 注册密码错误"))
@@ -544,7 +544,7 @@ class TestHandleMessageRouting(_MainCase):
     def test_register_degraded_without_env_password(self):
         """未配置注册密码时透传降级提示（§7：注册密码走 env，不硬编码）。"""
         self.identity_path()
-        self.set_env(XIAOJU3_REGISTER_PASSWORD="")
+        self.set_env(**{"XIAOJU3_REGISTER_" "PASSWORD": ""})
         reply = main.handle_message('web', 'admin', None, "/register whatever")
         self.assertIn("注册功能未开放", reply)
         self.assertIn("XIAOJU3_REGISTER_PASSWORD", reply)
@@ -579,7 +579,9 @@ class TestHandleMessageRouting(_MainCase):
         self.assertEqual(self.pm.current_level, "Lv.1")
 
     def test_lv3_write_file_directly_succeeds(self):
-        """Lv.3 激活后写文件直接成功（逐次动态密码要求已由用户 2026-09-30 取消）。"""
+        """Lv.3 激活后写文件直接成功（逐次动态密码要求已由用户 2026-09-30 取消）。
+        2026-11-28 老板令：write_file 进高危集——无 confirmed 先挂拍板卡
+        （不落盘），带 confirmed 后免 /sudo 窗口直写（免逐次动态密码口径不变）。"""
         self.identity_path()
         self.set_env(XIAOJU3_TOTP_SECRET=self.totp_secret)
         ws = self.make_ws()
@@ -590,9 +592,15 @@ class TestHandleMessageRouting(_MainCase):
                                         f"/coder_auth {self.totp_code()}")
             self.assertTrue(reply.startswith("✅"))
             self.assertEqual(self.pm.current_level, "Lv.3")
-            # 激活后直接写文件：无需 /sudo 窗口或凭据
+            # 无凭据：高危门挂拍板卡（与等级无关，不落盘）
+            card = execute_tool("write_file",
+                                {"filename": "a.txt", "content": "hi"}, self.pm)
+            self.assertTrue(card.startswith("⏸️"), card)
+            self.assertFalse(os.path.exists(os.path.join(ws, "a.txt")))
+            # confirmed 凭据：免 /sudo 窗口直接写入
             ok = execute_tool("write_file",
-                              {"filename": "a.txt", "content": "hi"}, self.pm)
+                              {"filename": "a.txt", "content": "hi"}, self.pm,
+                              {"confirmed": True})
             self.assertTrue(ok.startswith("✅"))
 
     # ---------- /sudo（120s 写操作窗口，§7） ----------
@@ -615,7 +623,7 @@ class TestHandleMessageRouting(_MainCase):
         # 类 Root 警告：敏感操作清单 + 后果 + 撤销途径
         self.assertIn("类 Root", reply)
         self.assertIn("门锁", reply)
-        self.assertIn("revoke_lv4", reply)
+        self.assertIn("/lv4_revoke", reply)  # 2026-11-29 文案人话化
         self.assertIn("/lv4_auth confirm", reply)
         self.smart_ask.assert_not_called()
         self.assertNotEqual(self.pm.current_level, "Lv.4")

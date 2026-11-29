@@ -11,6 +11,7 @@
   - console.js：initSidebarResize 函数体含指针捕获/rAF/双击复位/
     js_api 读写/localStorage 键。
 """
+import io
 import json
 import os
 import re
@@ -158,10 +159,17 @@ class SidebarResizeFrontendTests(unittest.TestCase):
         像素级零偏移。::after 渲染位方案（与交界隔热区宽度）禁回归。"""
         self.assertIn("border-right: 2px solid transparent", self.html)
         self.assertNotIn("#sidebar-resizer::after", self.html)   # 旧错位方案根除
-        m = re.search(r"\.sidebar:has\(\+ #sidebar-resizer:hover\),\s*"
+        # 2026-11-29 老板令防误触重锚：hover 即亮选择器绝迹，改为 JS
+        # 延迟 300ms 加 .divider-hover（console.js 计时器）+ 拖拽态并存
+        m = re.search(r"\.sidebar\.divider-hover,\s*"
                       r"\.sidebar\.divider-dragging\s*\{[^}]*\}", self.html)
-        self.assertTrue(m, "hover 选择器组（sidebar/resizer/拖拽态）未找到")
-        self.assertIn("#2563eb", m.group(0))      # hover/拖拽=点缀蓝浮现
+        self.assertTrue(m, "divider-hover/dragging 选择器组未找到")
+        self.assertIn("#2563eb", m.group(0))      # 延迟亮/拖拽=点缀蓝浮现
+        self.assertNotIn("#sidebar-resizer:hover", self.html,
+                         "CSS :hover 即亮不许回归（平移路过闪蓝线病灶）")
+        _js = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "console.js")
+        self.assertIn("}, 300);", io.open(_js, encoding="utf-8").read())
 
     def test_mobile_media_hides_resizer(self):
         m = re.search(r"@media \(max-width: 768px\)\s*\{", self.html)

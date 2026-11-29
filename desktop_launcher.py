@@ -783,16 +783,29 @@ def _release_single_instance_lock(handle):
         ctypes.windll.kernel32.CloseHandle(int(handle))
 
 
+def _title_matches_instance(title):
+    """窗口标题是否属于本应用实例（2026-11-29 撞名实锤收紧）。
+
+    仅接受「完整 WINDOW_TITLE 或以其为前缀」——裸品牌名「小橘3号」前缀
+    不再匹配：EnumWindows 曾把群聊窗口「小橘3号制作 — DeepSeek Harness」
+    误认成已有实例（标题按「小橘3号」前缀撞名），第二启动静默退出。
+    纯函数，可直接单测。"""
+    t = str(title or "").strip()
+    return bool(t) and t.startswith(WINDOW_TITLE)
+
+
 def _activate_existing_window():
-    """枚举顶层窗口找已有实例（WINDOW_TITLE 前缀）：最小化则恢复、置前台。
+    """枚举顶层窗口找已有实例（完整 WINDOW_TITLE 前缀）：最小化则恢复、
+    置前台。
 
     返回 True=已唤起；找不到=False——此时已有实例尚在启动期，其窗口稍后
     自现，第二实例静默退出即 #263 期望的"跳过"语义（闪任务栏需窗口句柄，
-    第二实例自身无窗，不适用）。"""
+    第二实例自身无窗，不适用）。
+    2026-11-29 撞名收紧：匹配经 _title_matches_instance（完整标题前缀），
+    不再按裸品牌名「小橘3号」前缀——同名前缀的他家窗口零容忍。"""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
-    prefix = WINDOW_TITLE.split("·")[0].strip()   # "小橘3号"
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -801,7 +814,7 @@ def _activate_existing_window():
             length = user32.GetWindowTextLengthW(hwnd)
             buf = ctypes.create_unicode_buffer(length + 1)
             user32.GetWindowTextW(hwnd, buf, length + 1)
-            if buf.value.startswith(prefix):
+            if _title_matches_instance(buf.value):
                 found.append(hwnd)
                 return False
         return True
@@ -958,31 +971,103 @@ class QuitBridge:
             pass
         return False
 
+    _CF_UNICODETEXT = 13
+    _GMEM_MOVEABLE = 0x0002
+
     def read_clipboard(self):
-        """读系统剪贴板文本（失败返回空串，前端按空处理）。"""
+        """读系统剪贴板文本（ctypes 直读 CF_UNICODETEXT，不经任何窗口库。
+
+        历史教训（2026-11-29 两次真机闪退）：此处曾 import tkinter 并建
+        Tk() 读剪贴板，Tk9 窗口库与桌面进程互斥性冲突，崩在
+        tcl9tk90.dll（0xc0000005）。现在全程 user32/kernel32 直调，
+        函数体内不得再出现 tkinter。失败返回空串，前端按空处理。"""
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        # 64 位句柄安全：句柄一律按 c_void_p 收发，防默认 c_int 截断
+        user32.IsClipboardFormatAvailable.restype = ctypes.c_bool
+        user32.IsClipboardFormatAvailable.argtypes = [ctypes.c_uint]
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.GetClipboardData.restype = ctypes.c_void_p
+        user32.GetClipboardData.argtypes = [ctypes.c_uint]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalSize.restype = ctypes.c_size_t
+        kernel32.GlobalSize.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+
+        for _ in range(5):   # 剪贴板可能被别的程序短暂占用，小重试
+            if user32.OpenClipboard(None):
+                break
+            time.sleep(0.03)
+        else:
+            return ""
         try:
-            import tkinter
-            root = tkinter.Tk()
-            root.withdraw()
-            text = root.clipboard_get()
-            root.destroy()
+            if not user32.IsClipboardFormatAvailable(self._CF_UNICODETEXT):
+                return ""
+            h = user32.GetClipboardData(self._CF_UNICODETEXT)
+            if not h:
+                return ""
+            p = kernel32.GlobalLock(h)
+            if not p:
+                return ""
+            try:
+                nchars = kernel32.GlobalSize(h) // 2   # UTF-16 每字符 2 字节
+                buf = (ctypes.c_wchar * nchars).from_address(p)
+                text = buf.value   # 读到首个 \0 为止
+            finally:
+                kernel32.GlobalUnlock(h)
             return text if isinstance(text, str) else ""
         except Exception:
             return ""
+        finally:
+            user32.CloseClipboard()
 
     def write_clipboard(self, text):
-        """写系统剪贴板文本（右键"复制"兜底通道；成功 True）。"""
+        """写系统剪贴板文本（ctypes 直写 CF_UNICODETEXT，不经窗口库；
+        成功 True）。与 read_clipboard 同根改造：本进程禁建 Tk()。"""
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.EmptyClipboard.restype = ctypes.c_bool
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+
+        if not user32.OpenClipboard(None):
+            return False
         try:
-            import tkinter
-            root = tkinter.Tk()
-            root.withdraw()
-            root.clipboard_clear()
-            root.clipboard_append(str(text or ""))
-            root.update()   # 进剪贴板选择区（X11 语义；Windows 即时生效）
-            root.destroy()
+            user32.EmptyClipboard()
+            data = str(text or "")
+            h = kernel32.GlobalAlloc(
+                self._GMEM_MOVEABLE, (len(data) + 1) * 2)   # 含结尾 \0
+            if not h:
+                return False
+            p = kernel32.GlobalLock(h)
+            if not p:
+                kernel32.GlobalFree(h)
+                return False
+            try:
+                buf = (ctypes.c_wchar * (len(data) + 1)).from_address(p)
+                buf.value = data   # 赋值自动补结尾 \0
+            finally:
+                kernel32.GlobalUnlock(h)
+            if not user32.SetClipboardData(self._CF_UNICODETEXT, h):
+                kernel32.GlobalFree(h)   # 失败自还；成功后所有权归系统，禁 Free
+                return False
             return True
         except Exception:
             return False
+        finally:
+            user32.CloseClipboard()
 
     def get_exit_pref(self):
         return _load_ui_pref(self._pref_path).get("exit", "ask")

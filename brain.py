@@ -390,8 +390,14 @@ def _is_placeholder_thinking(thinking_text):
             or bool(_DYNAMIC_TOOL_THINKING_RE.match(t)))
 
 
-def _wrap_think(thinking, body):
+def _wrap_think(thinking, body, allow_body_backfill=False):
     """统一 <think> 包装点：smart_ask 全部文本回复一律经此拼装（消灭手写拼接）。
+
+    allow_body_backfill（甲方案 2026-11-29 老板拍板）：正文剥空时是否允许
+    「剥净内部标记后把思考内容升为正文」。默认 False——工具轮/封口路径
+    （_seal_tool_summary / TOOL_FUSE 等）一律不回补（被拒意图不得当正文
+    漏出，T5 封口契约）；仅 _seal_bare_cot 闲聊 bypass 在 raw_reply 无
+    [行动] 行（纯聊天、无工具调用）时放行 True。
 
     body 入口先过 _strip_bare_json 旁路消毒（幻觉工具 JSON 直出防护，
     2026-10-09）；六重保证（2026-10-01 用户口径
@@ -451,11 +457,18 @@ def _wrap_think(thinking, body):
         # ③ 空思考兜底：只补思考占位符，正文保持调用方原样
         thinking_text = CHAT_THINKING_PLACEHOLDER
     elif body_blank:
-        # ④ 正文回补：真实内容被埋进思考卡、正文剥空时提升回正文
+        # ④ 正文回补：真实内容被埋进思考卡、正文剥空时提升回正文。
+        # 【甲方案 2026-11-29 老板拍板】仅闲聊 bypass（allow_body_backfill
+        # =True 且 raw 无 [行动] 行）放行：_strip_cot_marks 剥净内部标记后
+        # 非空即整段升为正文；剥不干净返回空串 → 走下方诚实兜底链，绝不
+        # 让带标记原文/内部推理漏到界面。工具轮/封口路径默认 False——被拒
+        # 意图不得借回补当正文漏出（T5 封口契约，回归锁
+        # test_cot_with_whitelist_rejected_tool_still_sealed）。
         promoted = ""
-        if not _is_placeholder_thinking(thinking_text):
-            candidate = _THINK_MARKER_PREFIX_RE.sub("", thinking_text)
-            if candidate.strip() and not _BARE_COT_MARK_RE.search(candidate):
+        if allow_body_backfill and not _is_placeholder_thinking(thinking_text):
+            candidate = _strip_cot_marks(
+                _THINK_MARKER_PREFIX_RE.sub("", thinking_text))
+            if candidate.strip():
                 promoted = candidate
         if promoted:
             body_text = promoted
@@ -1397,6 +1410,25 @@ _BARE_ACTION_RE = re.compile(r'\s*[\[【]行动[\]】](?:[ \t]*\{[^\n]*)?')
 _BARE_COT_MARK_RE = re.compile(r'[\[【](?:思考|计划|行动)[\]】]')
 
 
+def _strip_cot_marks(text):
+    """剥除内部思考标记、只留纯人话（甲方案 2026-11-29 老板拍板硬要求）。
+
+    三层：①[行动] 行连同其单行 JSON 载荷一并剥（_BARE_ACTION_RE，必须在
+    行首剥之前——否则行首剥吃掉标记后 JSON 裸奔）；②逐行行首「思考/计划/
+    行动」标记词（含全角【】变体与跟随冒号/空格）；③段内残留裸标记字面。
+    剥完若仍命中 _BARE_COT_MARK_RE（残缺/未知变体）→ 返回空串交回诚实
+    兜底链：宁可少说，绝不把带标记原文漏到界面。纯函数，可直接单测。
+    """
+    s = str(text or "")
+    s = _BARE_ACTION_RE.sub("", s)
+    s = re.sub(r'(?m)^[ \t]*[\[【](?:思考|计划|行动)[\]】][：: \t]*', '', s)
+    s = _BARE_COT_MARK_RE.sub("", s)
+    s = s.strip()
+    if _BARE_COT_MARK_RE.search(s):
+        return ""
+    return s
+
+
 def _strip_bare_cot(raw_reply):
     """剥离裸 [思考]/[计划] 段与 [行动] 行（含行内 JSON 载荷），返回剩余正文。
 
@@ -1527,7 +1559,12 @@ def _seal_bare_cot(raw_reply):
         # 历史口径剥空占位：占位符由 _wrap_think 清洗剥除（真实回复回补回
         # 正文，或以"操作已完成。"兜底），绝不出现在最终产出
         body = BARE_COT_BODY_PLACEHOLDER
-    return _wrap_think(thinking, translate_emoji(body))
+    # 甲方案（2026-11-29 老板拍板）：本 bypass 只服务纯聊天轮——raw 带
+    # [行动] 行即该轮涉工具调用（含被拒/白名单外），回补会把被拒意图当
+    # 正文漏出 → 不放行；纯聊天（关心话全在 think 的形态）才放行回填。
+    return _wrap_think(thinking, translate_emoji(body),
+                       allow_body_backfill=not bool(
+                           _BARE_ACTION_RE.search(raw_reply)))
 
 
 def _seal_tool_summary(thinking, final_reply):
@@ -2254,6 +2291,14 @@ def _hindsight_recall(query, limit=3):
 
         ranked = _semantic_rerank_texts([r for r in items if _above(r)], None)
         dedup = _fact_dedupe(ranked)[:limit]
+        # 遗忘权墓碑（2026-11-28 老板批 MVP）：Hindsight 侧原文无法安全单删
+        # （DELETE 接口会清空整库），主人「忘掉」的条目改在召回注入前按
+        # 不再召回名单过滤。异常旁路，绝不拖垮召回。
+        try:
+            from agent_state.memory_forget import filter_tombstoned
+            dedup = filter_tombstoned(dedup)
+        except Exception:
+            pass
         # 批186/C3：id 在 recall 返回体里本来就有（= memory_units.id），链路上
         # 曾被降级成纯 text。这里建 {text: id} 本地映射反查（纯 dict，零网络）；
         # 反查不到给 None，绝不编 id。_semantic_rerank_texts/_fact_dedupe 不动。
@@ -2580,7 +2625,7 @@ def _inject_emotional_memory_block(messages):
         manager = _get_state_manager()
         if manager is None:
             return messages
-        rows = manager.get_emotional_memories(days=7, min_impact=0.4, limit=2)
+        rows = manager.get_emotional_memories(days=30, min_impact=0.4, limit=2)
         if not rows:
             return messages
         lines = []
@@ -2705,20 +2750,24 @@ def _remember_user_facts(message):
 
     SQLite 损坏 / 读写异常一律静默跳过（不抛出、不崩溃、不阻断对话）；
     状态外置层模块缺席同样静默跳过。
+    返回 True=本轮已按关键词规则落库（哇塞第一枪：闲聊沉淀钩子据此让位，
+    防同一事实被「精确句+整句」双写）。
     """
     sentence = _extract_memory_sentence(message)
     if not sentence:
-        return
+        return False
     manager = _get_state_manager()
     if manager is None:
-        return
+        return False
     category = _memory_category_of(sentence)
     try:
         tag, impact = _memory_emotion_meta(sentence)
         manager.save_memory(category, sentence, emotion_tag=tag,
                             emotional_impact=impact)
+        return True
     except Exception as e:
         print(f"⚠️ 长期记忆保存失败（已静默跳过）: {e}")
+        return False
 
 
 def _memory_fence_active(messages):
@@ -3228,6 +3277,89 @@ def _build_messages(message, history, user_id=None):
     return messages
 
 
+# ==================== 哇塞第一枪（2026-11-28 老板批复·场景一主环） ====================
+# 日常闲聊自动沉淀：主人关于自己的事实/偏好/情绪/事件句自动落长期记忆
+# （生产库此前仅 1 条的空库问题）。纯规则零模型调用（内存与夜间红线）。
+_SINK_LOCK = threading.Lock()
+_SINK_DAILY = {"date": "", "n": 0}     # 进程内每日配额计数（≤30，重启清零）
+_SINK_SEEN = {}                        # 正文 -> 最近落库 datetime（24h 去重，尽力而为）
+_SINK_FIRST_PERSON = ("我", "我们", "咱")
+_SINK_KEEP_WORDS = ("喜欢", "讨厌", "习惯", "一般", "总是", "每次", "最近",
+                    "今天", "明天", "下周", "疼", "累", "难受", "开心",
+                    "不爽", "想", "计划")
+_SINK_PREFER_WORDS = ("喜欢", "讨厌", "习惯", "一般", "总是", "每次")
+_SINK_EVENT_WORDS = ("疼", "累", "难受", "开心", "不爽", "计划")
+_SINK_DROP_STARTS = ("打开", "关", "查", "搜", "发", "帮我", "给我")
+_SINK_SMALLTALK = ("在吗", "吃了吗", "晚安")
+_SINK_SECRET_HINTS = ("sk-", "token", "密码", "身份证", "银行卡")
+_SINK_DAILY_CAP = 30
+_SINK_MIN_LEN, _SINK_MAX_LEN = 8, 120
+
+
+def _sink_filter_pass(text):
+    """沉淀过滤器（纯函数可单测；负向实验对象——被短路成 return True 必红）。
+    只收：第一人称主语（我/我们/咱）+ 命中词表；丢弃：问句/指令句/寒暄/
+    含密钥特征/长度不在 8~120。"""
+    t = str(text or "").strip()
+    if not (_SINK_MIN_LEN <= len(t) <= _SINK_MAX_LEN):
+        return False
+    if t.endswith("？") or t.endswith("?"):
+        return False   # 问句
+    if t.startswith(_SINK_DROP_STARTS):
+        return False   # 指令句
+    if any(w in t for w in _SINK_SMALLTALK):
+        return False   # 纯寒暄
+    if any(h in t.lower() for h in _SINK_SECRET_HINTS):
+        return False   # 含密钥特征（隐私红线）
+    if not any(p in t for p in _SINK_FIRST_PERSON):
+        return False   # 非第一人称主语
+    return any(w in t for w in _SINK_KEEP_WORDS)
+
+
+def _sink_classify(text):
+    """沉淀分类：偏好→preference / 事件→event / 其余→user。"""
+    if any(w in text for w in _SINK_PREFER_WORDS):
+        return "preference"
+    if any(w in text for w in _SINK_EVENT_WORDS):
+        return "event"
+    return "user"
+
+
+def _maybe_sink_memory(user_message):
+    """闲聊自动沉淀钩子（哇塞第一枪，2026-11-28 老板批复）：过滤→去重→
+    限额→情绪打标→落库。纯规则零模型调用；任何异常静默旁路（绝不影响
+    本轮对话）。返回 True=本轮有落库。"""
+    try:
+        t = str(user_message or "").strip()
+        if not _sink_filter_pass(t):
+            return False
+        now = datetime.now()
+        with _SINK_LOCK:
+            today = now.strftime("%Y-%m-%d")
+            if _SINK_DAILY["date"] != today:
+                _SINK_DAILY["date"], _SINK_DAILY["n"] = today, 0
+            if _SINK_DAILY["n"] >= _SINK_DAILY_CAP:
+                return False   # 每日 ≤30
+            if _SINK_SEEN.get(t) and \
+                    (now - _SINK_SEEN[t]).total_seconds() < 86400:
+                return False   # 同一正文 24h 不重
+            manager = _get_state_manager()
+            if manager is None:
+                return False
+            tag, impact = _memory_emotion_meta(t)
+            manager.save_memory(_sink_classify(t), t,
+                                emotion_tag=tag, emotional_impact=impact)
+            _SINK_DAILY["n"] += 1
+            _SINK_SEEN[t] = now
+            stale = [k for k, v in _SINK_SEEN.items()
+                     if (now - v).total_seconds() > 86400]
+            for k in stale:
+                _SINK_SEEN.pop(k, None)
+            return True
+    except Exception:
+        return False   # 沉淀是附赠品，绝不影响主链
+
+
 def smart_ask(message, history=None, session_key="default", user_id=None):
     """双脑决策入口（#282 turn 级计时包装）：主体 _smart_ask_impl。"""
     if turn_trace is not None:
@@ -3248,9 +3380,27 @@ def _smart_ask_impl(message, history=None, session_key="default",
     message = "" if message is None else str(message)
     _reviewer_touch(session_key, message)   # 🛡️ 影子审查：会话账本刷新
 
+    # 🔢 用户轮次计数（2026-11-28 关机专线秘书打回②）：每条真实用户消息
+    # +1，关机专线用它挡「模型同轮自证」——确认码必须隔一条主人新消息。
+    # 本函数是全通道问答唯一入口（QQ/控制台/手机都汇到这里），一处处生效。
+    try:
+        import tools as _turn_tools
+        _turn_tools.note_user_turn()
+    except Exception:
+        pass
+
     # 🧠 长期记忆关键词提取（§10 #3）：命中"我喜欢/请记住…"等规则先落库，
     # SQLite 异常静默跳过，绝不影响本轮对话
-    _remember_user_facts(message)
+    facts_saved = _remember_user_facts(message)
+
+    # 哇塞第一枪（2026-11-28 老板批复·场景一主环）：日常闲聊自动沉淀——
+    # 拿到用户消息即判（沉淀对象=用户原话）；规则提取已落库时让位（防
+    # 同一事实双写）。纯规则零模型调用，异常静默旁路（绝不影响本轮对话）。
+    try:
+        if not facts_saved:
+            _maybe_sink_memory(message)
+    except Exception:
+        pass
 
     # 🧡 mood 状态机（#271① M1）：交互事件→PAD 情绪参数更新——悄悄记账
     # 不改说话；开关关闭/模块缺席/任何异常一律静默旁路（mood 模块整体

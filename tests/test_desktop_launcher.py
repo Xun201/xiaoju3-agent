@@ -835,6 +835,21 @@ class SingleInstanceGateTests(unittest.TestCase):
     不开第二窗不重复拉后端；白屏缓解 env（WEBVIEW2_ADDITIONAL_BROWSER_
     ARGUMENTS）在模块导入期生效。"""
 
+    def test_title_match_excludes_lookalike_windows(self):
+        """2026-11-29 撞名实锤收紧：完整标题前缀匹配，裸品牌前缀零容忍。
+        群聊窗口「小橘3号制作 — DeepSeek Harness」曾被旧裸前缀误收为
+        「已有实例」，第二启动静默退出（同窗在场重建时不再复发）。"""
+        self.assertTrue(launcher._title_matches_instance("小橘3号 · 控制台"))
+        self.assertTrue(launcher._title_matches_instance(
+            "小橘3号 · 控制台 - 附加后缀"))   # 前缀语义保留（未来状态变体）
+        self.assertFalse(launcher._title_matches_instance(
+            "小橘3号制作 — DeepSeek Harness"), "撞名群聊窗口零容忍")
+        self.assertFalse(launcher._title_matches_instance("小橘3号"))
+        self.assertFalse(launcher._title_matches_instance(
+            "小橘3号制作"), "裸品牌前缀（旧病灶形态）不许匹配")
+        self.assertFalse(launcher._title_matches_instance(""))
+        self.assertFalse(launcher._title_matches_instance(None))
+
     def test_env_browser_args_setdefault(self):
         """白屏快改锚：desktop_launcher 导入期即设 WebView2 附加参数
         （禁最小化挂起/后台化——恢复窗口无整页白闪），setdefault 允许 env 覆盖。"""
@@ -1090,3 +1105,214 @@ class SaveUiPrefRetryTests(unittest.TestCase):
                         launcher._save_ui_pref({"a": 1}, path=p)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+class _FakeFn:
+    """可被赋 restype/argtypes 的假导出函数（ctypes 设定属性不报错）。"""
+
+    def __init__(self, fn):
+        self._fn = fn
+
+    def __call__(self, *args, **kwargs):
+        return self._fn(*args, **kwargs)
+
+
+class _FakeDll:
+    def __init__(self, **fns):
+        for name, fn in fns.items():
+            setattr(self, name, _FakeFn(fn))
+
+
+class _FakeWindll:
+    def __init__(self, user32, kernel32):
+        self.user32 = user32
+        self.kernel32 = kernel32
+
+
+class ClipboardBridgeTests(unittest.TestCase):
+    """2026-11-29 两次真机闪退回归锚（tcl9tk90.dll 0xc0000005）。
+
+    read_clipboard/write_clipboard 曾在右键菜单里临时 import tkinter
+    并建 Tk() 实例读剪贴板——Tk9 窗口库与桌面进程冲突，老板真机粘贴即
+    崩（10:28:01 / 10:51:59 两次 WER 同签名）。现已改 ctypes
+    user32/kernel32 直调 CF_UNICODETEXT。两支锚：
+    ① 源码形态（ast 语句级，不咬 docstring 文本）：两函数体内绝不允许
+      再出现 tkinter 的 import 或 Tk() 调用；
+    ② 行为（假 windll，绝不碰真剪贴板）：读五向 + 写三向。
+    """
+
+    def _bridge(self):
+        return launcher.QuitBridge.__new__(launcher.QuitBridge)
+
+    # ---- ① 源码形态锚 ----
+
+    def test_no_tkinter_in_clipboard_function_bodies(self):
+        import ast
+
+        src_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "desktop_launcher.py")
+        tree = ast.parse(io.open(src_path, encoding="utf-8").read())
+        found = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name in ("read_clipboard", "write_clipboard"):
+                found[node.name] = node
+        self.assertIn("read_clipboard", found)
+        self.assertIn("write_clipboard", found)
+        for name, fn in found.items():
+            for sub in ast.walk(fn):
+                if isinstance(sub, ast.Import):
+                    for alias in sub.names:
+                        self.assertFalse(
+                            alias.name.split(".")[0] == "tkinter",
+                            f"{name} 函数体内 import tkinter 复活: {alias.name}")
+                if isinstance(sub, ast.ImportFrom):
+                    self.assertNotEqual(
+                        (sub.module or "").split(".")[0], "tkinter",
+                        f"{name} 函数体内 from tkinter 复活")
+                if isinstance(sub, ast.Call):
+                    func = sub.func
+                    callee = ""
+                    if isinstance(func, ast.Name):
+                        callee = func.id
+                    elif isinstance(func, ast.Attribute):
+                        callee = func.attr
+                    self.assertNotEqual(
+                        callee, "Tk",
+                        f"{name} 函数体内 Tk() 调用复活")
+
+    # ---- ② 行为锚：读 ----
+
+    def _env(self, user32_fns=None, kernel32_fns=None):
+        """假 windll 全量铺默认导出——生产代码开头会无条件给全部函数设
+        restype/argtypes，缺一个就在准备阶段 AttributeError；用例只覆写
+        自己关心的行为。"""
+        import ctypes
+
+        user32 = {
+            "OpenClipboard": lambda hwnd: True,
+            "IsClipboardFormatAvailable": lambda fmt: True,
+            "GetClipboardData": lambda fmt: 0,
+            "CloseClipboard": lambda: True,
+            "EmptyClipboard": lambda: True,
+            "SetClipboardData": lambda fmt, h: 0,
+        }
+        user32.update(user32_fns or {})
+        kernel32 = {
+            "GlobalAlloc": lambda flags, size: 0,
+            "GlobalLock": lambda h: 0,
+            "GlobalSize": lambda h: 0,
+            "GlobalUnlock": lambda h: 1,
+            "GlobalFree": lambda h: 0,
+        }
+        kernel32.update(kernel32_fns or {})
+        fake = _FakeWindll(_FakeDll(**user32), _FakeDll(**kernel32))
+        return patch("ctypes.windll", fake)
+
+    def test_read_success_returns_exact_text(self):
+        import ctypes
+
+        payload = "粘贴测试 · 中文abc"
+        buf = ctypes.create_unicode_buffer(payload)   # 含结尾 \0
+        addr = ctypes.addressof(buf)
+        closed = {"n": 0}
+        env = self._env(
+            {"OpenClipboard": lambda hwnd: True,
+             "IsClipboardFormatAvailable": lambda fmt: True,
+             "GetClipboardData": lambda fmt: 0xDEAD,
+             "CloseClipboard": lambda: closed.__setitem__(
+                 "n", closed["n"] + 1) or True},
+            {"GlobalLock": lambda h: addr,
+             "GlobalSize": lambda h: (len(payload) + 1) * 2,
+             "GlobalUnlock": lambda h: 1})
+        with patch("time.sleep"), env:
+            self.assertEqual(self._bridge().read_clipboard(), payload)
+        self.assertEqual(closed["n"], 1, "读后必须 CloseClipboard")
+
+    def test_read_open_rejected_returns_empty(self):
+        env = self._env(
+            {"OpenClipboard": lambda hwnd: False},
+            {})
+        with patch("time.sleep"), env:
+            self.assertEqual(self._bridge().read_clipboard(), "")
+
+    def test_read_format_missing_returns_empty(self):
+        env = self._env(
+            {"OpenClipboard": lambda hwnd: True,
+             "IsClipboardFormatAvailable": lambda fmt: False,
+             "CloseClipboard": lambda: True},
+            {})
+        with patch("time.sleep"), env:
+            self.assertEqual(self._bridge().read_clipboard(), "")
+
+    def test_read_null_handle_returns_empty(self):
+        env = self._env(
+            {"OpenClipboard": lambda hwnd: True,
+             "IsClipboardFormatAvailable": lambda fmt: True,
+             "GetClipboardData": lambda fmt: 0,
+             "CloseClipboard": lambda: True},
+            {})
+        with patch("time.sleep"), env:
+            self.assertEqual(self._bridge().read_clipboard(), "")
+
+    def test_read_lock_failure_returns_empty(self):
+        env = self._env(
+            {"OpenClipboard": lambda hwnd: True,
+             "IsClipboardFormatAvailable": lambda fmt: True,
+             "GetClipboardData": lambda fmt: 0xDEAD,
+             "CloseClipboard": lambda: True},
+            {"GlobalLock": lambda h: 0})
+        with patch("time.sleep"), env:
+            self.assertEqual(self._bridge().read_clipboard(), "")
+
+    # ---- ② 行为锚：写 ----
+
+    def test_write_success_sets_text_and_keeps_handle(self):
+        import ctypes
+
+        payload = "复制兜底文本"
+        buf = ctypes.create_unicode_buffer(len(payload) + 1)
+        addr = ctypes.addressof(buf)
+        freed = {"n": 0}
+        env = self._env(
+            {"OpenClipboard": lambda hwnd: True,
+             "EmptyClipboard": lambda: True,
+             "SetClipboardData": lambda fmt, h: 0xBEEF,
+             "CloseClipboard": lambda: True},
+            {"GlobalAlloc": lambda flags, size: 0xCAFE,
+             "GlobalLock": lambda h: addr,
+             "GlobalUnlock": lambda h: 1,
+             "GlobalFree": lambda h: freed.__setitem__(
+                 "n", freed["n"] + 1) or 0})
+        with env:
+            self.assertTrue(self._bridge().write_clipboard(payload))
+        self.assertEqual(freed["n"], 0,
+                         "SetClipboardData 成功后句柄归系统，禁止 GlobalFree")
+        self.assertEqual(ctypes.wstring_at(addr, len(payload)), payload,
+                         "宽字符未真正落入 GlobalLock 内存")
+
+    def test_write_set_failure_frees_handle(self):
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(8)
+        addr = ctypes.addressof(buf)
+        freed = {"n": 0}
+        env = self._env(
+            {"OpenClipboard": lambda hwnd: True,
+             "EmptyClipboard": lambda: True,
+             "SetClipboardData": lambda fmt, h: 0,
+             "CloseClipboard": lambda: True},
+            {"GlobalAlloc": lambda flags, size: 0xCAFE,
+             "GlobalLock": lambda h: addr,
+             "GlobalUnlock": lambda h: 1,
+             "GlobalFree": lambda h: freed.__setitem__(
+                 "n", freed["n"] + 1) or 0})
+        with env:
+            self.assertFalse(self._bridge().write_clipboard("x"))
+        self.assertEqual(freed["n"], 1, "SetClipboardData 失败必须自还句柄")
+
+    def test_write_open_rejected_returns_false(self):
+        env = self._env({"OpenClipboard": lambda hwnd: False}, {})
+        with env:
+            self.assertFalse(self._bridge().write_clipboard("x"))

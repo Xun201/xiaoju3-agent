@@ -218,6 +218,11 @@ _DENY_LV4_MFA = ("❌ 安全拒绝：该操作需 Lv.4 双因子认证（动态�
                  "全部通过，当前认证未通过。")
 _DENY_LV4_ADB = ("❌ 安全拒绝：当前权限不足，ADB 手机接管全套需要 "
                  "Lv.4（主人级）权限。请先 /lv4_auth confirm <动态密码> 授权。")
+# 遗忘权专属 Lv.3 拒绝文案（2026-11-28 秘书令）：老板打「忘掉 X」被拒时必须
+# 看见人话升级指引；单工具定制出口在 execute_tool 等级门（forget_memory 分支），
+# 全局 _DENY_LV4_ADB 一字不动——其它 Lv.4 工具不受影响。
+_FORGET_DENY_LV3 = ("🔒 删记忆要主人权限（Lv.4），你是 Lv.3。"
+                    "先把身份升到 Lv.4 再删，删完会自动落回 Lv.3。")
 _DENY_LV4_SYSTEM = ("❌ 安全拒绝：当前权限不足，装卸系统组件需要 "
                     "Lv.4（主人级）权限。请先 /lv4_auth confirm <动态密码> 授权。")
 
@@ -228,6 +233,188 @@ _DENY_LV4_SYSTEM = ("❌ 安全拒绝：当前权限不足，装卸系统组件�
 # 视觉未配置短路文案（用户指令 2026-09-30）：VISION_MODEL / VISION_KEY 任一
 # 未配置（None 或空串按 falsy/truthy 判定）时，ui_tap_element 回退前直接
 # 返回此文案，绝不调用 vision_tap_element（ADB 截图与网络请求全部避免）。
+# ---- 🛬 关机专线（2026-11-28 老板批复二）：双步确认，与全局 HITL 解耦 ----
+# 老板红线：全局 HITL 绝不许升 Lv.4；关机做专用工具 + 单独校验「双步确认」，
+# 不管它是不是高危操作。故本工具不进 risk_class=high 全局请示卡路径，
+# 等级门只用 Lv.3（生产主人即 Lv.3），两步确认在本工具内闭环：
+#   第 1 步（不带 confirm_token）：只签待确认标记（2026-11-29 老板拍板
+#     去码：码由工具生成又塞回用户手里无验证价值；真防呆=下面三闸），
+#     60 秒过期、只能用一次、新发起覆盖旧发起，此时绝不真关；
+#   第 2 步（带 confirm_token=「确认关机」）：校验待确认/未过期/未用过 →
+#     shutdown /s /t 10（留 10 秒反悔窗口，命令行 shutdown /a 可撤销）。
+# 秘书 2026-11-28 审查打回补两道闸（都是安全洞，不是风格）：
+#   A. 挂机保护（最高红线）：第 1 步先探雷电模拟器进程（dnplayer.exe /
+#      Ld9BoxHeadless.exe），在跑就明说「挂着明日方舟，关机=中断挂机」，
+#      第 2 步确认词必须带「中断挂机」，没带就拒；
+#   B. 防模型同轮自证：确认码只对「隔了一条主人新消息」的确认生效——
+#      用户轮次计数器 _user_turn_seq 由 brain.smart_ask 入口每条真实用户
+#      消息 +1（全通道唯一入口），签发时记 issued_turn，确认时必须
+#      _user_turn_seq > issued_turn，同轮复用一律拒绝（负向实验锚死）。
+# 每一步都写审计事件（agent_state/agent_events.jsonl，category=system，
+# target=shutdown_pc）；校验失败一律拒绝并留审计，绝不放行。
+_SHUTDOWN_TTL_S = 60
+_shutdown_pending = {"token": None, "expires": None,
+                     "issued_turn": 0, "emu_running": False}
+_user_turn_seq = 0                # 用户轮次计数（note_user_turn 累加）
+_LDN_EMU_PROCS = ("dnplayer.exe", "ld9boxheadless.exe")   # 雷电挂机进程
+
+
+def note_user_turn():
+    """用户轮次计数 +1（每条真实用户消息一次）。由 brain.smart_ask 入口
+    调用（全通道问答唯一入口）——关机专线「必须隔主人新消息」闸的依据。"""
+    global _user_turn_seq
+    _user_turn_seq += 1
+
+
+def _ldn_emu_running():
+    """雷电模拟器进程探测（tasklist 全表一次，大小写不敏感）；探测失败
+    按「没在跑」处理——探测挂了不挡主人的关机权，但第 1 步提醒随之缺失。"""
+    try:
+        r = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
+                           capture_output=True, text=True, timeout=8)
+        names = (r.stdout or "").lower()
+        return any(p in names for p in _LDN_EMU_PROCS)
+    except Exception:
+        return False
+
+
+def _shutdown_audit(result, details):
+    """关机专线审计（agent_events.jsonl，口径同 hitl_token._log_event；
+    失败静默零抛出——审计绝不影响主链）。"""
+    try:
+        entry = {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                 "level": "WARN", "category": "system",
+                 "action": "shutdown_pc", "target": "shutdown_pc",
+                 "result": result, "details": details}
+        os.makedirs(AGENT_STATE_DIR, exist_ok=True)
+        with open(os.path.join(AGENT_STATE_DIR, "agent_events.jsonl"),
+                  "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _shutdown_pc_now():
+    """真实关机执行体（测试 patch 位）：Windows 原生 shutdown /s /t 10。"""
+    try:
+        return subprocess.call(["shutdown", "/s", "/t", "10"]) == 0
+    except Exception:
+        return False
+
+
+def tool_shutdown_pc(args, permission_manager=None, credentials=None, ctx=None):
+    """关机专线 handler（域包协议签名，tool_registry.TOOL_MANIFEST 登记）。
+    双步确认 + 挂机保护 + 防同轮自证，实现与红线口径见上方注释块；
+    任何校验失败都拒绝并留审计。"""
+    from datetime import datetime as _dt, timedelta as _td
+    now = _dt.now()
+    token_in = str((args or {}).get("confirm_token") or "").strip()
+    if token_in:
+        # ---- 第 2 步：确认（先验后关；同码第二次必拒——用后即焚）----
+        tok = _shutdown_pending.get("token")
+        if not tok or tok not in token_in:
+            _shutdown_audit("reject", "无待确认关机（未发起或已用过）")
+            return ("❌ 现在没有待确认的关机。请先发「关机」发起，"
+                    "再回「确认关机」。")
+        if _user_turn_seq <= int(_shutdown_pending.get("issued_turn") or 0):
+            # 防模型同轮自证：码没隔过主人的新消息，一票拒（秘书 2026-11-28 打回②）
+            _shutdown_audit("reject", "同轮自证：确认未隔主人新消息")
+            return ("❌ 确认必须来自主人的新一条消息。请主人直接回复"
+                    "「确认关机」，模型不得代为确认。")
+        exp = _shutdown_pending.get("expires")
+        if exp is None or now > exp:
+            _shutdown_pending["token"] = None
+            _shutdown_pending["expires"] = None
+            _shutdown_audit("reject", "确认已过期（60 秒时效）")
+            return "❌ 确认已过期（60 秒时效）。请重新发起关机。"
+        if _shutdown_pending.get("emu_running") and "中断挂机" not in token_in:
+            # 挂机保护：主人确认词必须亲口带上「中断挂机」（秘书打回①）
+            _shutdown_audit("reject", "挂机保护：确认词缺「中断挂机」")
+            return ("❌ 检测到明日方舟挂机中：关机=中断挂机。确认必须带上"
+                    "「中断挂机」四个字（例如「确认关机 中断挂机」）。")
+        _shutdown_pending["token"] = None       # 用后即焚：同码第二次必拒
+        _shutdown_pending["expires"] = None
+        _shutdown_pending["issued_turn"] = 0
+        _shutdown_audit("confirm_accepted",
+                        "双步确认通过（主人新消息+挂机词校验），下达关机指令")
+        ok = _shutdown_pc_now()
+        _shutdown_audit("executed" if ok else "execute_failed",
+                        "shutdown /s /t 10 已下达" if ok
+                        else "shutdown 指令返回失败")
+        if ok:
+            return ("🛬 关机指令已下达（10 秒后关机；这 10 秒内在命令行"
+                    "执行 shutdown /a 可反悔）。")
+        return "❌ 关机指令下发失败（系统返回非零），机器未被关闭。"
+    # ---- 第 1 步：发起（绝不真关）----
+    emu = _ldn_emu_running()
+    _shutdown_pending["token"] = "确认关机"   # 待确认标记（去码：真防呆=
+    #   轮次闸隔主人新消息 + 挂机词 + 60 秒时效 + 用后即焚，码本身无价值）
+    _shutdown_pending["expires"] = now + _td(seconds=_SHUTDOWN_TTL_S)
+    _shutdown_pending["issued_turn"] = _user_turn_seq
+    _shutdown_pending["emu_running"] = emu
+    _shutdown_audit("initiated",
+                    "进入待确认（60 秒有效；未执行关机；雷电挂机=%s）"
+                    % ("在跑" if emu else "未检出"))
+    if emu:
+        return ("⚠️ 要关电脑。注意：检测到雷电模拟器在跑——你现在挂着"
+                "明日方舟，关机等于中断挂机。确认请在**新一条消息**里回复"
+                "「确认关机 中断挂机」（60 秒内有效，过期请重新发起）。"
+                "未确认绝不会关机。")
+    return ("⚠️ 要关电脑。确认请在**新一条消息**里回复「确认关机」"
+            "（60 秒内有效，过期请重新发起）。未确认绝不会关机；确认后"
+            "会留 10 秒反悔窗（命令行 shutdown /a 可撤销）。")
+
+
+def tool_forget_memory(args, permission_manager=None, credentials=None, ctx=None):
+    """遗忘权唯一入口（2026-11-28 老板批 MVP；Lv.4 主人级 + 双步确认——
+    permission.py「读私有记忆」即 Lv.4，删比读更重；Lv.3 家里人一律拒，
+    生产默认 Lv.3，主人临时升 Lv.4（TOTP 一次）删完自动落回）。
+    三步 tool 协议：
+      action=search  keyword → 只读候选清单（≤10 条、摘要前 30 字）；
+      action=arm     memory_id → 复述全文，等主人新消息回「确认删除」
+                     （60 秒/一次性/隔主人新消息，复用 _user_turn_seq
+                     轮次闸防模型自证）；
+      action=confirm confirm_token「确认删除」（memory_id 可省，自动取
+                     待确认槽）→ 冷备 → SQL 单条删 → 墓碑 + 审计。
+    红线与六步铁律见 agent_state/memory_forget.py 模块头；绝不调
+    Hindsight 删除接口（会清空整库），Hindsight 侧只标记不再召回。"""
+    try:
+        from agent_state import memory_forget as _mf
+    except Exception as e:
+        return "❌ 遗忘权模块不可用: %s" % e
+    a = args or {}
+    action = str(a.get("action") or "search").strip().lower()
+    if action == "search":
+        kw = str(a.get("keyword") or "").strip()
+        if not kw:
+            return "❌ 要给关键词，例如：忘掉「香菜」。查到候选后再选号删除。"
+        cands = _mf.search_candidates(kw)
+        if not cands:
+            return "没找到含「%s」的记忆，可能是关键词不对。没找到就不删，不瞎删。" % kw
+        lines = ["找到 %d 条候选。一次只能删一条，回复「删 <编号>」选择：" % len(cands)]
+        for c in cands:
+            lines.append("%s. [%s] %s（%s）"
+                         % (c["id"], c["category"] or "未分类",
+                            c["summary"], c["timestamp"]))
+        return "\n".join(lines)
+    if action == "arm":
+        try:
+            mid = int(a.get("memory_id") or 0)
+        except (TypeError, ValueError):
+            return "❌ 编号要是数字。先用 search 查候选。"
+        ok, text = _mf.arm(mid, issued_turn=_user_turn_seq)
+        return text
+    if action == "confirm":
+        try:
+            mid = int(a.get("memory_id") or 0)
+        except (TypeError, ValueError):
+            return "❌ 编号要是数字。先用 search 查候选。"
+        ok, text = _mf.confirm_and_forget(mid, a.get("confirm_token"),
+                                          _user_turn_seq)
+        return text
+    return "❌ 未知 action（只支持 search / arm / confirm）"
+
+
 _DENY_VISION_UNCONFIGURED = "❌ 未配置视觉模型，无法执行点击"
 
 def _level_at_least(permission_manager, min_level, fallback_capability):
@@ -377,6 +564,22 @@ def _run_extract_job(url):
 
 
 
+def _ha_entity_is_dangerous(args):
+    """【乙方案】家电高危门豁免判定（老板 2026-11-29）：control_ha_device
+    仅普通实体（灯/插座等六类安全 domain）免确认卡，危险实体照卡。
+    复用 home_tools.is_dangerous_entity 单一事实源（不造第二套标准）；
+    entity_id 缺失/非字符串/分类器异常一律按危险处理（fail-closed）。"""
+    entity_id = (args or {}).get("entity_id")
+    if not isinstance(entity_id, str) or not entity_id.strip():
+        return True
+    try:
+        import home_tools
+        return bool(home_tools.is_dangerous_entity(entity_id))
+    except Exception as e:
+        print(f"⚠️ [ha_exempt] 危险实体分类失败，按危险处理: {e}")
+        return True
+
+
 def execute_tool(tool_name, args, permission_manager, credentials=None):
     """唯一工具入口（向后兼容扩展）：credentials=None 时按无凭据处理。
 
@@ -398,6 +601,25 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
     if tool_name in ACTION_TOOLS and emergency_fuse.tripped():
         return ("🚨 紧急熔断中：工具执行已被老板一键切断（只留本地对话）。"
                 "请老板在网页控制台点「解除熔断」后重试。")
+
+    # ---- 风险分级拍板门（第一期 P1-2；2026-11-28 老板令与等级解耦）----
+    # risk_class=high 的工具在无二次确认凭据（confirmed）时无条件挂起：
+    # 发协作台请示卡（HITL）+ 返回待拍板文案。门放一切等级门之前、与系统
+    # 等级无关（Lv.1 也照拦）——旧写法把触发条件绑死「Lv.4 或 system_manage
+    # 权限」，生产 Lv.3 两者皆不满足，write_file 等高危工具曾不弹卡直执
+    # （2026-11-28 秘书实抓的安全窟窿，老板令即日修复）。confirmed 放行后
+    # 仍要过下方等级门（确认≠提权）；缺省 low 工具零感知（旁路设计）。
+    if tool_name in _HIGH_RISK_TOOLS and \
+            not credentials.get("confirmed"):
+        # 【乙方案】（老板 2026-11-29 拍板）：家电普通实体免确认——复用
+        # home_tools.is_dangerous_entity 单一事实源，危险实体（锁/燃气/
+        # 自定义清单）与无法安全分类的形态仍挂卡。免确认不提权：
+        # Lv.1/Lv.2 仍被下方等级门拒绝。
+        if tool_name == "control_ha_device" and \
+                not _ha_entity_is_dangerous(args):
+            pass   # 免卡直入下方等级门
+        else:
+            return _deny_high_risk(tool_name, args)
 
     # （memory_context / user_message 的解析已随 write_file 迁 file_tools
     #  域包——域包 handler 经 ctx 收到完整 credentials 自行解析，P0）
@@ -421,24 +643,21 @@ def execute_tool(tool_name, args, permission_manager, credentials=None):
                 not _level_at_least(permission_manager, 3, "write_file"):
             return _DENY_LV3
 
+        # 遗忘权专属 Lv.3 拒绝（2026-11-28 秘书令：人话升级指引，单工具
+        # 定制出口，先于通用 Lv.4 门；全局通用文案不动）
+        if tool_name == "forget_memory" and \
+                not _level_at_least(permission_manager, 4, "read_private_memory"):
+            return _FORGET_DENY_LV3
+
         # Lv.4 主人级工具门禁（2026-10-02 权限重构：ADB 全套升 Lv4；
         # send_image 为能力声明——其实际门禁在 main.py /send_image 指令）
         if tool_name in _LV4_TOOLS and \
                 not _level_at_least(permission_manager, 4, "adb_full"):
             return _DENY_LV4_ADB
 
-        # ---- 风险分级拍板门（第一期 P1-2，2026-11-04 老板令）----
-        # risk_class=high 的工具在无二次确认凭据（confirmed）时挂起：
-        # 发协作台请示卡（HITL）+ 返回待拍板文案。缺省 low 工具零感知
-        # （旁路设计，调研报告口径）；auto-resume 操作票留 P3 备查。
-        # 等级门优先（fail-closed 顺序）：连等级门都不过的用户先收
-        # ❌ 权限拒绝，不该收到拍板卡——system_manage 的等级门在分支
-        # 内（has_permission），故此处对 Lv.4 等效口径再探一次。
-        if tool_name in _HIGH_RISK_TOOLS and \
-                not credentials.get("confirmed") and \
-                (_level_at_least(permission_manager, 4, "adb_full") or
-                 permission_manager.has_permission("system_manage")):
-            return _deny_high_risk(tool_name, args)
+        # （风险分级拍板门已于 2026-11-28 老板令上移：现在位于紧急熔断
+        #   总闸之后、一切等级门之前——高危集 + 无 confirmed 即无条件
+        #   挂起，与系统等级无关；confirmed 放行后才轮到下方各等级门。）
 
         # === file 域三分支（list_files / read_file / write_file）已迁
         #     file_tools 域包（插件乐高化 P0 试点批，2026-11-05 老板拍板：

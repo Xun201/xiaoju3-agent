@@ -114,6 +114,18 @@ class PromptsTests(unittest.TestCase):
         self.assertIn("绝对不要反复重试同一被拒操作", self.content)
         self.assertIn("绝对不要伪造执行成功的结果", self.content)
 
+    def test_forget_memory_hard_rule(self):
+        # 2026-11-29 老板令（2.5.3.55）：遗忘权认知环节硬规则——生产实锚：
+        # 模型自称"没有删除能力"从不调工具。提示词必须教它先调 forget_memory，
+        # 权限由系统判定，被拒才如实转告。
+        self.assertIn("【遗忘权硬规则", self.content)
+        self.assertIn("必须立刻调用 forget_memory", self.content)
+        self.assertIn("绝对禁止回答\"没有权限/做不到/我没有这个能力\"",
+                      self.content)
+        self.assertIn("action=search", self.content)
+        self.assertIn("想忘掉关于什么的记忆", self.content)
+        self.assertIn("权限够不够格由系统判定", self.content)
+
     def test_workspace_path_injected(self):
         self.assertIn(WORKSPACE, self.content)
 

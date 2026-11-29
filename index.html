@@ -182,11 +182,13 @@
             border-right: 2px solid transparent;   /* 分界线本体（2026-10-29 终版：border 即边界，物理零偏移） */
             transition: border-color 0.15s ease;
         }
-        /* hover 拖拽热区/拖拽中：边框染点缀蓝（=分界线亮起）。
+        /* 拖拽热区/拖拽中：边框染点缀蓝（=分界线亮起）。
            2026-10-30 队长实锤"整个侧栏都能触发蓝线"根治：删 `.sidebar:hover`
            选择器——它让鼠标在侧栏任意位置都点亮右缘蓝线（热区越界真凶）。
-           现在只有鼠标落在 4px 热区（:has 反射）或拖拽中才亮。 */
-        .sidebar:has(+ #sidebar-resizer:hover),
+           2026-11-29 老板令防误触：hover 即亮改为 JS 延迟 300ms 激活
+           （console.js 加 .divider-hover 计时器）——平移路过 4px 热区不再
+           闪蓝线；拖拽中（.divider-dragging，pointerdown 即加）保持即时。 */
+        .sidebar.divider-hover,
         .sidebar.divider-dragging { border-right-color: #2563eb; }
         /* 内层滚动容器（2026-10-29 色块化重构）：全部侧栏内容与滚动都在这层，
            滚动条悬浮在面板内部右缘（right:12px 距分界线 12px+），4px 圆角
@@ -565,11 +567,15 @@
             font-size: 14px;
             line-height: 1.5;
             word-wrap: break-word;
+            /* 2026-11-29 老板令：消息里的换行必须真的换行（此前缺此属性，
+               所有 \n 被当空白折叠，正文/权限警告全挤成一坨） */
+            white-space: pre-wrap;
         }
         .message .bubble-content {
             max-width: 100%;
             min-width: 0;
             overflow-x: auto;   /* 超宽内容在气泡内滑动，绝不上抛页面 */
+            white-space: pre-wrap;   /* 同上：正文气泡保留换行 */
         }
         /* 气泡卡片化：轻阴影（令牌化） */
         .bot-message {
@@ -1383,7 +1389,16 @@
             display: flex; flex-direction: column; align-items: center; gap: 3px;
             font-size: 11px; color: var(--v0-n500);
         }
-        .v0-forecast .v0-fc-icon { filter: grayscale(1); opacity: 0.75; font-size: 14px; }
+        /* 气象图标修复（2026-11-28）：后端 emoji 退役为前端 SVG（console.js
+           WX_ICON_MAP），去掉 grayscale（彩色 emoji 被去色=灰方块根因）；
+           定宽高+line-height:0，SVG 不再溢出行框顶到温度数字。 */
+        .v0-forecast .v0-fc-icon {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 18px; height: 18px; line-height: 0; opacity: 0.75;
+        }
+        .v0-forecast .v0-fc-icon svg {
+            width: 16px; height: 16px; display: block;
+        }
         .v0-forecast .v0-fc-temp {
             font-variant-numeric: tabular-nums; color: var(--v0-n900);
         }
@@ -2050,6 +2065,22 @@ html body .todos-list .todo-text {
     word-break: normal;
     overflow-wrap: normal;
 }
+/* 2026-11-29 老板真机令③：主行展开态多行看全文；收起态省略号原样 */
+html body .todos-list .todo-text-expanded {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+html body .todos-list .todo-text-toggle {
+    flex: none;
+    cursor: pointer;
+    white-space: nowrap;
+    opacity: .75;
+    user-select: none;
+}
+html body .todos-list .todo-text-toggle:hover { opacity: 1; }
 html body .todos-list .todo-pills,
 html body .todos-list .todo-time {
     flex: none;

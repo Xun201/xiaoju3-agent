@@ -103,11 +103,18 @@ class F5StaticAnchors(unittest.TestCase):
         self.assertIn("if (__restored) return;", block)
 
     def test_restore_retries_bounded(self):
-        """滚动位置恢复有界重试（40×100ms）——防异步历史渲染竞态死循环。"""
+        # 【热更② 2026-11-29 老板真机令重锚】滚动位置恢复整段退役：
+        # 重放触发 scroll 事件把「跟随到底」开关打成 false——开软件不
+        # 滚到底、误弹新回复的真根因。F5 恢复只保留 草稿+标签页 两维；
+        # 旧 40×100ms 重放循环绝迹为红线（防回归钉）。
         block = _extract_section(
             self.src, "F5/Ctrl+R 刷新修复", "Vendored QR 库")
-        self.assertIn("tries >= 40", block)
-        self.assertIn("}, 100);", block)
+        self.assertNotIn("tries >= 40", block, "滚动重放循环必须绝迹")
+        self.assertNotIn(".scrollTop = state.scrollTop", block,
+                         "滚动位置重放行必须绝迹")
+        self.assertIn("2026-11-29", block)   # 退役说明在位
+        self.assertIn("state.draft", block)  # 草稿恢复两维仍在
+        self.assertIn("switchTab(state.tab)", block)
 
     def test_bridge_get_active_tab(self):
         """__xiaoju3Console.getActiveTab 桥在位（快照读当前标签页）。"""
@@ -222,7 +229,9 @@ console.log('__RESULT__' + JSON.stringify(results) + '__END__');
         self.assertTrue(r.get("hasTs"), msg="快照缺 ts 时效戳")
 
     def test_restore_reapplies_state(self):
-        """恢复链：有效快照 → 草稿回填 + 非 console 标签页 switchTab + 滚动重试回归。"""
+        """恢复链（热更② 2026-11-29 重锚）：有效快照 → 草稿回填 + 非
+        console 标签页 switchTab；滚动位置重放已退役——scrollTop 必须
+        保持初值，绝不被快照重放（老板令：开软件一律停最新一条）。"""
         r = _run_node(r'''
 const fs = require('fs');
 const path = require('path');
@@ -273,7 +282,8 @@ setTimeout(() => { console.log('__RESULT__' + JSON.stringify(results) + '__END__
                          msg="node 运行时异常: %s" % r.get("fatal"))
         self.assertEqual(r.get("draft"), "没发出去的话")
         self.assertEqual(r.get("switched"), "terminal")
-        self.assertEqual(r.get("scrollTop"), 300)
+        self.assertEqual(r.get("scrollTop"), 0,
+                         msg="热更②：scrollTop 不得被快照重放（退役红线）")
 
     def test_stale_snapshot_not_restored(self):
         """陈旧快照（>10s）：四维全不恢复（冷启动保护）。"""

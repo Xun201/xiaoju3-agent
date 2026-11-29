@@ -274,14 +274,27 @@ class ProvisioningUriTests(unittest.TestCase):
 
 
 class RootWarningTests(unittest.TestCase):
-    """root_warning：敏感操作清单 + 后果 + 二次确认 + 撤销途径。"""
+    """root_warning：敏感操作清单 + 后果 + 二次确认 + 撤销途径。
+
+    2026-11-29 老板令：警告是给主人看的，不许出现 acknowledge_risk(user_id)
+    这类内部函数名——操作指引一律写控制台命令（/lv4_auth confirm、
+    /lv4_revoke）。"""
 
     def test_warning_contains_required_elements(self):
         text = auth_lv4.root_warning(print_warning=False)
         for keyword in ("LV4", "Root", "写文件", "代码", "门锁", "燃气",
                         "ADB", "手机", "删除数据", "后果", "二次确认",
-                        "acknowledge_risk", "revoke_lv4"):
+                        "/lv4_auth confirm", "/lv4_revoke"):
             self.assertIn(keyword, text, f"警告文案缺少要素：{keyword}")
+
+    def test_warning_has_no_internal_function_names(self):
+        """文案锚（2026-11-29 老板令）：给主人看的文本禁止函数调用语法。"""
+        import re as _re
+        text = auth_lv4.root_warning(print_warning=False)
+        calls = _re.findall(r"[A-Za-z_]\w*\s*\(", text)
+        self.assertEqual(
+            calls, [],
+            f"警告文案混入内部函数调用语法：{calls}")
 
     def test_warning_prints_and_returns(self):
         buf = __import__("io").StringIO()
