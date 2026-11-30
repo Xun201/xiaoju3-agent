@@ -721,13 +721,16 @@ class PeerWatchWiringTests(unittest.TestCase):
     def test_services_silent_without_peers(self):
         """单机模式：不配对端 → PeerWatch 不构造、守望线程不启动、零守望日志。
         （2026-11-28 起后台服务里还有常驻的备份简报线程，与对端无关——
-        本用例只管「对端守望」语义，故按 start_heartbeat 先例一并打桩。）"""
+        本用例只管「对端守望」语义，故按 start_heartbeat 先例一并打桩。
+        2026-11-30 起重负载巡检线程无条件启动（判定不再依赖进程白名单），
+        同样与对端无关，故一并打桩。）"""
         import contextlib
         import io
         env = {"PEER_DEVICE_URL": "", "XIAOJU3_PEERS": "", "XIAOJU3_WATCH": ""}
         with mock.patch.dict(os.environ, env, clear=False), \
                 mock.patch.object(self.main, "start_heartbeat"), \
                 mock.patch.object(self.main, "_start_backup_report"), \
+                mock.patch.object(self.main, "_start_game_monitor"), \
                 mock.patch.object(self.main, "PeerWatch") as mwatch, \
                 mock.patch.object(self.main, "threading") as mthreading, \
                 contextlib.redirect_stdout(io.StringIO()) as buf:
@@ -745,6 +748,7 @@ class PeerWatchWiringTests(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=False), \
                 mock.patch.object(self.main, "start_heartbeat"), \
                 mock.patch.object(self.main, "_start_backup_report"), \
+                mock.patch.object(self.main, "_start_game_monitor"), \
                 mock.patch.object(self.main, "PeerWatch") as mwatch, \
                 mock.patch.object(self.main, "threading") as mthreading, \
                 contextlib.redirect_stdout(io.StringIO()) as buf:

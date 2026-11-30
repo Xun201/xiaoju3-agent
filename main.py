@@ -1395,50 +1395,62 @@ def handle_clear_command(source):
         save_memory([], MEMORY_FILE_QQ)
 
 
-# ── 智能算力调度（游戏模式检测，2026-10-27 队长拍板） ──
-_game_process_whitelist = []
+# ── 智能算力调度：四合一重负载闸（老板 2026-11-30 拍板，OR 逻辑） ──
+# 四条任一命中 → 立刻卸模型 + 禁止拉起（详见 heavy_load.py）：
+#   1 系统内存 >= 80%（硬红线，触发时连 ollama 进程一起收）
+#   2 可用显存 <= 2GB
+#   3 前台全屏（系统通知状态 + 前台窗口几何双检测）
+#   4 命中游戏进程白名单（只填明确的大型游戏/模拟器）
 _game_mode_active = False
 _game_stop = threading.Event()
 _game_thread = None
 
 
-def _load_game_list():
-    global _game_process_whitelist
-    path = os.path.join(AGENT_STATE_DIR, "plugins", "qq_lifemate",
-                        "game_list.json")
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            _game_process_whitelist = [
-                p.lower() for p in json.load(f).get("processes", [])]
-    except Exception:
-        _game_process_whitelist = []
-
-
 def _check_game_processes():
-    import psutil
-    hits = []
-    for proc in psutil.process_iter(["name"]):
-        try:
-            name = (proc.info["name"] or "").lower()
-            for w in _game_process_whitelist:
-                if w in name:
-                    hits.append(name)
-                    break
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    return hits
+    """四合一探测。返回命中原因列表（空列表=放行）。
+
+    函数名沿用旧名，调用点不动；判定实现见 heavy_load.guard。
+    """
+    import heavy_load
+    try:
+        g = heavy_load.guard(AGENT_STATE_DIR)
+    except Exception as e:
+        print(f"🎮 [game_mode] 重负载探测异常（按放行处理）: {e}")
+        return []
+    if not g["blocked"]:
+        return []
+    return g["reasons"]
 
 
 def _is_game_mode():
     return _game_mode_active
 
 
-def _ollama_unload():
-    """keep_alive=0 卸载本地模型释放显存。"""
+def _ollama_unload(hard=False):
+    """卸掉所有常驻模型释放显存；hard=True 时连 ollama 进程一起收。
+
+    两条路都走：先把 /api/ps 里所有模型卸掉（可能不止一个），再对主模型补
+    一次 keep_alive=0（控制台「休眠/清空显存」按钮依赖这条路径，旧锚在案）。
+    """
     try:
-        requests.post(LOCAL_URL, json={
-            "model": LOCAL_MODEL, "keep_alive": 0, "messages": []}, timeout=5)
-        print("🎮 [game_mode] Ollama 模型已卸载（显存释放）")
+        import heavy_load
+        unloaded = heavy_load.unload_all_models()
+        if unloaded:
+            print("🎮 [game_mode] 已卸模型：" + "、".join(unloaded))
+        # 主模型补刀：/api/ps 可能刚好空窗，但请求体 keep_alive=0 是幂等的
+        try:
+            requests.post(LOCAL_URL, json={
+                "model": LOCAL_MODEL, "keep_alive": 0, "messages": []},
+                timeout=5)
+        except Exception:
+            pass
+        if hard:
+            killed = heavy_load.kill_ollama_process()
+            if killed:
+                print("🎮 [game_mode] 内存红线 → 已收 ollama 进程 %d 个"
+                      % len(killed))
+        if not unloaded and not hard:
+            print("🎮 [game_mode] 无驻留模型可卸（本来就是空的）")
     except Exception as e:
         print(f"🎮 [game_mode] Ollama 卸载失败: {e}")
 
@@ -1454,56 +1466,52 @@ def _ollama_reload():
 
 
 def _game_monitor_loop():
-    """游戏进程监控主循环（5s 周期，3min 退出防抖）。"""
+    """四合一巡检主循环（5s 周期，3min 退出防抖）。"""
     global _game_mode_active
-    game_gone_since = None
-    print("🎮 [game_mode] 监控启动（5s 扫描，防抖 3min）")
+    clear_since = None
+    print("🎮 [game_mode] 监控启动（5s 巡检，防抖 3min，四合一闸）")
     while not _game_stop.wait(5):
         try:
             hits = _check_game_processes()
             now = time.time()
             if hits and not _game_mode_active:
                 _game_mode_active = True
-                game_gone_since = None
-                print(f"🎮 [game_mode] 游戏启动 {hits[:2]} → 切游戏模式")
-                _ollama_unload()
-                # 哇塞第一枪（2026-11-28 老板批复）：游戏模式出口——通知主人。
-                # 容错调用：notify_owner 可能缺席/异常，绝不拖垮游戏模式主链。
+                clear_since = None
+                print(f"🎮 [game_mode] 触发避让：{hits[:3]} → 卸模型 + 禁拉")
+                hard = any(r.startswith("内存") for r in hits)
+                _ollama_unload(hard=hard)
+                # 避让出口——通知主人（容错，绝不拖垮主链）。
                 try:
                     import proactive as _pro
                     _pro.notify_owner(
-                        "看到你开游戏啦，本地模型我先卸了腾内存，不打扰你咯",
+                        "电脑现在吃紧（%s），本地模型我先卸了腾资源，不打扰你"
+                        % hits[0],
                         kind="game_on", dedupe_key="game_on")
                 except Exception as _ne:
-                    print(f"🎮 [game_mode] 通知失败（不影响模式切换）: {_ne}")
+                    print(f"🎮 [game_mode] 通知失败（不影响避让）: {_ne}")
             elif not hits and _game_mode_active:
-                if game_gone_since is None:
-                    game_gone_since = now
-                elif now - game_gone_since >= 180:
+                if clear_since is None:
+                    clear_since = now
+                elif now - clear_since >= 180:
                     _game_mode_active = False
-                    game_gone_since = None
-                    print("🎮 [game_mode] 防抖 3min → 切回日常（Ollama 恢复）")
-                    _ollama_reload()
-                    # 哇塞第一枪：切回通知（180s 防抖已在上层判定内，
-                    # dedupe_key 再加 10 分钟去重，游戏反复开关不刷屏）。
+                    clear_since = None
+                    print("🎮 [game_mode] 防抖 3min → 解除避让（可拉起）")
+                    # 不在解除时主动拉起：本地模型按需拉，不做常驻预热。
                     try:
                         import proactive as _pro
                         _pro.notify_owner(
-                            "游戏结束，小橘重新上线待命",
+                            "机器闲下来了，小橘重新待命",
                             kind="game_off", dedupe_key="game_off")
                     except Exception as _ne:
-                        print(f"🎮 [game_mode] 通知失败（不影响模式切换）: {_ne}")
+                        print(f"🎮 [game_mode] 通知失败（不影响避让）: {_ne}")
             elif hits and _game_mode_active:
-                game_gone_since = None
+                clear_since = None
         except Exception as e:
             print(f"🎮 [game_mode] 监控异常: {e}")
 
 
 def _start_game_monitor():
     global _game_thread
-    _load_game_list()
-    if not _game_process_whitelist:
-        return   # 白名单空=不启动监控
     if _game_thread is not None and _game_thread.is_alive():
         return
     _game_stop.clear()
@@ -3305,7 +3313,7 @@ def start_background_services():
             daemon=True, name="xiaoju3-peer-watch").start()
         print(f"👀 [守望] 多设备互相守望已启动（对端：{'、'.join(peers)}）")
 
-    # 🎮 游戏模式监控（智能算力调度：白名单非空才启动）
+    # 🎮 重负载避让监控（2026-11-30 起无条件启动：判定不再依赖进程白名单）
     try:
         _start_game_monitor()
     except Exception as _gm_e:
