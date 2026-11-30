@@ -63,6 +63,7 @@ Name: "autostart"; Description: "开机自动启动小橘3号（可随时在任�
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Xiaoju3"; ValueData: """{app}\xiaoju3.exe"""; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Hindsight"; ValueData: """{app}\xiaoju3.exe"" --hindsight-tray"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\xiaoju3.exe"; Description: "立即启动小橘3号"; Flags: nowait postinstall skipifsilent

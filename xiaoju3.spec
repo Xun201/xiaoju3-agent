@@ -90,6 +90,7 @@ datas=[
         #    分析可见；显式声明双保险防 excludes 变动。pystray 主链+Win32
         #    兜底（ctypes 系统库零收录负担），图标 assets/xiaoju3.ico 已在 datas）──
         'tray_icon',
+    'hindsight_tray',   # 2026-11-30 托盘角色（--hindsight-tray 动态 import）
         'pystray',
         # ── 退出原因埋点（2026-11-22）：launcher 各退出路径在函数体内
         #    import exit_trace，显式声明防静态分析漏收（漏收=冻结态静默失效）──

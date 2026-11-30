@@ -2998,6 +2998,61 @@ def probe_local():
         return False
 
 
+# ── 断网兜底：按需拉起本地小脑（老板 2026-11-30 拍板「书桌与书」） ──
+# 只有在「本地不在线」且「云端主机也连不上」时才尝试拉起，避免正常联网时
+# 白白吃 1.1GB 显存。拉起器（local_model_launcher）自己会再跑一遍四合一闸：
+# 只要内存>=80%/显存<=2GB/全屏/命中白名单任一条成立，一律拒绝拉起。
+_cloud_probe_cache = {"at": 0.0, "reachable": True}
+_CLOUD_PROBE_TTL = 30.0     # 云端可达性缓存秒数（别每条消息都去连一次）
+
+
+def _cloud_reachable(timeout=1.5):
+    """云端 API 主机 TCP 是否通（只建连不请求，不花 token）。结果缓存 30 秒。"""
+    now = time.time()
+    if now - _cloud_probe_cache["at"] < _CLOUD_PROBE_TTL:
+        return _cloud_probe_cache["reachable"]
+    reachable = False
+    try:
+        from urllib.parse import urlparse as _urlparse
+        parsed = _urlparse(CLOUD_URL)
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if (parsed.scheme or "") == "https" else 80)
+        if host and CLOUD_KEY:
+            with socket.create_connection((host, port), timeout=timeout):
+                reachable = True
+    except Exception:
+        reachable = False
+    _cloud_probe_cache["at"] = now
+    _cloud_probe_cache["reachable"] = reachable
+    return reachable
+
+
+def _probe_local_with_launch():
+    """本地探测 + 断网按需拉起。返回本地是否可用。
+
+    顺序：本地在线 → 直接用；本地不在但云端通 → 不拉起（走云端）；
+    本地不在且云端不通 → 请求拉起器（四合一闸说了算），拉起成功再复探。
+    """
+    if probe_local():
+        return True
+    if _cloud_reachable():
+        return False
+    try:
+        from local_model_launcher import ensure_local_ready
+    except Exception as e:
+        print(f"🔌 [本地拉起] 拉起器不可用：{e}")
+        return False
+    try:
+        ok, msg = ensure_local_ready(AGENT_STATE_DIR)
+    except Exception as e:
+        print(f"🔌 [本地拉起] 异常（按不可用处理）：{e}")
+        return False
+    print(f"🔌 [本地拉起] {msg}")
+    if not ok:
+        return False
+    return probe_local()
+
+
 # ==================== 硬件自适应路由（high / medium / low） ====================
 
 _VALID_TIERS = ("high", "medium", "low")
@@ -3539,8 +3594,8 @@ def _smart_ask_impl(message, history=None, session_key="default",
         local_online = False
         print("📱 低配模式（low）：跳过本地探测，直接使用云端大脑。")
     else:
-        # 🛡️ 自动探测本地大脑是否在线，不用再去改 True/False
-        local_online = probe_local()
+        # 🛡️ 自动探测本地大脑是否在线（不在线且断网时按需拉起）
+        local_online = _probe_local_with_launch()
         if local_online:
             if tier == "medium":
                 print(f"🧩 混合模式（medium）：本地大脑在线，优先使用小模型 {LOCAL_MODEL_SMALL}。")
@@ -4104,7 +4159,7 @@ def _smart_ask_stream_impl(message, history=None, session_key="default",
     if todo_link_mode or home_cloud or danger_cloud or weather_intent or tier == "low":
         local_online = False
     else:
-        local_online = probe_local()
+        local_online = _probe_local_with_launch()
 
     # —— 首轮（流式；think/answer 事件类型按"是否解析出工具调用"在消费后
     #     无法回溯，故统一以 answer 事件流出增量，前端按 <think> 包装块

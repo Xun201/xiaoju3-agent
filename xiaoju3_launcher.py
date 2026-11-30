@@ -542,6 +542,9 @@ def parse_args(argv=None):
                         help="项目根目录（默认：launcher 所在目录）")
     parser.add_argument("--dry-run", action="store_true",
                         help="只打印启动计划，不实际拉起子进程")
+    parser.add_argument("--hindsight-tray", action="store_true",
+                        dest="hindsight_tray",
+                        help="只跑 Hindsight 托盘开关（不开主程序；安装包自启用）")
     return parser.parse_args(argv)
 
 
@@ -825,6 +828,11 @@ def main(argv=None, frozen=False):
     """
     _redirect_stdio("launcher")  # frozen 入口重定向（步 3）；非 frozen 空操作
     args = parse_args(argv)
+    if getattr(args, "hindsight_tray", False):
+        # 机箱原则（2026-11-30）：托盘随安装包分发，走同一个 exe 的另一个角色，
+        # 不要求用户机器上装 Python。动态 import 已在 spec hiddenimports 声明。
+        import hindsight_tray
+        return hindsight_tray.main()
     plan = build_launch_plan(root=args.root, frozen=frozen)
     if args.dry_run:
         print("📋 小橘3号启动计划（--dry-run，未实际拉起）：")
