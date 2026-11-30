@@ -4,7 +4,8 @@
 # （批109 已实锤一次）。仓库侧根治：文本源码统一 LF 入库，工作区不再
 # 被自动改写。二进制产物与 APK 资源不受影响。
 * text=auto eol=lf
-*.iss text eol=crlf   # Inno 中文 [Code] 要求纯 CRLF（BOM 随内容保留）
+# Inno 中文 [Code] 要求纯 CRLF（BOM 随内容保留），2026-11-30 实测锚在案
+*.iss text eol=crlf
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 *.png binary
