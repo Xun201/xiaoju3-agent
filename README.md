@@ -12,12 +12,10 @@
 说明：快照版用于尝鲜测试，正式版推荐日常稳定使用。
 
 **电脑**
-- [Release 链接（总 release，进电脑 release 分支）](https://github.com/Xun201/xiaoju3-agent/releases?q=pc)
 - [Release 链接（快照版 · 尝鲜测试）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v2.5.3.59-snap)
 - [Release 链接（正式版 · 日常使用）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v2.5.3.59)
 
 **手机**
-- [Release 链接（总 release，进手机 release 分支）](https://github.com/Xun201/xiaoju3-agent/releases?q=phone)
 - [Release 链接（快照版 · 尝鲜测试）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v1.0.3.5-snap)
 - [Release 链接（正式版 · 日常使用）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v1.0.3.5)
 
