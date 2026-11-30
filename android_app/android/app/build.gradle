@@ -7,8 +7,8 @@ android {
         applicationId "com.xun.xiaoju3"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1035                  // v1.0.0 版本重置（老板令 2026-11-08：versionName 重置、versionCode 永续递增 68→69）
-        versionName "1.0.3.5"
+        versionCode 1036                  // v1.0.0 版本重置（老板令 2026-11-08：versionName 重置、versionCode 永续递增 68→69）
+        versionName "1.0.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
