@@ -18,8 +18,8 @@
 
 **手机**
 - [Release 链接（总 release，进手机 release 分支）](https://github.com/Xun201/xiaoju3-agent/releases?q=phone)
-- [Release 链接（快照版 · 尝鲜测试）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v1.0.3.5-snap)
-- [Release 链接（正式版 · 日常使用）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v1.0.3.5)
+- [Release 链接（快照版 · 尝鲜测试）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v1.0.3.4)
+- [Release 链接（正式版 · 日常使用）](https://github.com/Xun201/xiaoju3-agent/releases/tag/v1.0.4)
 
 **一句话差异化**：不是又一个对话套壳——小橘3号把三件事做进了同一个系统：**家庭 AI 管家**（Home Assistant 智能家居直控 + ADB 安卓接管）、**参照人类认知科学的记忆体系**（会遗忘、会联想、情绪影响回忆、睡觉时巩固记忆）、**本地优先**（每条消息先走本地模型，云端只是兜底；数据不出家门）。
 
