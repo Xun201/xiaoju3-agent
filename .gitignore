@@ -106,17 +106,46 @@ soul_pack_export/
 *.soul
 .scratch/
 
-# 批148 白名单：_dev/ 内强制入库文件。git 语法约束：目录整体忽略（_dev/）
-# 无法被文件级 ! 穿透，须改 `_dev/*`（内容级忽略）+ 逐层白名单父目录。
-!_dev/relay/
-_dev/relay/*
-!_dev/relay/deploy_cloud.py
-!_dev/relay/server.py   # 批150：中继代码入库（老板令）
-!_dev/m4_cloud_probe.py
-!_dev/Idea_Vault.md
+# 批148 白名单已于 2026-11-29 作废（老板令：公开仓库不得放内部运维脚本与 _dev 工作文件）
+# 现状：_dev/ 整目录本地留存、一格不入库；中继服务端源码与云端探针同样只留本机。
 
 # 依赖目录不入库（2026-11-23 清理：曾误跟踪 1688 个文件）
 android_app/node_modules/
 
 # 内部运维脚本不入库（2026-11-29 乙方案：仓库转公开前置清理，磁盘文件保留）
 _ops/
+
+# ==================== 2026-11-30 未跟踪清算（老板令：git status 必须干净） ====================
+# ① 编排/工作区工具目录（含会话审计、个人笔记，永不入库）
+.agent-teams/
+.dsx/
+.workbuddy/
+.mcp.json
+
+# ② 私有清单与测试残渣（路径清单、删除清单、测试快照、截图、原理图测试件）
+privacy_extra.txt
+privacy_paths.txt
+rm_list.txt
+tests_cp_err.txt
+relative_history_test.json.snap-*
+s_c*.png
+*.schem
+
+# ③ 证书与凭据后缀（生产证书 relay_cert.pem 属已入库件、继续跟踪；*.pem 只挡新增）
+*.pem
+*.key
+*.p12
+*.pfx
+*.p8
+*.token
+*.secret
+*.env
+!.env.example
+
+# ④ 备份与临时补丁/差异（含 .bak2 这类变体命名）
+*.bak*
+*.preedit-*
+xiaoju3.py.bak2-*
+
+# ⑤ 重定向事故残留（一个空的 "=" 文件，0 字节）
+=
