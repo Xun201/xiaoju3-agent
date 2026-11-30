@@ -2,10 +2,21 @@
 
 **住在家用设备里的私人 AI 管家**——一个带人格的桌面智能体：能聊天、记事、控制智能家居、接管安卓手机，所有数据留在你自己家里。
 
-![license](https://img.shields.io/badge/license-Apache--2.0-blue)
+![license](https://img.shields.io/badge/license-Proprietary-red)
 ![python](https://img.shields.io/badge/python-3.8%2B-blue)
-![tests](https://img.shields.io/badge/tests-1900%2B%20passing-green)
+![tests](https://img.shields.io/badge/tests-4553%20passing-green)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-lightgrey)
+
+---
+
+**✨ 小橘3号 · 当前稳定总版本：`v2.5.3.59`**
+
+| 端 | 稳定版 | 下载 |
+| --- | --- | --- |
+| 💻 电脑端 | `2.5.3.59` | [下载最新稳定版](https://github.com/Xun201/xiaoju3-agent/releases/latest) |
+| 📱 手机端 | `1.0.3.5` | [下载最新稳定版](https://github.com/Xun201/xiaoju3-agent/releases/latest) |
+
+> 安装包不进仓库；总版本号代表整批封板状态，各端版本号独立演进。
 
 **一句话差异化**：不是又一个对话套壳——小橘3号把三件事做进了同一个系统：**家庭 AI 管家**（Home Assistant 智能家居直控 + ADB 安卓接管）、**参照人类认知科学的记忆体系**（会遗忘、会联想、情绪影响回忆、睡觉时巩固记忆）、**本地优先**（每条消息先走本地模型，云端只是兜底；数据不出家门）。
 
@@ -185,6 +196,10 @@ bash install.sh    # 自动检测 Python 版本：3.8 → requirements-py38.txt�
 
 - 降级组合与最新钉版 API 完全兼容（仅用核心 API），**无需改代码**；/gen_log 抓取在 playwright 1.48 上行为一致。
 - 代码全仓通过 Python 3.8 语法与运行时注解审计（52 个文件 0 处不兼容），路径处理统一 `os.path`/`pathlib`，无 Windows 专属依赖。
+
+## 历史版本
+
+历史全量版本（53 个 PC 包 + 16 个手机包）请见 [Archive 历史包存档](https://github.com/Xun201/xiaoju3-agent/releases/tag/v2.5.3_Archive_%E5%8E%86%E5%8F%B2%E5%8C%85%E5%AD%98%E6%A1%A3)。
 
 ## License
 
