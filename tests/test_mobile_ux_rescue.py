@@ -410,9 +410,15 @@ class BulletproofLayoutAnchors(unittest.TestCase):
         self.assertIn("flex: 1;", css)
 
     def test_icons_unified(self):
-        """锚㉚：三钮图标统一 24x24 stroke-2。"""
+        """锚㉚：圆钮图标统一 24x24 stroke-2。
+
+        2026-12-01：新增「传文件」「粘到电脑」两个圆钮（mDropBtn/mClipBtn），
+        24x24 图标从 4 处变 6 处——数量同步为 6 并钉住两个新钮存在，
+        防有人再悄悄加图标却不走统一规格。"""
         html = _read("mobile.html")
-        self.assertEqual(html.count('width="24" height="24"'), 4)
+        self.assertEqual(html.count('width="24" height="24"'), 6)
+        self.assertIn('id="mDropBtn"', html)
+        self.assertIn('id="mClipBtn"', html)
 
     def test_visible_version(self):
         """锚㉛（2026-11-07 队长立宪重构）：终端版本号互不相关——手机

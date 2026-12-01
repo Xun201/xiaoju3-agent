@@ -10551,7 +10551,7 @@ document.addEventListener('DOMContentLoaded', function () {
             return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
         });
     }
-    var PANES = ["terminal-pane", "settings-pane", "collab-pane", "keys-pane"];
+    var PANES = ["terminal-pane", "settings-pane", "collab-pane", "keys-pane", "inbox-pane"];
 
     function showPane() {
         var chat = document.getElementById("chat-history");
@@ -10664,6 +10664,172 @@ document.addEventListener('DOMContentLoaded', function () {
             load();
         });
     }
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+    } else {
+        init();
+    }
+})();
+
+/* ==================== 收件箱面板（2026-12-01 传文件阶段一） ====================
+   只读：GET /api/inbox/list，列出手机传到 D:\XJ3_收件箱 的文件。
+   本段自包含，不改既有函数。 */
+(function () {
+    function esc(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+    }
+    var PANES = ["terminal-pane", "settings-pane", "collab-pane", "keys-pane", "memory-pane"];
+
+    function showPane() {
+        var chat = document.getElementById("chat-history");
+        if (chat) chat.hidden = true;
+        PANES.forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.hidden = true;
+        });
+        var pane = document.getElementById("inbox-pane");
+        if (pane) pane.hidden = false;
+        load();
+    }
+
+    function hidePane() {
+        var pane = document.getElementById("inbox-pane");
+        if (pane) pane.hidden = true;
+        var chat = document.getElementById("chat-history");
+        if (chat) chat.hidden = false;
+    }
+
+    function fmtSize(n) {
+        n = Number(n) || 0;
+        if (n >= 1048576) { return (n / 1048576).toFixed(1) + " MB"; }
+        if (n >= 1024) { return (n / 1024).toFixed(1) + " KB"; }
+        return n + " B";
+    }
+
+    function load() {
+        var list = document.getElementById("inbox-list");
+        var dirEl = document.getElementById("inbox-dir");
+        if (!list) return;
+        list.innerHTML = "读取中…";
+        fetch("/api/inbox/list").then(function (r) { return r.json(); }).then(function (j) {
+            if (!j || j.code !== 200) { throw new Error((j && j.error) || "接口异常"); }
+            var d = j.data || {};
+            if (dirEl) dirEl.textContent = d.dir || "";
+            var files = d.files || [];
+            if (!files.length) {
+                list.innerHTML = "<div style=\"padding:16px;color:#9ca3af;font-size:13px;\">收件箱还是空的——手机端点「传文件」试试。</div>";
+                return;
+            }
+            list.innerHTML = files.map(function (f) {
+                return "<div style=\"display:flex;justify-content:space-between;gap:10px;"
+                    + "padding:10px 14px;border-bottom:1px solid var(--color-border,#e5e7eb);"
+                    + "font-size:13px;\"><span style=\"word-break:break-all;\">"
+                    + esc(f.name) + "</span><span style=\"color:#9ca3af;white-space:nowrap;\">"
+                    + fmtSize(f.size) + " ｜ " + esc(f.mtime) + "</span></div>";
+            }).join("");
+        }).catch(function (err) {
+            list.innerHTML = "<div style=\"padding:16px;color:#b45309;font-size:13px;\">暂时取不到：" +
+                esc(err && err.message) + "</div>";
+        });
+    }
+
+    function bind(id, fn) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener("click", fn);
+    }
+
+    function init() {
+        bind("inbox-entry", function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            showPane();
+        });
+        bind("inbox-back", function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            hidePane();
+        });
+        bind("inbox-refresh", function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            load();
+        });
+    }
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+    } else {
+        init();
+    }
+})();
+
+/* ==================== 推到手机（2026-12-01 演示点） ====================
+   把控制台输入框里的文字/链接推到手机：POST /api/push_to_phone，走 /api/events SSE。
+   本段自包含，不改既有函数。 */
+(function () {
+    function bind() {
+        var btn = document.getElementById("push-phone-entry");
+        if (!btn) return;
+        btn.addEventListener("click", function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            var input = document.getElementById("chat-input");
+            var text = input ? String(input.value || "").trim() : "";
+            if (!text) {
+                if (typeof showToast === "function") showToast("先在输入框写点东西（链接也行），再点这里推到手机");
+                return;
+            }
+            fetch("/api/push_to_phone", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text: text })
+            }).then(function (r) { return r.json(); }).then(function (j) {
+                if (j && j.code === 200) {
+                    var n = (j.data && j.data.delivered) || 0;
+                    if (typeof showToast === "function") {
+                        showToast(n > 0 ? ("已推到手机（在线连接 " + n + " 个）") : "没有在线手机连接（手机需开着 App）");
+                    }
+                } else {
+                    if (typeof showToast === "function") showToast("推不过去：" + ((j && j.error) || "未知错误"));
+                }
+            }).catch(function () {
+                if (typeof showToast === "function") showToast("推不过去（网络）");
+            });
+        });
+    }
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", bind);
+    } else {
+        bind();
+    }
+})();
+
+/* ==================== 端云路由状态灯（2026-12-01 演示点③） ====================
+   每 5 秒读 GET /api/route/status：云端 / 本地 / 离线 / 未知。
+   拔网线后状态秒变，配合断联接管演示。本段自包含。 */
+(function () {
+    var MAP = {
+        cloud: ["● 云端", "#16a34a"],
+        local: ["● 本地", "#2563eb"],
+        offline: ["● 离线", "#dc2626"],
+        unknown: ["● 未知", "#9ca3af"]
+    };
+    function setLamp(d) {
+        var el = document.getElementById("route-lamp");
+        if (!el) return;
+        var mode = (d && d.mode) || "unknown";
+        var m = MAP[mode] || MAP.unknown;
+        el.textContent = m[0];
+        el.style.color = m[1];
+        var reason = (d && d.reason) || "";
+        var changed = (d && d.changed_at) || "";
+        el.title = "端云路由：" + mode + "｜" + reason + (changed ? "｜变化于 " + changed : "");
+    }
+    function poll() {
+        fetch("/api/route/status").then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (j && j.code === 200) { setLamp(j.data); }
+            })
+            .catch(function () { setLamp({ mode: "unknown", reason: "状态接口不可达" }); });
+    }
+    function init() { poll(); setInterval(poll, 5000); }
     if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", init);
     } else {

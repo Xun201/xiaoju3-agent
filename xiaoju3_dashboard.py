@@ -4223,6 +4223,182 @@ def api_attach_upload():
                 pass
 
 
+# ---------------------------------------------------------------- 文件收件箱
+# 阶段一（2026-12-01 队长令）：手机把文件传到电脑 D:\XJ3_收件箱，先打通通道。
+# 本阶段只做「落盘 + 文件名净化 + realpath 越界校验 + 大小上限」；
+# 后缀白名单 / SHA256 回执 / 绑定设备白名单 属阶段二，还没做（不粉饰）。
+INBOX_DIRNAME = "XJ3_收件箱"
+
+
+def _inbox_root():
+    return os.environ.get("XIAOJU3_INBOX_DIR") or os.path.join("D:\\", INBOX_DIRNAME)
+
+
+def _inbox_max_bytes():
+    try:
+        mb = int(os.environ.get("XIAOJU3_INBOX_MAX_MB", "200"))
+    except ValueError:
+        mb = 200
+    return max(1, mb) * 1024 * 1024
+
+
+def _inbox_unique_path(root, name):
+    """把上传文件名压成纯文件名，落盘前用 realpath 校验绝不越出收件箱。"""
+    base = os.path.basename((name or "file").replace("\\", "/")).strip()
+    if not base or base in (".", ".."):
+        base = "file"
+    stem, ext = os.path.splitext(base)
+    cand = os.path.join(root, base)
+    n = 0
+    while True:
+        real = os.path.realpath(cand)
+        if os.path.commonpath([root, real]) != root:
+            raise ValueError("文件名非法（越出收件箱）")
+        if not os.path.exists(real):
+            return real
+        n += 1
+        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        suffix = "" if n == 1 else "_%d" % n
+        cand = os.path.join(root, "%s_%s%s%s" % (stem, stamp, suffix, ext))
+
+
+@app.route("/api/file_drop", methods=["POST"])
+@_relay_forbidden
+def api_file_drop():
+    """手机传文件到电脑收件箱（阶段一）。返回落盘名、字节数、绝对路径。"""
+    f = request.files.get("file")
+    if f is None or not f.readable():
+        return jsonify({"code": 400, "error": "缺 file 字段"}), 400
+    limit = _inbox_max_bytes()
+    data = f.read()
+    if len(data) > limit:
+        return jsonify({"code": 400,
+                        "error": "文件超 %.0fMB 上限" % (limit / 1048576.0)}), 400
+    try:
+        root = os.path.realpath(_inbox_root())
+        os.makedirs(root, exist_ok=True)
+        saved = _inbox_unique_path(root, f.filename or "file")
+        with open(saved, "wb") as fh:
+            fh.write(data)
+    except ValueError as e:
+        return jsonify({"code": 400, "error": str(e)}), 400
+    except OSError as e:
+        return jsonify({"code": 500, "error": "落盘失败：%s" % e}), 500
+    return jsonify({"code": 200, "data": {"name": os.path.basename(saved),
+                                          "size": len(data),
+                                          "saved_to": saved}})
+
+
+@app.route("/api/inbox/list", methods=["GET"])
+@_relay_forbidden
+def api_inbox_list():
+    """收件箱最近文件（给控制台/手机看「刚传的到了」用）。"""
+    root = os.path.realpath(_inbox_root())
+    files = []
+    try:
+        for name in os.listdir(root):
+            p = os.path.join(root, name)
+            if not os.path.isfile(p):
+                continue
+            st = os.stat(p)
+            files.append({"name": name, "size": st.st_size,
+                          "mtime": datetime.fromtimestamp(st.st_mtime)
+                          .strftime("%Y-%m-%d %H:%M:%S")})
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        return jsonify({"code": 500, "error": "读收件箱失败：%s" % e}), 500
+    files.sort(key=lambda x: x["mtime"], reverse=True)
+    return jsonify({"code": 200, "data": {"dir": root, "files": files[:20]}})
+
+
+def _set_system_clipboard(text):
+    """把文本写进 Windows 系统剪贴板（ctypes 直写 CF_UNICODETEXT，不建 Tk；
+    非 Windows 环境返回 False）。"""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.EmptyClipboard.restype = ctypes.c_bool
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        if not user32.OpenClipboard(None):
+            return False
+        try:
+            user32.EmptyClipboard()
+            data = str(text or "")
+            h = kernel32.GlobalAlloc(GMEM_MOVEABLE, (len(data) + 1) * 2)
+            if not h:
+                return False
+            p = kernel32.GlobalLock(h)
+            if not p:
+                kernel32.GlobalFree(h)
+                return False
+            try:
+                buf = (ctypes.c_wchar * (len(data) + 1)).from_address(p)
+                buf.value = data
+            finally:
+                kernel32.GlobalUnlock(h)
+            if not user32.SetClipboardData(CF_UNICODETEXT, h):
+                kernel32.GlobalFree(h)
+                return False
+            return True
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return False
+
+
+@app.route("/api/clipboard/set", methods=["POST"])
+@_relay_forbidden
+def api_clipboard_set():
+    """手机把一段文字塞进电脑剪贴板（演示点：手机复制 → 电脑 Ctrl+V）。"""
+    payload = request.get_json(silent=True) or {}
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify({"code": 400, "error": "缺 text 内容"}), 400
+    if len(text) > 100000:
+        return jsonify({"code": 400, "error": "文本过长（上限 10 万字符）"}), 400
+    if not _set_system_clipboard(text):
+        return jsonify({"code": 500, "error": "写电脑剪贴板失败（系统忙或无权限）"}), 500
+    return jsonify({"code": 200, "data": {"chars": len(text)}})
+
+
+@app.route("/api/push_to_phone", methods=["POST"])
+def api_push_to_phone():
+    """电脑把一段文字/链接推到手机（演示点：控制台点一下，手机弹出来）。
+    走既有页面级事件总线 /api/events（SSE），手机端监听 phone_push。"""
+    payload = request.get_json(silent=True) or {}
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify({"code": 400, "error": "缺 text 内容"}), 400
+    text = text.strip()
+    if len(text) > 20000:
+        return jsonify({"code": 400, "error": "文本过长（上限 2 万字符）"}), 400
+    import ui_events
+    n = ui_events.publish("phone_push", text=text)
+    return jsonify({"code": 200, "data": {"delivered": n, "chars": len(text)}})
+
+
+@app.route("/api/route/status", methods=["GET"])
+def api_route_status():
+    """端云路由状态灯（演示点③）：云端可达 / 本地模型在跑 / 都不可用。
+    纯只读：route_state.snapshot()，零写入。"""
+    import route_state
+    return jsonify({"code": 200, "data": route_state.snapshot()})
+
+
 @app.route("/api/stt/transcribe", methods=["POST"])
 @_relay_forbidden
 def api_stt_transcribe():

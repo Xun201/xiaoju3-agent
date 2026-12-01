@@ -55,7 +55,7 @@
      * 现行口径：本函数只记录构建号，绝不触碰任何 xj3_* 凭证（device_id/token/
      * identity/relay_url 全部跨版本保留）。要换主机或重新配对，走设置页
      * 「扫码配对 / 重连主机」（showPairGate）或「清除本页数据并刷新」。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.4';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
+    var APP_VERSION = '小橘3号手机端 v1.0.4.3';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -3386,6 +3386,14 @@
                 if (!t) { return; }
                 appendBotMessage('（小橘悄悄说）' + t);
             });
+            es.addEventListener('phone_push', function (ev) {
+                /* 电脑→手机推送（2026-12-01 演示点）：控制台点一下，手机弹出来 */
+                var d = null;
+                try { d = JSON.parse(ev.data); } catch (e) { d = null; }
+                var t = (d && d.text) || '';
+                if (!t) { return; }
+                appendBotMessage('（电脑推来的）' + t);
+            });
         }
         var busReplyHandler = function (ev) {
             try {
@@ -4213,6 +4221,32 @@
         });
     }
 
+    /* 文件收件箱（阶段一 2026-12-01）：选任意文件直接传到电脑 D:\XJ3_收件箱 */
+    function bindDrop() {
+        var btn = $('#mDropBtn');
+        var input = $('#mDropFile');
+        if (!btn || !input) { return; }
+        btn.addEventListener('click', function () { input.click(); });
+        input.addEventListener('change', function () {
+            var file = input.files && input.files[0];
+            input.value = '';
+            if (!file) { return; }
+            toast('正在传到电脑：' + file.name);
+            var fd = new FormData();
+            fd.append('file', file, file.name);
+            fetch(BASE + '/api/file_drop', { method: 'POST', body: fd })
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (j && j.code === 200) {
+                        toast('已存到电脑：' + j.data.name);
+                    } else {
+                        toast('传文件失败：' + ((j && j.error) || '未知错误'), true);
+                    }
+                })
+                .catch(function () { toast('传文件失败（网络）', true); });
+        });
+    }
+
     /* ==================== 6.9 诊断面板呼出（netfix） ====================
      * 三击顶栏标题「小橘3号」切换 #mCssDiag（MA3 记录的三击呼出当时未
      * 落实，本批补齐）：显示当前基址+来源/最近探活 URL+结果+失败类别/
@@ -4259,7 +4293,32 @@
         bindStream();
         bindComposer();
         bindMic();
+    /* 手机→电脑剪贴板（2026-12-01 演示点）：把输入框文字写进电脑剪贴板 */
+    function bindClip() {
+        var btn = $('#mClipBtn');
+        var input = $('#mInput');
+        if (!btn || !input) { return; }
+        btn.addEventListener('click', function () {
+            var text = (input.value || '').trim();
+            if (!text) { toast('先输入要粘到电脑的文字'); return; }
+            toast('正在粘到电脑…');
+            fetch(BASE + '/api/clipboard/set', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: text })
+            }).then(function (r) { return r.json(); }).then(function (j) {
+                if (j && j.code === 200) {
+                    toast('已到电脑剪贴板，Ctrl+V 就能粘贴');
+                } else {
+                    toast('粘不过去：' + ((j && j.error) || '未知错误'), true);
+                }
+            }).catch(function () { toast('粘不过去（网络）', true); });
+        });
+    }
+
         bindAttach();
+        bindDrop();
+        bindClip();
         bindViewportFallback();
         bindDiagToggle();
         following = true;

@@ -1132,6 +1132,15 @@ body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: 
                 </button>
                 <input id="mAttachFile" type="file" hidden
                        accept=".txt,.md,.pdf,.docx,.xlsx,.py,.js,.json">
+                <button id="mDropBtn" class="round-btn" type="button" aria-label="传文件到电脑" title="传文件到电脑收件箱（D:\XJ3_收件箱）" data-needs-server>
+                    <!-- feather upload -->
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                </button>
+                <input id="mDropFile" type="file" hidden>
+                <button id="mClipBtn" class="round-btn" type="button" aria-label="粘到电脑" title="把输入框文字粘到电脑剪贴板（电脑 Ctrl+V 即得）">
+                    <!-- feather clipboard -->
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+                </button>
                 <button id="mMicBtn" class="round-btn" type="button" aria-label="语音输入" title="语音输入（点开始/再点停止转写）" data-needs-server>
                     <!-- feather mic -->
                     <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
