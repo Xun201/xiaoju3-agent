@@ -308,3 +308,35 @@ def _isolate_prod_env_readers(tmp_path):
     finally:
         for p in patchers:
             p.stop()
+
+
+# ---------------------------------------------------------------------------
+# 9. 禁止测试真起 ollama（2026-12-01 12:01 弹窗事故根治）
+#    事故实锤：全仓回归跑到中途，桌面上冒出一串 `ollama.exe serve`——父进程
+#    就是 pytest 本身（psutil 实抓 pid 3500）。链路：上面第 4 层 TEST_ISOLATION
+#    把 CLOUD_URL 黑洞化成 127.0.0.1:1 → brain._cloud_reachable() 判「云端不可达」
+#    → _probe_local_with_launch() 走真实拉起分支 → local_model_launcher
+#    ._start_ollama() 真起 ollama。凡漏 mock 的用例都会静默在老板桌面上开模型。
+#    本夹具把拉起器钉成「一碰就炸」：漏 mock 的用例当场红并点名，而不是静默
+#    起进程。拉起器自身单测（test_local_model_launcher）用 mock Popen 验隐藏
+#    参数，必须放行，否则把被测函数本身替换掉会误伤。
+# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _forbid_real_ollama_launch(request, monkeypatch):
+    fspath = str(getattr(request.node, "fspath", ""))
+    if "test_local_model_launcher" in fspath:
+        yield
+        return
+    try:
+        import local_model_launcher as _lml
+    except Exception:
+        yield
+        return
+
+    def _blocked(*_a, **_k):
+        raise AssertionError(
+            "测试禁止真起 ollama serve（local_model_launcher._start_ollama 未被 mock）"
+            "——这会在桌面上真开模型。请在用例里 mock 拉起器。")
+
+    monkeypatch.setattr(_lml, "_start_ollama", _blocked)
+    yield
