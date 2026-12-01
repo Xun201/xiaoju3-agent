@@ -55,6 +55,7 @@
 
 三接口按文档 §9.1 口径均无鉴权（X-API-Key 门禁为规划项 🔜）。
 """
+import collections
 import glob
 import functools
 import logging
@@ -3231,6 +3232,141 @@ def api_memory_delete():
         return jsonify({"code": 404, "error": f"记忆 id={mid} 不存在"}), 404
     print(f"🗑 [记忆面板] 已删除长期记忆 id={mid}（剩余 {left} 条）")
     return jsonify({"code": 200, "data": {"deleted_id": mid, "left": left}})
+
+
+# ==================== 记忆管理面板（主线，2026-12-01 老板拍板） ====================
+# 设计稿：_dev/specs/spec_20261201_1240_记忆管理面板设计.md
+# 只读：本段零写入路径，不给「直删」按钮（删除只走遗忘权流程）。
+# 四块＝记忆家底 / 最近召回 / 遗忘痕迹 / 健康灯；每块独立成败，
+# 取不到就返回 {"ok": false, "error": ...}，前端显示「暂时取不到」而**不是 0**。
+
+def _mem_overview_db(db_path):
+    """记忆家底 + 墓碑（只读短连接）。返回 (block_dict) 或抛异常。"""
+    import sqlite3 as _sq
+    conn = _sq.connect(db_path, timeout=3.0)
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
+        today = time.strftime("%Y-%m-%d")
+        today_new = conn.execute(
+            "SELECT COUNT(*) FROM memories WHERE substr(timestamp,1,10)=?",
+            (today,)).fetchone()[0]
+        row = conn.execute(
+            "SELECT content, timestamp FROM memories ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        last = {"content": (row[0] or "")[:80], "timestamp": row[1]} if row else None
+        tomb_total, tomb_recent = 0, []
+        try:
+            tomb_total = conn.execute(
+                "SELECT COUNT(*) FROM memory_tombstones").fetchone()[0]
+            cols = [r[1] for r in conn.execute(
+                "PRAGMA table_info(memory_tombstones)").fetchall()]
+            sel = ["memory_id", "category", "content"]
+            if "deleted_at" in cols:
+                sel.append("deleted_at")
+            order = "deleted_at DESC" if "deleted_at" in cols else "rowid DESC"
+            for r in conn.execute("SELECT %s FROM memory_tombstones ORDER BY %s"
+                                  " LIMIT 5" % (", ".join(sel), order)).fetchall():
+                item = {"id": r[0], "category": r[1], "content": (r[2] or "")[:60]}
+                if len(r) > 3:
+                    item["time"] = r[3]
+                tomb_recent.append(item)
+        except Exception:
+            pass
+    finally:
+        conn.close()
+    return {"total": total, "today_new": today_new, "last": last,
+            "tomb_total": tomb_total, "tomb_recent": tomb_recent}
+
+
+def _mem_overview_events(events_path, limit_lines=2000):
+    """从 agent_events.jsonl 末尾读记忆类事件，分「召回」与「遗忘审计」两组。"""
+    import json as _json
+    recalls, forgets = [], []
+    if not os.path.exists(events_path):
+        raise FileNotFoundError(events_path)
+    with open(events_path, "r", encoding="utf-8", errors="replace") as f:
+        tail = collections.deque(f, maxlen=limit_lines)
+    for line in tail:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = _json.loads(line)
+        except Exception:
+            continue
+        if (ev.get("category") or "") != "memory":
+            continue
+        action = (ev.get("action") or "")
+        ts = ev.get("timestamp") or ev.get("ts") or ""
+        if action == "inject_with_links":
+            det = ev.get("details") or {}
+            mids = det.get("main_ids") or []
+            nb = det.get("neighbor_ids") or []
+            recalls.append({"time": ts, "result": ev.get("result") or "",
+                            "main": len(mids), "neighbor": len(nb)})
+        else:
+            forgets.append({"time": ts, "action": action,
+                            "result": ev.get("result") or "",
+                            "detail": str((ev.get("details") or {}).get("detail") or
+                                          ev.get("details") or "")[:80]})
+    return {"recall_total_today": sum(
+                1 for r in recalls if str(r["time"])[:10] == time.strftime("%Y-%m-%d")),
+            "recall_recent": recalls[-5:][::-1],
+            "forget_recent": forgets[-5:][::-1],
+            "reject_count_today": sum(
+                1 for x in forgets
+                if str(x["time"])[:10] == time.strftime("%Y-%m-%d")
+                and str(x["action"]).startswith("reject"))}
+
+
+def _mem_overview_health(url="http://127.0.0.1:9077/health", timeout=1.5):
+    """Hindsight 健康灯（只读 GET，失败即抛，由调用方降级）。"""
+    import json as _json
+    import urllib.request as _req
+    with _req.urlopen(url, timeout=timeout) as r:
+        d = _json.loads(r.read().decode("utf-8", "replace"))
+    return {"status": d.get("status"), "database": d.get("database")}
+
+
+def memory_overview_data(db_path=None, events_path=None, pending_fn=None,
+                         health_fn=None):
+    """四块数据汇总（纯函数式：路径/取数函数可注入，测试零碰真实库）。
+
+    每块独立成败：失败块返回 {"ok": False, "error": "..."}——
+    前端据此显示「暂时取不到」，**绝不用 0 冒充正常**。
+    """
+    from agent_state.state_manager import state_manager as _sm
+    db_path = db_path or getattr(_sm, "memory_db", None)
+    events_path = events_path or os.path.join(AGENT_STATE_DIR, "agent_events.jsonl")
+
+    def _safe(fn, *a, **k):
+        try:
+            return {"ok": True, "data": fn(*a, **k)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:160]}
+
+    home = _safe(_mem_overview_db, db_path)
+    ev = _safe(_mem_overview_events, events_path)
+    if pending_fn is None:
+        def pending_fn():
+            from agent_state.memory_forget import pending_mid
+            return pending_mid()
+    pend = _safe(lambda: {"mid": pending_fn()})
+    health = _safe(health_fn or _mem_overview_health)
+    return {"home": home, "events": ev, "pending": pend, "health": health,
+            "generated_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+
+@app.route("/api/memory/overview")
+@_relay_forbidden
+def api_memory_overview():
+    """记忆管理面板只读汇总（四块）。零写入，不改底层写逻辑。"""
+    try:
+        data = memory_overview_data()
+    except Exception as e:
+        return jsonify({"code": 500, "error": f"记忆汇总失败: {e}"}), 500
+    return jsonify({"code": 200, "data": data})
+
 
 
 # ==================== 多端状态漫游（#371，M4 冻结=只读形态） ====================

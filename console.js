@@ -10541,3 +10541,132 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 });
+
+/* ==================== 记忆管理面板（2026-12-01 主线，独立页签） ====================
+   只读：GET /api/memory/overview。四块各自成败，取不到就显示「暂时取不到」，
+   绝不用 0 冒充正常（老板拍板）。本段自包含，不改既有函数。 */
+(function () {
+    function esc(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+    }
+    var PANES = ["terminal-pane", "settings-pane", "collab-pane", "keys-pane"];
+
+    function showPane() {
+        var chat = document.getElementById("chat-history");
+        if (chat) chat.hidden = true;
+        PANES.forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.hidden = true;
+        });
+        var pane = document.getElementById("memory-pane");
+        if (pane) pane.hidden = false;
+        load();
+    }
+
+    function hidePane() {
+        var pane = document.getElementById("memory-pane");
+        if (pane) pane.hidden = true;
+        var chat = document.getElementById("chat-history");
+        if (chat) chat.hidden = false;
+    }
+
+    function block(el, ok, html, err) {
+        if (!el) return;
+        if (!ok) {
+            el.innerHTML = "<span style=\"color:#b45309;\">暂时取不到：" +
+                esc(err || "接口未返回") + "</span>";
+            return;
+        }
+        el.innerHTML = html;
+    }
+
+    function load() {
+        var home = document.getElementById("mem-readout-home");
+        var recall = document.getElementById("mem-readout-recall");
+        var forget = document.getElementById("mem-readout-forget");
+        var health = document.getElementById("mem-readout-health");
+        if (home) home.textContent = "读取中…";
+        fetch("/api/memory/overview").then(function (r) { return r.json(); }).then(function (j) {
+            if (!j || j.code !== 200) { throw new Error((j && j.error) || "接口异常"); }
+            var d = j.data || {};
+
+            var h = d.home || {};
+            if (h.ok) {
+                var hd = h.data || {};
+                var last = hd.last ? (esc(hd.last.content) + "（" + esc(hd.last.timestamp) + "）") : "还没有记录";
+                block(home, true,
+                    "共 <b>" + esc(hd.total) + "</b> 条 ｜ 今日新增 <b>" + esc(hd.today_new) + "</b> 条<br>" +
+                    "最近一条：" + last + "<br>" +
+                    "墓碑（不再召回）<b>" + esc(hd.tomb_total) + "</b> 条");
+            } else { block(home, false, "", h.error); }
+
+            var e = d.events || {};
+            if (e.ok) {
+                var ed = e.data || {};
+                var rs = (ed.recall_recent || []).map(function (x) {
+                    return "· " + esc(x.time) + "　" + esc(x.result) +
+                        "（主 " + esc(x.main) + " 条 / 邻居 " + esc(x.neighbor) + " 条）";
+                }).join("<br>") || "今天还没有召回记录";
+                var fs = (ed.forget_recent || []).map(function (x) {
+                    return "· " + esc(x.time) + "　[" + esc(x.action) + "] " + esc(x.result || x.detail);
+                }).join("<br>") || "还没有遗忘记录";
+                var rej = document.getElementById("mem-forget-reject");
+                if (rej) {
+                    rej.innerHTML = "今日被拒绝的删除请求 <b>" + esc(ed.reject_count_today || 0) + "</b> 次" +
+                        "（系统底线留痕）";
+                }
+                block(recall, true,
+                    "今日召回 <b>" + esc(ed.recall_total_today || 0) + "</b> 次<br>" + rs);
+                block(forget, true, fs);
+            } else {
+                block(recall, false, "", e.error);
+                block(forget, false, "", e.error);
+            }
+
+            var hj = d.health || {};
+            if (hj.ok) {
+                var hh = hj.data || {};
+                var pd = (d.pending || {}).data || {};
+                block(health, true,
+                    "记忆服务 <b>" + esc(hh.status || "未知") + "</b> ｜ 数据库 " +
+                    esc(hh.database || "未知") + "<br>" +
+                    "待确认的遗忘 <b>" + esc(pd.mid == null ? "无" : pd.mid) +
+                    "</b>（60 秒内回复「确认删除」才生效）");
+            } else { block(health, false, "", hj.error); }
+        }).catch(function (err) {
+            block(home, false, "", err && err.message);
+            block(recall, false, "", "接口不可达");
+            block(forget, false, "", "接口不可达");
+            block(health, false, "", "接口不可达");
+        });
+    }
+
+    function bind(id, fn) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener("click", fn);
+    }
+
+    // 挂载时机：console.js 可能先于 DOM 执行（脚本在 head 或早期位置），
+    // 直接 bind 会拿到 null（第一次视觉回归实锤：点入口不开页签）。
+    function init() {
+        bind("memory-entry", function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            showPane();
+        });
+        bind("memory-back", function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            hidePane();
+        });
+        bind("memory-refresh", function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            load();
+        });
+    }
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+    } else {
+        init();
+    }
+})();
