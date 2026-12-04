@@ -31,7 +31,20 @@ import time
 import urllib.request
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
-OCR_MODEL = os.environ.get("OLLAMA_OCR_MODEL", "richardyoung/xiaomi-ocr-0")
+# 2026-12-02 老板拍板「只留一个模型」，图片识别默认关闭（生成模型不能做 OCR）。
+# OCR_ENABLED=0 时不探测不调用，调用方拿到明确「不可用」状态而非异常。
+# 开关与模型名在每次调用时现读（os.environ.get），支持运行时切换、测试可注入。
+OCR_ENABLED = os.environ.get("OCR_ENABLED", "0") == "1"
+OCR_MODEL = os.environ.get("OLLAMA_OCR_MODEL", "")
+
+
+def _enabled() -> bool:
+    """运行时现读开关（import 时固化会让测试与动态切换都失效）。"""
+    return os.environ.get("OCR_ENABLED", "0") == "1"
+
+
+def _model() -> str:
+    return os.environ.get("OLLAMA_OCR_MODEL", "")
 TIMEOUT = int(os.environ.get("OCR_TIMEOUT", "30"))
 RETRY_EMPTY = int(os.environ.get("OCR_RETRY_EMPTY", "1"))      # 空回复重试次数
 MAX_IMAGE_BYTES = int(os.environ.get("OCR_MAX_IMAGE_BYTES",
@@ -42,12 +55,17 @@ _SINGLEFLIGHT_LOCK = threading.Lock()   # 单飞闸：同一时刻只放一个 O
 
 
 def ocr_available():
-    """检查 Ollama 服务 + OCR 模型是否可用（轻量探测，3s 超时）。"""
+    """检查 OCR 功能是否可用（轻量探测，3s 超时）。
+    2026-12-02 起默认关闭（OCR_ENABLED!=1）→ 直接返回 False，
+    调用方（xiaoju3_dashboard.py:4846-4848）拿 False 走「不支持」分支，不抛异常。
+    """
+    if not _enabled() or not _model():
+        return False
     try:
         req = urllib.request.Request(f"{OLLAMA_URL}/api/tags")
         with urllib.request.urlopen(req, timeout=3) as r:
             models = json.loads(r.read()).get("models", [])
-        return any(OCR_MODEL in m.get("name", "") for m in models)
+        return any(_model() in m.get("name", "") for m in models)
     except Exception:
         return False
 
@@ -55,7 +73,7 @@ def ocr_available():
 def _ocr_once(img_b64):
     """单次 OCR 调用。返回 str / ''（空输出）/ None（硬失败：网络/JSON/护栏）。"""
     payload = json.dumps({
-        "model": OCR_MODEL,
+        "model": _model(),
         "messages": [{
             "role": "user",
             "content": "提取这张图片中的所有文字（包括表格内容）。只输出文字内容本身，不要添加任何解释。",
@@ -84,10 +102,15 @@ def _ocr_once(img_b64):
 def extract_text(image_path):
     """从图片提取文字。返回 str（成功）/ None（失败——调用方降级）。
 
+    2026-12-02 起默认关闭：OCR_ENABLED!=1 或未配置模型时直接 None
+    （调用方拿到明确的「不可用」，不抛裸异常、不崩）。
+
     支持格式：png/jpg/jpeg/bmp/tiff/webp（Ollama base64 编码传图）。
     单飞闸内执行：闸被占=另一 OCR 在途，快速 None（调用方降级，
     不排队堆积超时雪球）。
     """
+    if not _enabled() or not _model():
+        return None
     if not os.path.isfile(image_path):
         return None
     if os.path.getsize(image_path) > MAX_IMAGE_BYTES:   # ③大图前置拒绝

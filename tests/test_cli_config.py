@@ -388,7 +388,7 @@ class HardwareAdaptiveConfigTests(unittest.TestCase):
         import importlib
         cfg = importlib.import_module("xiaoju3")
         self.assertEqual(cfg.DEVICE_TIER, "auto")
-        self.assertEqual(cfg.LOCAL_MODEL_SMALL, "qwen2.5:0.5b")
+        self.assertEqual(cfg.LOCAL_MODEL_SMALL, "qwen3:4b-instruct")
 
     def test_env_override(self):
         import subprocess

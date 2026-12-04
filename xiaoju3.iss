@@ -1,10 +1,11 @@
 ﻿; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
 ; 铁律：
 ;   用户数据目录（xiaoju3_data / agent_state）由程序首启生成、绝不整体打包；
-;   唯一例外=#373 隧道三件套随包分发：中继信任锚 relay_cert.pem（纯公钥
-;   证书，零泄露）随包落 xiaoju3_data/relay/；identity 首启缺失自动生成
-;   （relay_crypto.load_or_create_identity）；master_secret 绝不随包
-;   （装进安装包=进公开 GitHub Release=master_secret 泄露，已明确停止）。
+;   隧道三件套：证书与身份**都不随包**（2026-12-04 改）——中继由使用者自建，
+;   证书自行放入 xiaoju3_data/relay/ 并在 .env 配 XIAOJU3_TUNNEL_CAFILE；
+;   identity 首启缺失自动生成（relay_crypto.load_or_create_identity），
+;   中继开关缺省关（XIAOJU3_TUNNEL_ENABLED=1 才启动）；
+;   master_secret 绝不随包（装进安装包=进公开 GitHub Release=泄露，已明确停止）。
 ;   卸载删除清单段留空 = 卸载默认保留数据；
 ;   版本经 ISCC 斜杠-D AppVersion 传入（build_exe.bat 从 xiaoju3.py 抓取）。
 ; 自启键：HKCU Run / 值名 Xiaoju3——与 autostart.py 同键同名，卸载自动清。
@@ -33,16 +34,27 @@ DisableProgramGroupPage=yes
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
+[Messages]
+; 2026-12-03：完成页追加杀软误报提醒（覆盖默认文案，末尾加一行指引）
+FinishedLabelNoIcons=安装程序已在您的电脑中安装了 [name]。%n%n⚠️ 若杀毒软件报警，请看安装目录下的《杀软误报说明.txt》——那是已知误报，按说明加信任区即可，切勿点"清除/删除"。%n%n点击"完成"运行小橘3号。
+FinishedLabel=安装程序已在您的电脑中安装了 [name]。您可以通过已安装的快捷方式运行此应用程序。%n%n⚠️ 若杀毒软件报警，请看安装目录下的《杀软误报说明.txt》——那是已知误报，按说明加信任区即可，切勿点"清除/删除"。
+
 [Files]
 Source: "dist\xiaoju3\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: ".env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "QUICKSTART.md"; DestDir: "{app}"; Flags: ignoreversion
+; 2026-12-03：杀软误报说明随包（用户被杀软报警时能看到官方处理指引）；
+; 安装向导亦有一页专门说明（见 [Code] InitializeWizard 的误报提示页）
+Source: "杀软误报说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; 批106：体检已进应用本体（xiaoju3.exe --install-check / /api/selfcheck），
 ; 不再随包任何外部脚本——批105 的 bat/ps1 外挂退役（机箱原则）
 ; #373 机箱原则：隧道三件套随包分发——信任锚公钥证书落 xiaoju3_data/relay/
 ;   （tunnel_client.resolve_cafile_path 三级解析缺省命中）；secret 不随包、
 ;   identity 首启自动生成（relay_crypto.load_or_create_identity）
-Source: "_dev\relay\cloud\relay_cert.pem"; DestDir: "{app}\xiaoju3_data\relay"; Flags: ignoreversion
+; 2026-12-04：不再随包分发中继信任锚（原 relay_cert.pem 的 CN 是本机开发者的中继地址，
+; 随包发行等于把开发者的中继地址发给每一个安装者）。中继由使用者自建，
+; 证书由使用者自行放到 {app}\xiaoju3_data\relay\ 并在 .env 里配 XIAOJU3_TUNNEL_CAFILE。
+; 默认不启用中继（XIAOJU3_TUNNEL_ENABLED 缺省 0），未自建中继时功能不受影响。
 ; 批170：仓库托管插件随包分发（机箱原则——「源码有、包里没有」坑根治）。
 ; 只发 *.py 与 qq_lifemate 包；doc_ingest/ 等插件数据目录（knowledge.db）
 ; 不在通配范围，运行时数据永不被安装器触碰。用户自改走 agent_state\plugins.local\
@@ -252,10 +264,23 @@ begin
 end;
 
 procedure InitializeWizard();
+var
+  AvNotice: String;
 begin
   WizardWasCreated := True;   { 旗唯一写点：向导窗体此刻已创建（设计稿 §1.1） }
   SelfCheckPageID := CreateOutputMsgPage(wpInfoBefore,
     '硬件自检', '检测结果仅用于推荐安装形态', SelfCheckBody).ID;
+  { 2026-12-03：杀软误报提示页（紧跟硬件自检页之后）——先说清楚再安装，
+    用户装完被杀软报警时不会误点"清除/删除"（删错=记忆功能失效） }
+  AvNotice := '安装或使用过程中，部分杀毒软件（火绒/360/腾讯管家/Defender 等）'
+    + '可能对记忆组件依赖的第三方库 litellm 内的个别文件弹出风险警报。' + #13#10 + #13#10
+    + '这是已知误报：该文件内含行业通用的 EICAR 病毒测试样本字符串'
+    + '（杀毒软件用它自检，不是病毒、不可执行）。' + #13#10 + #13#10
+    + '正确做法：选择"信任/加入信任区"；若已被隔离，请在杀毒软件隔离区中还原。' + #13#10
+    + '切勿点"清除/删除"——删错会导致记忆功能无法启动。' + #13#10 + #13#10
+    + '详细说明见安装目录下的《杀软误报说明.txt》（安装完成后可在安装目录查看）。';
+  CreateOutputMsgPage(SelfCheckPageID,
+    '杀毒软件提示', '可能出现的报警与正确处理方式', AvNotice);
 end;
 
 procedure DeinitializeSetup();

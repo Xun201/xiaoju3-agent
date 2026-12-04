@@ -272,13 +272,13 @@ class EmbedPipelineTests(unittest.TestCase):
         for a, b in zip(vec, back):
             self.assertAlmostEqual(a, b, places=5)
 
-    def test_packed_blob_len_3072(self):
-        """批172 挂账锚：768 维 float32 打包 = 3072 字节（nomic-embed-text
-        形态固定；换嵌入模型/改维度时此锚必红，须有意同步改）。"""
-        vec = [0.5] * 768
+    def test_packed_blob_len_2048(self):
+        """批172 挂账锚（2026-12-02 改）：512 维 float32 打包 = 2048 字节
+        （bge-small-zh-v1.5 形态固定；换嵌入模型/改维度时此锚必红，须有意同步改）。"""
+        vec = [0.5] * 512
         blob = self.mod._pack_vec(vec)
-        self.assertEqual(len(blob), 3072)
-        self.assertEqual(len(self.mod._unpack_vec(blob)), 768)
+        self.assertEqual(len(blob), 2048)
+        self.assertEqual(len(self.mod._unpack_vec(blob)), 512)
 
     def test_backfill_fills_null_rows(self):
         """3 行 NULL → 补嵌后全落 BLOB（mock _ollama_embed_batch）。"""
@@ -302,12 +302,17 @@ class EmbedPipelineTests(unittest.TestCase):
         self.assertTrue(all(r[0] for r in rows))
 
     def test_ollama_unavailable_friendly_error(self):
-        """Ollama 不可用 → 人话 RuntimeError（管线不炸，下次摄取重试）。"""
+        """嵌入链不可用 → 人话 RuntimeError（管线不炸，下次摄取重试）。
+
+        2026-12-02 卡点治理后「不可用」口径=bge 服务不可达：禁自动拉起＋
+        指向必死端口（端口 1），客户端返回 None → _ollama_embed_batch 抛
+        人话 RuntimeError → 管线包装。绝不在单测里真拉服务。"""
         mod_ = self._load_mod()
-        # _ollama_embed_batch 抛裸异常属设计；人话包装在管线入口
-        # _embed_backfill_once——此处验证入口的人话降级
-        with patch("requests.post",
-                   side_effect=ConnectionError("refused")):
+        with patch.dict(os.environ, {
+                "XIAOJU3_BGE_SERVICE_AUTOLAUNCH": "0",
+                "XIAOJU3_BGE_SERVICE_PORT": "1"}), \
+                patch("requests.post",
+                      side_effect=ConnectionError("refused")):
             with self.assertRaises(RuntimeError) as cm:
                 mod_._embed_backfill_once(self.dbp)
         self.assertIn("嵌入失败", str(cm.exception))
@@ -519,7 +524,11 @@ class EmbedHealthTests(unittest.TestCase):
         import types
         fake_requests = types.ModuleType("requests")
         fake_requests.post = lambda *a, **k: Boom()
-        with mock.patch.dict(sys.modules, {"requests": fake_requests}):
+        with mock.patch.dict(sys.modules, {"requests": fake_requests}), \
+             mock.patch.dict(os.environ,
+                             {"XIAOJU3_EMBED_BACKEND": "ollama"}):
+            # 2026-12-02 起默认后端是 HF bge；本用例测的是 ollama 失败计数链，
+            # 显式把后端切到 ollama 才走到 requests.post 的失败路径
             for _ in range(3):
                 try:
                     mod._ollama_embed_batch(["x"])
@@ -546,4 +555,4 @@ class EmbedHealthTests(unittest.TestCase):
             mod._embed_health["fail"] = 3
             self.assertEqual(mod.embed_status()["state"], "不可用")
             self.assertTrue(mod.embed_status()["url"])
-            self.assertEqual(mod.embed_status()["model"], "nomic-embed-text")
+            self.assertEqual(mod.embed_status()["model"], "BAAI/bge-small-zh-v1.5")

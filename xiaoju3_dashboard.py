@@ -229,15 +229,9 @@ def _relay_source_mark():
 
 # ==================== P0-1 LAN 鉴权（2026-11-05 老板批复，产品化防御加固）====================
 # 盲区报告实锤：app.run(0.0.0.0) LAN 内任何设备可匿名调 63 路由（含熔断开关）。
-# 方案（报告最小防御）：本地回环免验（自己用舒服）+ LAN 随机 8 位码：
-#   - 启动时生成（env XIAOJU3_LAN_AUTH_CODE 可固定），打印控制台；
-#   - 校验三通道任一即过：①X-Auth 头（curl/程序调用）②xj3_auth cookie
-#     （浏览器——首次访问 /auth?code=xxx 设置后全程自动携带，零手动）③
-#     豁免清单（/health /favicon 等无敏感路由+隧道内层来源=加密通道等同本机）。
-# 测试态豁免：XIAOJU3_TEST_NO_LAN_AUTH=1（conftest 隔离层注入——测试同源
-# 免锁，防"测试绿生产裸"的反向假绿）。
-LAN_AUTH_COOKIE = "xj3_auth"
-LAN_AUTH_EXEMPT = ("/health", "/favicon.ico", "/auth")   # 无敏感+鉴权入口自身
+# 现行口径（2026-12-03）：LAN 概念整体拆除——鉴权门按已配对设备身份放行
+# （回环免验 / 中继×已配对主设备放行 / 其余一律 403）；门无任何 env 杀开关
+# （源码级锚 test_gate_has_no_env_bypass 钉死）；旧访问码/豁免清单/Cookie 全部移除。
 
 # ── [批101] 接线标记常量（getsource 行号锚的抗污染替代，秘书 P2）──
 # 背景：inspect.getsource 依赖 linecache 与模块 code object 行号一致，
@@ -262,65 +256,9 @@ UI_EVENTS_WIRING = {
 }
 
 
-def _lan_auth_code():
-    """LAN 码来源：env 固定值 or 每次启动随机 8 位（打印控制台+写 runtime 文件
-    供隧道端读取）。测试态（TEST_NO_LAN_AUTH）返回 None=功能整体关闭。"""
-    if str(os.environ.get("XIAOJU3_TEST_NO_LAN_AUTH", "0")).strip().lower() \
-            in ("1", "true", "on"):
-        return None
-    fixed = str(os.environ.get("XIAOJU3_LAN_AUTH_CODE", "")).strip()
-    if fixed:
-        return fixed
-    import secrets as _secrets
-    return _secrets.token_hex(4)   # 8 位 hex
-
-
-_LAN_AUTH = _lan_auth_code()   # 进程级一次生成（多 worker 不共享时重启即换码，可接受）
-
-# ==================== [M5.5 R1-2] /auth 防爆破（2026-11-10 秘书红队 R1-2）====================
-# 红队事实：旧写法 401 响应正文里直接回显访问码（f"/auth?code={_LAN_AUTH}"），
-# 任何打受保护路径的局域网客户端都能拿到码，整个 LAN 门形同虚设；/auth 本身也
-# 无失败计数，可在线穷举；比较用 == 非常数时间。三处一起修，并在日志里脱敏。
-AUTH_MAX_FAILS = 10          # 同 IP 连续失败上限
-AUTH_LOCK_SECS = 600         # 触发后锁定 10 分钟（老板令「10 次锁定」）
-_AUTH_FAIL_LOCK = threading.Lock()
-_AUTH_FAILS = {}             # ip -> [失败次数, 锁定到期时间戳]
-
-
-def _auth_lock_remaining(ip):
-    """返回该 IP 剩余锁定秒数；0=未锁定。
-
-    注意：lock_until=0.0 表示「从未锁定」（计数中），不能当成「锁已到期」——
-    否则每次查询都把失败计数清掉，10 次上限永远触发不了。"""
-    with _AUTH_FAIL_LOCK:
-        rec = _AUTH_FAILS.get(ip)
-        if not rec:
-            return 0
-        now = time.time()
-        lock_until = rec[1] or 0.0
-        if lock_until > now:
-            return int(lock_until - now)
-        if lock_until > 0.0:
-            # 锁定确实已到期：清记录，允许重新计数
-            _AUTH_FAILS.pop(ip, None)
-        return 0
-
-
-def _auth_note_fail(ip):
-    """记一次失败；达到上限即锁 AUTH_LOCK_SECS 秒并把计数归零（防永久滚雪球）。"""
-    with _AUTH_FAIL_LOCK:
-        now = time.time()
-        rec = _AUTH_FAILS.get(ip) or [0, 0.0]
-        rec[0] += 1
-        if rec[0] >= AUTH_MAX_FAILS:
-            rec = [0, now + AUTH_LOCK_SECS]
-        _AUTH_FAILS[ip] = rec
-
-
-def _auth_note_ok(ip):
-    """成功后清空失败记录。"""
-    with _AUTH_FAIL_LOCK:
-        _AUTH_FAILS.pop(ip, None)
+# ==================== [M5.5 R1-2] /auth 防爆破——已随 LAN 码于 2026-12-03 拆除 ====================
+# 防爆破账本/锁定查询/成败记账函数及其常量均已移除
+# （调用方：/auth 路由与 LAN 门检查已删）；_auth_eq 保留——本机令牌校验仍在用。
 
 
 def _auth_eq(supplied, expected):
@@ -423,7 +361,7 @@ def _local_token_required(path):
 def _local_token_guard():
     """回环敏感端点令牌门（R2-1）：只作用于回环，不碰中继/LAN 既有链路。
 
-    注册在 _lan_auth_guard 之后，身份已注入；令牌不可用（非 Windows/无凭据库）
+    注册在鉴权门 before_request 之后，身份已注入；令牌不可用（非 Windows/无凭据库）
     时本层不启用并在事件库留痕一次，绝不静默假装有防护。"""
     try:
         if request.remote_addr not in ("127.0.0.1", "::1"):
@@ -452,7 +390,7 @@ def _local_token_guard():
 
 
 @app.before_request
-def _lan_auth_guard():
+def _auth_gate():
     """P0-1 鉴权门：回环/隧道内层免验；其余必须带码（头/cookie）。
 
     只挡不放：豁免清单外未带码一律 401+人话指引（/auth?code= 引导浏览器
@@ -519,75 +457,72 @@ def _lan_auth_guard():
         g.xj3_identity_ctx = _idm.capture_identity_context()
     except Exception:
         pass
-    if not _LAN_AUTH:
-        return None   # 测试态/显式关闭：零行为变化（身份已注入）
+    # ---- 鉴权门（2026-12-03 重写：按已配对设备身份，废除来源歧视）----
+    # ① /health → 豁免（探活不泄内容）
+    # ② 中继来源（含隧道内层经回环转发）→ 只有已配对主设备放行；
+    #    **必须先于回环判断**——隧道转发 REMOTE_ADDR=127.0.0.1，
+    #    先判回环会把中继访客当本机放行（2026-12-03 自查实锤洞）
+    # ③ 真回环（本机控制台/桌面端直连）→ 放行
+    # ④ 其它一切来源 → 403（fail-closed，异常也拒）
+    if request.path == "/health":
+        return None
+    if getattr(g, "relay", False):
+        try:
+            from agent_state import identity_manager as _idm
+            from agent_state.identity_manager import is_creator
+            ident = _idm.current_identity(default_guest=False)
+            if ident and is_creator(ident):
+                return None   # 中继 × 已配对主设备 → 放行
+        except Exception:
+            pass   # fail-closed：身份模块异常=拒
+        return jsonify({"code": 403,
+                        "error": "需要已配对的设备身份——请先完成手机配对，"
+                                 "或在电脑端控制台操作"}), 403
+    if request.remote_addr in ("127.0.0.1", "::1"):
+        return None
+    return jsonify({"code": 403,
+                    "error": "需要已配对的设备身份——请先完成手机配对，"
+                             "或在电脑端控制台操作"}), 403
+
+
+# ---- /auth 路由与 LAN 访问码已于 2026-12-03 整体拆除（老板令：只留跨网络一条路）----
+
+
+def _relay_paired_creator():
+    """中继来源 × 已配对主设备身份 → True（按身份放行的唯一判据）。
+
+    桥签已在 before_request 验过（m4_verify_bridge_sig，伪造/缺签一律
+    降级访客）；此处只认 CREATOR_ID——访客（ID-G-*）与未验签一律
+    False，fail-closed。（2026-12-03 老板令：废除「中继来源一票否决」
+    的来源歧视——手机配对后走中继与走局域网同权。）"""
+    if not getattr(g, "relay", False):
+        return False
     try:
-        if request.remote_addr in ("127.0.0.1", "::1"):
-            return None   # 本机免验（身份已注入）
-        if getattr(g, "relay", False):
-            return None   # 隧道内层（加密通道）等同本机
-        if request.path.startswith(LAN_AUTH_EXEMPT):
-            return None
-        supplied = (request.headers.get("X-Auth") or
-                    request.cookies.get(LAN_AUTH_COOKIE) or "").strip()
-        _ip = request.remote_addr or "?"
-        _left = _auth_lock_remaining(_ip)
-        if _left > 0:
-            return jsonify({"code": 429,
-                            "error": "访问码尝试次数过多，已锁定 %d 秒，稍后再试"
-                                     % _left}), 429
-        if _auth_eq(supplied, _LAN_AUTH):
-            _auth_note_ok(_ip)
-            return None
-        _auth_note_fail(_ip)
-        # [R1-2] 绝不回显访问码：码只在电脑端控制台/.env 本地可查，
-        # 网络侧一律不给（旧写法 f"/auth?code={_LAN_AUTH}" 等于把门钥匙
-        # 塞进 401 响应体，红队一条 curl 即可穿门）。
-        return jsonify({"code": 401,
-                        "error": "需要局域网访问码——在电脑端控制台查看访问码后，"
-                                 "浏览器访问 /auth?code=<访问码> 一次，或请求头带 "
-                                 "X-Auth: <访问码>"}), 401
+        from agent_state import identity_manager as _idm
+        from agent_state.identity_manager import is_creator
+        ident = _idm.current_identity(default_guest=False)
     except Exception:
-        # [R1-2] 鉴权链自身异常=宁可拒（fail-closed）：此处已在回环/中继/豁免
-        # 分支之后，只影响真正的 LAN 外部客户端，不会挡老板本机控制台。
-        return jsonify({"code": 401,
-                        "error": "鉴权链异常，已按拒绝处理；请查看电脑端日志"}), 401
-
-
-@app.route("/auth")
-def _lan_auth_login():
-    """P0-1 浏览器通道：/auth?code=xxx → 对则设 cookie 跳控制台，错则 401。
-
-    [R1-2] 2026-11-10 秘书红队加固：失败计数 + 10 次锁 10 分钟 + 常数时间
-    比较；锁定期内即使码正确也拒绝（防「先穷举再撞对」的时序收割）。"""
-    if not _LAN_AUTH:
-        return redirect("/")
-    _ip = request.remote_addr or "?"
-    _left = _auth_lock_remaining(_ip)
-    if _left > 0:
-        return jsonify({"code": 429,
-                        "error": "访问码尝试次数过多，已锁定 %d 秒，稍后再试"
-                                 % _left}), 429
-    supplied = (request.args.get("code") or "").strip()
-    if _auth_eq(supplied, _LAN_AUTH):
-        _auth_note_ok(_ip)
-        resp = redirect("/")
-        resp.set_cookie(LAN_AUTH_COOKIE, _LAN_AUTH, httponly=True,
-                        samesite="Lax", max_age=30 * 86400)
-        return resp
-    _auth_note_fail(_ip)
-    return jsonify({"code": 401, "error": "访问码不对"}), 401
+        return False
+    return bool(ident) and is_creator(ident)
 
 
 def _relay_forbidden(fn):
-    """V1-④：高危端点中继来源 403 装饰器（settings_api.get_level 同款函数顶
-    门禁范式；本机/LAN 请求维持现状——LAN 信任口径）。"""
+    """（2026-12-03 改版·老板令「删掉局域网来源歧视」）中继端点守门：
+    按「已配对、已验签设备」放行——不再按来源一票否决。
+    - 本机/LAN：维持现状（原路径全通）
+    - 中继 × 已配对主设备（桥签已验 + CREATOR_ID）：放行
+    - 中继 × 访客/未验签：403（文案不含「局域网」三字）
+    提权/裁决族另有 _relay_elevation_* 独立门（中继仍禁——物理熔断，
+    不随本门放开）；中继×危险词族另有挂起裁决队列（儿童锁同款）。"""
     @functools.wraps(fn)
     def _relay_guard(*args, **kwargs):
-        if getattr(g, "relay", False):
-            return jsonify({"code": 403,
-                            "error": "该操作不允许来自中继连接（仅限本机/局域网）"}), 403
-        return fn(*args, **kwargs)
+        if not getattr(g, "relay", False):
+            return fn(*args, **kwargs)
+        if _relay_paired_creator():
+            return fn(*args, **kwargs)
+        return jsonify({"code": 403,
+                        "error": "该操作需要已配对的设备身份——请先完成手机"
+                                 "配对，或在电脑端控制台操作"}), 403
     return _relay_guard
 
 
@@ -2344,10 +2279,16 @@ def api_todos():
     """
     todos = state_manager.get_todos(limit=200)   # 尾巴 G：卡片全量口径（旧默认 50 会截断）
     pending_count = sum(1 for t in todos if t["status"] == "pending")
+    payload_todos = todos
+    if request.args.get("view") == "next":
+        # 2026-12-03 依赖骨架「接下来」：只回可做项＋依赖标记（不带 view 时
+        # 返回结构与现行为完全一致——既有前端零影响）
+        payload_todos = state_manager.todos_view_next(limit=200)
+        pending_count = len(payload_todos)
     return jsonify({
         "code": 200,
         "data": {
-            "todos": todos,
+            "todos": payload_todos,
             "pending_count": pending_count,
             "done_count": len(todos) - pending_count,
             "last_job": todo_extractor.last_job(),
@@ -2524,6 +2465,71 @@ def api_todo_delete(todo_id):
     if not ok:
         return jsonify({"code": 404, "data": {"ok": False}}), 404
     _todo_lww_commit(f"todo:{todo_id}", body)
+    return jsonify({"code": 200, "data": {"ok": True}})
+
+
+# ==================== 待办依赖骨架（2026-12-03 老板令「先立钢筋」） ====================
+# 只立骨架：依赖增删查/环检测/「接下来」视图/最近批次撤销。填肉等老板看框架。
+
+@app.route("/api/todos/<int:todo_id>/deps", methods=["GET"])
+def api_todo_deps_get(todo_id):
+    """依赖视图：前置/后续、第几步/共几步、等几项（骨架只读，无门禁）。"""
+    info = state_manager.get_todo_deps(todo_id)
+    if info["status"] == "missing":
+        return jsonify({"code": 404, "error": "待办不存在"}), 404
+    return jsonify({"code": 200, "data": info})
+
+
+@app.route("/api/todos/<int:todo_id>/deps", methods=["POST"])
+@_relay_forbidden
+def api_todo_deps_add(todo_id):
+    """加前置依赖：body {depends_on, ts?}；成环→400+人话；写走 LWW 门。"""
+    body = request.get_json(silent=True) or {}
+    dep = body.get("depends_on")
+    if not isinstance(dep, int) or isinstance(dep, bool) or dep <= 0:
+        return jsonify({"code": 400, "error": "缺 depends_on（前置待办 id）"}), 400
+    blocked = _todo_lww_gate(f"dep:{todo_id}:{dep}", body)
+    if blocked is not None:
+        return blocked
+    ok, err = state_manager.add_todo_dep(todo_id, dep)
+    if not ok:
+        return jsonify({"code": 400, "error": err}), 400
+    _todo_lww_commit(f"dep:{todo_id}:{dep}", body)
+    return jsonify({"code": 200, "data": {
+        "ok": True, "deps": state_manager.get_todo_deps(todo_id)}})
+
+
+@app.route("/api/todos/<int:todo_id>/deps/<int:dep_id>", methods=["DELETE"])
+@_relay_forbidden
+def api_todo_deps_remove(todo_id, dep_id):
+    """删前置依赖（骨架：无确认交互，端点级直删）。"""
+    ok = state_manager.remove_todo_dep(todo_id, dep_id)
+    if not ok:
+        return jsonify({"code": 404, "error": "这条依赖关系不存在"}), 404
+    return jsonify({"code": 200, "data": {
+        "ok": True, "deps": state_manager.get_todo_deps(todo_id)}})
+
+
+@app.route("/api/todos/undo/<batch_id>", methods=["POST"])
+@_relay_forbidden
+def api_todo_undo(batch_id):
+    """撤销骨架：batch_id 固定传 'last' → 撤最近一个批次（P2 只立骨架）。"""
+    if batch_id != "last":
+        return jsonify({"code": 400,
+                        "error": "骨架期只支持 last（最近一个批次）"}), 400
+    result = state_manager.undo_last_todo_batch()
+    if not result.get("batch_id"):
+        return jsonify({"code": 404, "error": "没有可撤销的改动记录"}), 404
+    return jsonify({"code": 200, "data": {"ok": True, **result}})
+
+
+@app.route("/api/todos/<int:todo_id>/abandon", methods=["POST"])
+@_relay_forbidden
+def api_todo_abandon(todo_id):
+    """放弃（骨架）：status→abandoned（与删除分开，可被 undo 恢复）。"""
+    n = state_manager.abandon_todo(todo_id)
+    if not n:
+        return jsonify({"code": 404, "data": {"ok": False}}), 404
     return jsonify({"code": 200, "data": {"ok": True}})
 
 
@@ -6225,28 +6231,8 @@ def serve():
     # 占死 werkzeug dev server 的唯一工作线程（threaded 缺省 False）——
     # health/面板/聊天流全阻塞、前端全面假死（看门狗触发+面板"连接中"）。
     # 每连接一线程后 events 常驻连接 daemon 化无害。
-    if _LAN_AUTH:
-        # [R1-2] 日志脱敏：只留前 2 位。完整码从电脑端 .env/控制台取（本地渠道）。
-        # 旧写法把完整码与 /auth?code= 链接一起写进 dashboard_live_*.log，任何能
-        # 读日志的本机进程/被误传的日志文件都等于拿到门钥匙。
-        _masked = (_LAN_AUTH[:2] + "*" * max(0, len(_LAN_AUTH) - 2))
-        print(f"🔐 [P0-1] LAN 访问码: {_masked}（完整码见电脑端 .env 的 "
-              f"XIAOJU3_LAN_AUTH_CODE；浏览器访问 http://<电脑IP>:5003/auth?code=<码> 一次即可）")
-
-    # 📡 LAN 发现应答器（批165）：哨兵等局域网节点 UDP 广播探针即得本机
-    # 地址，根治 PC IP 漂移导致的失联；纯 stdlib 零新依赖，env 可关。
-    try:
-        import discovery_responder
-        if discovery_responder.discovery_enabled():
-            discovery_responder.start_discovery_responder(
-                get_info=lambda: {"port": DASHBOARD_PORT,
-                                  "version": XIAOJU3_VERSION})
-            print("📡 [discovery] LAN 发现应答器已启动（UDP %d）"
-                  % discovery_responder.DISCOVER_PORT)
-        else:
-            print("[discovery] 已按 XIAOJU3_DISCOVERY_ENABLED 关闭")
-    except Exception as _disc_e:
-        print(f"⚠️ [discovery] 发现应答器启动失败（不影响主流程）: {_disc_e}")
+    # 📡 LAN 发现应答器与 LAN 访问码已于 2026-12-03 整体拆除
+    # （老板令：只留跨网络一条路，局域网概念整体删除）
 
     app.run(host="0.0.0.0", port=DASHBOARD_PORT, debug=False, threaded=True)
 

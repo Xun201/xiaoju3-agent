@@ -20,7 +20,7 @@ import heavy_load
 
 OLLAMA_EXE = os.environ.get("XIAOJU3_OLLAMA_EXE", r"D:\Programs\Ollama\ollama.exe")
 LOCAL_BASE = os.environ.get("LOCAL_BASE", "http://127.0.0.1:11434")
-LOCAL_MODEL = os.environ.get("LOCAL_MODEL", "deepseek-r1:1.5b")
+LOCAL_MODEL = os.environ.get("LOCAL_MODEL", "qwen3:4b-instruct")
 READY_TIMEOUT = float(os.environ.get("XIAOJU3_LAUNCH_READY_TIMEOUT", "20"))
 # 坑（2026-12-01 实测）：ollama 冷启实测约 9 秒才监听 11434，原来默认 8 秒会把
 # 「其实已经起来了」判成「起不来」（第一次真机实测就踩到）。默认放宽到 20 秒，

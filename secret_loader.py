@@ -36,7 +36,7 @@ SENSITIVE_KEYS = (
     # 注意：XIAOJU3_TUNNEL_SECRET 是**文件路径**不是密钥（生产实测：
     # F:\Orangepi_number3\_dev\relay\secret.key），搬进凭据库会让隧道直接起不来。
     # 文件内容才是 secret，由 secret_vault 管；此键保持原样。
-    "XIAOJU3_LAN_AUTH_CODE",
+    # XIAOJU3_LAN_AUTH_CODE 已于 2026-12-03 随 LAN 码整体拆除。
     "XIAOJU3_NTFY_TOKEN",
 )
 

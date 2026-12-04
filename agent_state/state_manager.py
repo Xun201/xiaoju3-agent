@@ -91,6 +91,9 @@ class StateManager:
         self._init_db()
         if self.todos_db != self.memory_db:
             self._init_separated_todos_db()
+        # 2026-12-03 依赖骨架：幂等迁移（已迁移则跳过；测试临时库随建随迁）
+        from agent_state.todos_migration import migrate as _todo_migrate
+        _todo_migrate(self.todos_db)
 
     def _init_db(self):
         """初始化长期记忆数据库（SQLite；todos 表仅在未拆库时承载待办）"""
@@ -727,6 +730,7 @@ class StateManager:
 
         返回完成后的行 dict；id 不存在或已是 done → None（幂等）。
         """
+        before = self._todo_row_json(todo_id)   # 2026-12-03 批次账本
         conn = sqlite3.connect(self.todos_db)
         cursor = conn.cursor()
         cursor.execute(
@@ -737,6 +741,12 @@ class StateManager:
         conn.close()
         if not updated:
             return None
+        if before:
+            import json as _json
+            d = _json.loads(before)
+            d["status"] = "done"
+            self.record_todo_change("complete", before,
+                                    _json.dumps(d, ensure_ascii=False))
         return next((t for t in self.get_todos(status="done", limit=1000)
                      if t["id"] == int(todo_id)), None)
 
@@ -774,6 +784,27 @@ class StateManager:
         conn.close()
         return deleted
 
+    def abandon_todo(self, todo_id):
+        """放弃（2026-12-03 骨架）：status pending→abandoned，与删除分开
+        （条目留存、后续依赖视为已解除）。仅 pending 行受影响；记批次账。"""
+        before = self._todo_row_json(todo_id)
+        conn = sqlite3.connect(self.todos_db)
+        cursor = conn.cursor()
+        cursor.execute("UPDATE todos SET status = 'abandoned' "
+                       "WHERE id = ? AND status = 'pending'", (int(todo_id),))
+        conn.commit()
+        updated = cursor.rowcount > 0
+        conn.close()
+        if not updated:
+            return False
+        if before:
+            import json as _json
+            d = _json.loads(before)
+            d["status"] = "abandoned"
+            self.record_todo_change("abandon", before,
+                                    _json.dumps(d, ensure_ascii=False))
+        return True
+
     def delete_todo(self, todo_id):
         """硬删单条待办（2026-10-05 #238：垃圾桶图标；通用单条删，
         后端不限 status，前端仅对已完成项显示入口。不可逆。"""
@@ -782,8 +813,255 @@ class StateManager:
         cursor.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
         conn.commit()
         deleted = cursor.rowcount
+        # 2026-12-03 依赖骨架：无外键级联（旧库不保证 PRAGMA）——代码清关系
+        if deleted:
+            conn.execute("DELETE FROM todo_deps WHERE todo_id = ? "
+                         "OR depends_on = ?", (todo_id, todo_id))
+            conn.commit()
         conn.close()
         return deleted > 0
+
+    # ==================== 依赖骨架（2026-12-03 老板令「先立钢筋」） ====================
+
+    _RELEASED = ("done", "abandoned")   # 前置处于这两态=已解除阻塞
+
+    def _dep_cycle_check(self, todo_id, depends_on):
+        """加边 todo_id→depends_on 前判环：depends_on 已（传递）依赖 todo_id
+        → 成环返回 True。DFS 沿 depends_on 方向走。"""
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            edges = {}
+            for x, y in conn.execute(
+                    "SELECT todo_id, depends_on FROM todo_deps"):
+                edges.setdefault(y, []).append(x)   # y 解锁 x：沿 y→x 找回 todo_id
+            stack, seen = [todo_id], set()
+            while stack:
+                cur = stack.pop()
+                if cur == depends_on:
+                    return True   # todo_id 已（传递）依赖 depends_on → 成环
+                if cur in seen:
+                    continue
+                seen.add(cur)
+                stack.extend(edges.get(cur, []))
+            return False
+        finally:
+            conn.close()
+
+    def add_todo_dep(self, todo_id, depends_on):
+        """加前置依赖；成环/自依赖/条目不存在 → (False, 人话)；成功 (True, None)。"""
+        if int(todo_id) == int(depends_on):
+            return False, "不能依赖自己"
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            n = conn.execute("SELECT COUNT(*) FROM todos WHERE id IN (?, ?)",
+                             (todo_id, depends_on)).fetchone()[0]
+            if n < 2:
+                return False, "待办不存在（两条都必须已在清单里）"
+        finally:
+            conn.close()
+        if self._dep_cycle_check(todo_id, depends_on):
+            return False, "会形成循环依赖——甲等乙、乙又等甲，这个顺序算不出来"
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            conn.execute("INSERT OR IGNORE INTO todo_deps(todo_id, depends_on) "
+                         "VALUES (?, ?)", (todo_id, depends_on))
+            conn.commit()
+            return True, None
+        finally:
+            conn.close()
+
+    def remove_todo_dep(self, todo_id, depends_on):
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            cur = conn.execute("DELETE FROM todo_deps WHERE todo_id = ? "
+                               "AND depends_on = ?", (todo_id, depends_on))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def _dep_chain_len(self, todo_id, direction):
+        """链长（骨架口径=最长路径）：direction='up' 沿前置、'down' 沿后续。"""
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            edges = {}
+            for x, y in conn.execute(
+                    "SELECT todo_id, depends_on FROM todo_deps"):
+                if direction == "up":
+                    edges.setdefault(x, []).append(y)    # x 的前置们
+                else:
+                    edges.setdefault(y, []).append(x)    # y 的后续们
+            best = {todo_id: 0}
+            stack = [(todo_id, 0)]
+            while stack:
+                cur, depth = stack.pop()
+                for nxt in edges.get(cur, []):
+                    d = depth + 1
+                    if best.get(nxt, -1) < d:
+                        best[nxt] = d
+                        stack.append((nxt, d))
+            return max(best.values()) if best else 0
+        finally:
+            conn.close()
+
+    def get_todo_deps(self, todo_id):
+        """依赖视图：前置/后续（含状态）＋ 第几步/共几步 ＋ 等几项。
+        「第几步」=上游最长链+1，「共几步」=第几步+下游最长链（骨架口径）。"""
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            st = dict(conn.execute(
+                "SELECT id, status FROM todos WHERE id = ?",
+                (todo_id,)).fetchall())
+            prereq_rows = conn.execute(
+                "SELECT d.depends_on, t.status, t.content FROM todo_deps d "
+                "LEFT JOIN todos t ON t.id = d.depends_on "
+                "WHERE d.todo_id = ? ORDER BY d.depends_on",
+                (todo_id,)).fetchall()
+            dep_rows = conn.execute(
+                "SELECT d.todo_id, t.status, t.content FROM todo_deps d "
+                "LEFT JOIN todos t ON t.id = d.todo_id "
+                "WHERE d.depends_on = ? ORDER BY d.todo_id",
+                (todo_id,)).fetchall()
+        finally:
+            conn.close()
+        prereqs = [{"id": r[0], "status": r[1] or "missing",
+                    "content": r[2] or "（已删除）"} for r in prereq_rows]
+        dependents = [{"id": r[0], "status": r[1] or "missing",
+                       "content": r[2] or "（已删除）"} for r in dep_rows]
+        blocked = sum(1 for p in prereqs if p["status"] not in self._RELEASED)
+        step_no = self._dep_chain_len(todo_id, "up") + 1
+        steps_total = step_no + self._dep_chain_len(todo_id, "down")
+        return {"todo_id": todo_id,
+                "prereqs": prereqs, "dependents": dependents,
+                "deps_total": len(prereqs), "deps_done": len(prereqs) - blocked,
+                "deps_blocked": blocked,
+                "step_no": step_no, "steps_total": steps_total,
+                "status": st.get(todo_id, "missing")}
+
+    def todo_doable(self, todo_id, not_before=None):
+        """「可做」精确判定（骨架口径）：前置全 done/abandoned，
+        且 not_before 为空或已到。状态本身 done/abandoned 不算「可做」池。"""
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            row = conn.execute("SELECT status, not_before FROM todos "
+                               "WHERE id = ?", (todo_id,)).fetchone()
+            if not row:
+                return False
+            status, nb = row
+            if status in ("done", "abandoned"):
+                return False
+            if nb:
+                from datetime import datetime
+                try:
+                    if datetime.fromisoformat(str(nb)) > datetime.now():
+                        return False
+                except ValueError:
+                    pass   # 旧格式/脏值=不拦（骨架宽容口径）
+            blocked = conn.execute(
+                "SELECT COUNT(*) FROM todo_deps d LEFT JOIN todos t "
+                "ON t.id = d.depends_on WHERE d.todo_id = ? AND "
+                "COALESCE(t.status, 'missing') NOT IN ('done', 'abandoned')",
+                (todo_id,)).fetchone()[0]
+            return blocked == 0
+        finally:
+            conn.close()
+
+    def todos_view_next(self, limit=200):
+        """「接下来」视图：get_todos 全量→只留可做的，附带依赖标记字段。"""
+        rows = self.get_todos(limit=limit)
+        out = []
+        for t in rows:
+            if t["status"] in ("done", "abandoned"):
+                continue
+            if not self.todo_doable(t["id"]):
+                continue
+            d = self.get_todo_deps(t["id"])
+            t["deps_total"] = d["deps_total"]
+            t["deps_done"] = d["deps_done"]
+            t["deps_blocked"] = d["deps_blocked"]
+            t["step_no"] = d["step_no"]
+            t["steps_total"] = d["steps_total"]
+            out.append(t)
+        return out
+
+    # ---- 批次撤销账本（P2 骨架：最近一个批次） ----
+
+    def record_todo_change(self, action, before, after,
+                           batch_id=None, actor="", device=""):
+        """记一条改动账（before/after 为 JSON 字符串；INSERT 类 before=None）。
+        batch_id 缺省=本次动作独立成批（uuid 短码）。"""
+        import uuid
+        batch_id = batch_id or ("b" + uuid.uuid4().hex[:10])
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            conn.execute(
+                "INSERT INTO todo_changes(batch_id, actor, device, action, "
+                "before_json, after_json) VALUES (?,?,?,?,?,?)",
+                (batch_id, actor, device, action, before, after))
+            conn.commit()
+            return batch_id
+        finally:
+            conn.close()
+
+    def _todo_row_json(self, todo_id):
+        import json
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            row = conn.execute(
+                "SELECT id, content, source_url, status, priority, "
+                "created_at, done_at, note, effective_priority, category, "
+                "pin, not_before FROM todos WHERE id = ?",
+                (todo_id,)).fetchone()
+            if not row:
+                return None
+            keys = ["id", "content", "source_url", "status", "priority",
+                    "created_at", "done_at", "note", "effective_priority",
+                    "category", "pin", "not_before"]
+            return json.dumps(dict(zip(keys, row)), ensure_ascii=False)
+        finally:
+            conn.close()
+
+    def undo_last_todo_batch(self):
+        """骨架版：撤销最近一个批次（倒序逐条应用 before_json；
+        before=None 的 INSERT 类=删回该行）。返回 {"batch_id", "undone"}。"""
+        import json
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            row = conn.execute(
+                "SELECT batch_id FROM todo_changes WHERE "
+                "batch_id IS NOT NULL AND batch_id != '' "
+                "ORDER BY id DESC LIMIT 1").fetchone()
+            if not row:
+                return {"undone": 0, "batch_id": None}
+            batch_id = row[0]
+            entries = conn.execute(
+                "SELECT id, action, before_json, after_json FROM todo_changes "
+                "WHERE batch_id = ? ORDER BY id DESC", (batch_id,)).fetchall()
+            undone = 0
+            for cid, action, before, after in entries:
+                if before:
+                    d = json.loads(before)
+                    conn.execute(
+                        "UPDATE todos SET content=?, source_url=?, status=?, "
+                        "priority=?, created_at=?, done_at=?, note=?, "
+                        "effective_priority=?, category=?, pin=?, not_before=? "
+                        "WHERE id=?",
+                        (d.get("content"), d.get("source_url"),
+                         d.get("status"), d.get("priority"),
+                         d.get("created_at"), d.get("done_at"),
+                         d.get("note"), d.get("effective_priority"),
+                         d.get("category"), d.get("pin"), d.get("not_before"),
+                         d.get("id")))
+                    undone += 1
+                elif action == "insert" and after:
+                    d = json.loads(after)
+                    conn.execute("DELETE FROM todos WHERE id = ?", (d.get("id"),))
+                    undone += 1
+                conn.execute("DELETE FROM todo_changes WHERE id = ?", (cid,))
+            conn.commit()
+            return {"undone": undone, "batch_id": batch_id}
+        finally:
+            conn.close()
 
     def set_todo_note(self, todo_id, note):
         """设置待办说明（2026-10-05 #239：折叠 UI 的编辑保存入口）。
@@ -792,6 +1070,7 @@ class StateManager:
         说明。返回更新后的行 dict（经 get_todos 读取，与优先级编辑同款
         返回口径）；id 不存在 → None。
         """
+        before = self._todo_row_json(todo_id)   # 批次账本：快照必须在 UPDATE 前
         conn = sqlite3.connect(self.todos_db)
         cursor = conn.cursor()
         cursor.execute("UPDATE todos SET note = ? WHERE id = ?",
@@ -801,6 +1080,13 @@ class StateManager:
         conn.close()
         if not updated:
             return None
+        # 2026-12-03 批次账本：一次说明修改=独立批次
+        if before:
+            import json as _json
+            self.record_todo_change(
+                "note", before,
+                _json.dumps({**_json.loads(before), "note": str(note or "")},
+                            ensure_ascii=False))
         return next((t for t in self.get_todos(limit=1000)
                      if t["id"] == int(todo_id)), None)
 

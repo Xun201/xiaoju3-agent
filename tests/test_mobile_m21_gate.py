@@ -92,8 +92,8 @@ class GateRelayEntryAnchorTests(unittest.TestCase):
         self.assertIn("tokInput.disabled = true;", section)
 
     def test_gate_prefill_relay_default_url(self):
-        """预填地址=队长拍板的中继车站 wss://198.18.6.73:8443。"""
-        self.assertIn("var RELAY_DEFAULT_URL = 'wss://198.18.6.73:8443';", self.js)
+        """2026-12-04 红线：配对门不预填任何开发者/官方地址，地址由扫码带入或用户手填。"""
+        self.assertIn("var RELAY_DEFAULT_URL = '';", self.js)
 
     def test_gate_autoclose_when_relay_usable(self):
         """批195 契约变更（队长 2026-11-27 拍板）：关门判据=「relay up 或

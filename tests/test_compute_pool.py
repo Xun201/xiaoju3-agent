@@ -275,7 +275,7 @@ class BrainstormModelKeyTests(unittest.TestCase):
             import importlib as _il
             import brainstorm as _bs
             _il.reload(_bs)
-            self.assertEqual(_bs.BRAINSTORM_MODEL, 'qwen2.5:1.5b')
+            self.assertEqual(_bs.BRAINSTORM_MODEL, 'qwen3:4b-instruct')
 
     def test_env_override(self):
         import importlib

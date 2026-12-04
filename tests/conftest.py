@@ -110,7 +110,11 @@ TEST_ISOLATION = {
     # —— P0-1 LAN 鉴权 → 测试豁免（2026-11-05 产品化加固批）：既有 dashboard
     #    测试全走 TestClient（remote_addr=127.0.0.1 回环本就免验），此键是
     #    双保险——防模块级 _LAN_AUTH 在非回环场景意外拦测试 ——
-    "XIAOJU3_TEST_NO_LAN_AUTH": "1",
+    # —— A 案 bge 微服务（2026-12-02）：测试态物理禁自动拉起（同 ollama 闸
+    #    思路：单测绝不真起子进程服务；嵌入不可用路径走客户端回退）。
+    #    真加载用例（test_bge_service.RealServiceLoadTests）在用例内显式
+    #    置 AUTOLAUNCH=1 自担责任，不受此处影响 ——
+    "XIAOJU3_BGE_SERVICE_AUTOLAUNCH": "0",
 }
 os.environ.update(TEST_ISOLATION)
 

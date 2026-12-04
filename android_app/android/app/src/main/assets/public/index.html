@@ -135,7 +135,8 @@ button:disabled { cursor: default; }
     border-radius: 50%;
 }
 .conn-dot--ok   { background: var(--ok);   box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18); }
-.conn-dot--warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18); }
+.conn-dot--warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+.conn-dot--off  { background: #9ca3af; box-shadow: none; cursor: pointer; } }
 
 /* ---------- 失联橙横幅（默认 hidden；MA3 探活触发，恢复自动消失） ---------- */
 .conn-banner {
@@ -609,6 +610,7 @@ button:disabled { cursor: default; }
 }
 .todo-row--done .todo-dot { background: var(--primary); }
 .todo-text { flex: 1; font-size: 14px; color: var(--text-1); line-height: 1.4; }
+.todo-dep-mark { color: #9ca3af; font-size: 11px; margin-left: 6px; flex-shrink: 0; }
 .todo-pri {
     flex: 0 0 auto;
     font-size: 11px;

@@ -15,7 +15,7 @@
    下方、高级折叠之上（层级：扫一扫→6 位码→高级），inputmode=numeric
    +maxlength 6+大字号；
 2) 取码 URL 构造：wss→https / ws→http / 裸地址补 https / 尾斜杠剥离 /
-   非数字剥除 / 未配置缺省 198.18.6.73:8443（node 真跑）；
+   非数字剥除 / 未配置地址时不再回落到开发者占位（node 真跑）；
 3) 404 人话分支：404/网络失败/载荷畸形 → '配对码无效或已过期，请刷新
    电脑上的码'（静态文案+node 真跑 reason 分流）；
 4) adopt 复用锚：pairCodeConnect 内 adoptRelayPayload(JSON.stringify(doc))
@@ -94,7 +94,7 @@ class PairCodeStaticAnchorTests(unittest.TestCase):
 
     def test_pair_fetch_url_builder_static(self):
         """锚②取码 URL 构造（语句形态）：scheme 换算+裸地址补 https+尾斜杠
-        剥离+非数字剥除+未配置缺省 RELAY_DEFAULT_URL（=198.18.6.73:8443）。"""
+        剥离+非数字剥除+未配置地址返回空串（不回落开发者占位）。"""
         block = _span(self.js, "function pairCodeUrl(code, relayAddr) {",
                       "function pairCodeConnect(code, relayAddr) {")
         code = _code_only(block)
@@ -103,7 +103,7 @@ class PairCodeStaticAnchorTests(unittest.TestCase):
                      "if (!src) { src = RELAY_DEFAULT_URL; }",
                      "return scheme + '://' + host + '/pair/' + c;"):
             self.assertIn(stmt, code, "URL 构造语句形态缺失：%s" % stmt)
-        self.assertIn("var RELAY_DEFAULT_URL = 'wss://198.18.6.73:8443';",
+        self.assertIn("var RELAY_DEFAULT_URL = '';",
                       _code_only(self.js))
 
     @unittest.skip("M2.8 错误分类三档改写（network/notfound/other）")
@@ -329,7 +329,7 @@ setTimeout(function () {
       https: M.pairCodeUrl('111111', 'https://198.18.6.73:8443')
     };
     return M.pairCodeConnect('12', '').then(function (rFormat) {
-      return M.pairCodeConnect('888777', '').then(function (rMain) {
+      return M.pairCodeConnect('888777', 'wss://198.18.6.73:8443').then(function (rMain) {
         global.__pair = { urls: urls, rFormat: rFormat, rMain: rMain };
       });
     });
@@ -364,7 +364,7 @@ class PairCodeRuntimeSmokeTests(unittest.TestCase):
 
     def test_pair_code_url_construction_runtime(self):
         """锚②运行时：wss→https / 尾斜杠剥离 / ws→http / 裸地址补 https /
-        未配置缺省 198.18.6.73:8443 / 非数字剥除。"""
+        未配置地址返回空串 / 非数字剥除。"""
         self._skip_if_no_node()
         proc = _run_node("notfound")
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
@@ -375,7 +375,7 @@ class PairCodeRuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(u["wssSlash"], "https://198.18.6.73:8443/pair/123456")
         self.assertEqual(u["ws"], "http://dev.local:9301/pair/654321")
         self.assertEqual(u["bare"], "https://198.18.6.73:8443/pair/999999")
-        self.assertEqual(u["fallback"], "https://198.18.6.73:8443/pair/123456")
+        self.assertEqual(u["fallback"], "")   # 2026-12-04 红线：无地址不构造，不再回落到开发者地址
         self.assertEqual(u["junkStrip"], "https://198.18.6.73:8443/pair/1234")
         self.assertEqual(u["https"], "https://198.18.6.73:8443/pair/111111")
         # 取码只许直连云中继（页面背景 /api/ 探活流量不混入 /pair/ 语义）

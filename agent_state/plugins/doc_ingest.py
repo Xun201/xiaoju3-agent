@@ -19,6 +19,7 @@ import os  # noqa: E402
 import time  # noqa: E402
 import threading  # noqa: E402
 import sqlite3  # noqa: E402
+from bge_service_client import embed_batch as _service_embed  # noqa: E402
 
 _DATA = None      # setup 注入：插件数据目录（knowledge.db 落盘位）
 _DB = "knowledge.db"
@@ -402,14 +403,28 @@ def teardown():
 
 
 # ==================== 向量嵌入管线（#352 二期切片 a，2026-10-26） ====================
-# Embedding = 本地 Ollama nomic-embed-text（768 维，全本地零 API 费）；向量以
-# float32 BLOB 存 chunks.embedding；检索层（切片 b）消费。降级纪律：Ollama/
-# 模型不可用 → 后台任务静默退出打日志，下次摄取自动重试——绝不阻塞摄取主链。
+# 2026-12-02 起嵌入改走本地 HF bge（BAAI/bge-small-zh-v1.5，512 维，与 Hindsight
+# 共享 F:\Hindsight\models 缓存，零下载不占 ollama）；ollama 仅作显式配置备选。
+# 向量以 float32 BLOB 存 chunks.embedding；降级纪律：嵌入不可用 → 后台任务
+# 静默退出打日志，下次摄取自动重试——绝不阻塞摄取主链。
 _OLLAMA_URL = os.environ.get("XIAOJU3_OLLAMA_URL", "http://localhost:11434")
-_EMBED_MODEL = os.environ.get("XIAOJU3_EMBED_MODEL", "nomic-embed-text")
+_EMBED_MODEL = os.environ.get("XIAOJU3_EMBED_MODEL", "BAAI/bge-small-zh-v1.5")
 _EMBED_BATCH = 16
 _EMBED_ROUND_CAP = 400   # 单轮补嵌上限（防首库大批量长跑；重摄自动续）
 _embed_job = {"running": False, "done": 0, "total": 0, "error": ""}
+
+# 嵌入执行体（2026-12-02 卡点治理后）：进程内零 torch，嵌入统一走独立微服务
+# 通道（_service_embed = bge_service_client.embed_batch，模块顶部导入）。
+
+
+def _hf_embed_batch(texts):
+    """本地 HF bge 批量嵌入（512 维），失败返回 None（原因已打印）。
+
+    2026-12-02 卡点2/3/4 治理：进程内不再加载 torch（冻结包带 torch=外接
+    显卡）——改走独立微服务通道：bge_service_client 按需拉起
+    bge_embed_service.py（用发现的 Hindsight venv python，闲置 5 分钟自退，
+    单实例端口锁）；发现不到环境/服务起不来 → None＋显式原因，调用方降级。"""
+    return _service_embed(list(texts))
 
 
 def _ensure_embedding_col(db):
@@ -423,9 +438,9 @@ def _ensure_embedding_col(db):
 def _pack_vec(vec):
     """float 列表 → float32 BLOB。
 
-    批172 注（挂账补齐）：nomic-embed-text 输出 768 维，打包后
-    len(blob) == 768*4 == 3072 字节——测试锚 test_packed_blob_len_3072
-    固定此形态，防嵌入维度被静默换型（换模型/改维度时此锚必红，须有意改）。"""
+    批172 注（挂账补齐，2026-12-02 更新）：bge-small-zh-v1.5 输出 512 维，打包后
+    len(blob) == 512*4 == 2048 字节——测试锚 test_packed_blob_len_3072
+    （同步改锚为 2048/512 维）固定此形态，防嵌入维度被静默换型（换模型/改维度时此锚必红，须有意改）。"""
     import struct
     return struct.pack(f"{len(vec)}f", *[float(x) for x in vec])
 
@@ -461,11 +476,27 @@ def embed_status():
 
 
 def _ollama_embed_batch(texts):
-    """批量调 Ollama /api/embed → float32 BLOB 列表。非 200/长度不符皆抛异常。
+    """批量取嵌入 → float32 BLOB 列表。非 200/长度不符皆抛异常。
+    2026-12-02 起首选本地 HF bge（不占 ollama）；XIAOJU3_EMBED_BACKEND=ollama
+    或 bge 加载失败且显式配置了 ollama 时走 ollama /api/embed 备选。
 
-    返回形态锚（批172）：每条 BLOB len==3072（768 维 float32 打包），
-    仓库锚 test_packed_blob_len_3072 固定；换嵌入模型改维度须同步改锚。"""
+    返回形态锚（批172，2026-12-02 更新）：bge-small-zh-v1.5 每条 BLOB
+    len==2048（512 维 float32 打包），仓库锚同步改 512/2048；
+    换嵌入模型改维度须同步改锚。"""
     import requests
+    embs = None
+    backend = os.environ.get("XIAOJU3_EMBED_BACKEND", "hf")
+    if backend == "hf":
+        vecs = _hf_embed_batch(texts)
+        if vecs is not None:
+            _embed_health["fail"] = 0
+            _embed_health["last_ok_ts"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            return [_pack_vec(e) for e in vecs]
+        # bge 不可用且未显式指定 ollama 备选 → 直接抛（降级链在调用方）
+        if os.environ.get("XIAOJU3_EMBED_FALLBACK_OLLAMA") != "1":
+            raise RuntimeError(
+                "bge 嵌入服务不可用（原因见上方 [bge] 日志），"
+                f"且未启用 ollama 备选（XIAOJU3_EMBED_FALLBACK_OLLAMA=1）")
     try:
         resp = requests.post(
             _OLLAMA_URL.rstrip("/") + "/api/embed",
@@ -545,3 +576,94 @@ def _kick_embed_backfill():
     if _embed_job.get("running"):
         return
     threading.Thread(target=_embed_backfill_thread, daemon=True).start()
+
+
+# ==================== 重嵌入口（A 案卡点1④，2026-12-02） ====================
+# 把「旧维度向量」（如 768 维 nomic 形态 BLOB 3072 字节）与 NULL 重嵌为当前
+# bge 维度（512，BLOB 2048 字节）。与 _vector_top 的维度跳过配合：读取侧
+# 始终跳过维度不符行（检索永不依赖重嵌完成），本入口只负责把跳过的行逐步
+# 接回语义链。
+_reembed_job = {"running": False, "done": 0, "remaining": None,
+                "failed": [], "error": "", "dim": 0}
+
+
+def reembed_stale_vectors(db_path=None, batch=16, stop=None):
+    """重嵌旧维度/空缺向量 → 当前 bge 维度。幂等、可中断、失败逐条点名。
+
+    - db_path 可注入（测试/隔离副本验证；缺省走 _db() 生产库）。
+    - 幂等：只碰 embedding IS NULL 或 LENGTH(embedding) != 当前维度*4 的行；
+      重复调用空转即停，绝不重写已经正确的行。
+    - 可中断：stop() 回调返回真即停；逐批 commit，中断保留已完成批次。
+    - 失败逐条点名：失败行记 (rowid, doc_title, 原因)，不打断其余行。
+    返回 {"done", "remaining", "failed", "dim", "error"}。"""
+    db = sqlite3.connect(db_path) if db_path else _db()
+    try:
+        _ensure_embedding_col(db)
+        probe = _service_embed(["维度探测"])
+        if not probe:
+            return {"done": 0, "remaining": None, "failed": [],
+                    "dim": 0, "error": "嵌入服务不可用（原因见 [bge] 日志）"}
+        dim = len(probe[0])
+        expect = dim * 4
+        done, failed = 0, []
+        while True:
+            rows = db.execute(
+                "SELECT rowid, doc_title, text FROM chunks "
+                "WHERE embedding IS NULL OR LENGTH(embedding) != ? LIMIT ?",
+                (expect, batch)).fetchall()
+            if not rows:
+                break
+            try:
+                vecs = _service_embed([r[2] for r in rows])
+            except Exception:
+                vecs = None
+            if not vecs or len(vecs) != len(rows):
+                for (rid, title, _t) in rows:
+                    failed.append((int(rid), title or "",
+                                   "嵌入服务批量失败（原因见 [bge] 日志）"))
+                break
+            for (rid, title, _t), v in zip(rows, vecs):
+                if not isinstance(v, list) or len(v) != dim:
+                    bad = len(v) if isinstance(v, list) else "?"
+                    failed.append((int(rid), title or "",
+                                   "返回维度 %s != %s" % (bad, dim)))
+                    continue
+                db.execute("UPDATE chunks SET embedding=? WHERE rowid=?",
+                           (_pack_vec(v), rid))
+                done += 1
+            db.commit()
+            if stop and stop():
+                break
+        remaining = db.execute(
+            "SELECT COUNT(*) FROM chunks WHERE embedding IS NULL "
+            "OR LENGTH(embedding) != ?", (expect,)).fetchone()[0]
+        return {"done": done, "remaining": remaining, "failed": failed,
+                "dim": dim, "error": ""}
+    finally:
+        db.close()
+
+
+def _reembed_thread():
+    global _reembed_job
+    _reembed_job = {"running": True, "done": 0, "remaining": None,
+                    "failed": [], "error": "", "dim": 0}
+    try:
+        res = reembed_stale_vectors()
+        _reembed_job.update(res)
+    except Exception as e:
+        _reembed_job["error"] = str(e)[:160]
+    finally:
+        _reembed_job["running"] = False
+
+
+def kick_reembed():
+    """非阻塞拉起重嵌线程（已在跑则跳过）。进度看 reembed_status()。"""
+    if _reembed_job.get("running"):
+        return False
+    threading.Thread(target=_reembed_thread, daemon=True).start()
+    return True
+
+
+def reembed_status():
+    """重嵌进度（只读快照）。"""
+    return dict(_reembed_job)

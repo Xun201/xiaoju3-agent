@@ -73,7 +73,10 @@ datas=[
     # 只在 PYZ 里没用——子进程要的是磁盘上的真文件，缺了就永远刷
     # 「直灌脚本缺失，跳过」，记忆全卡在池子里进不了库（实测 11-10→11-25 断 15 天）。
     ('hindsight_batch_import.py', '.'),  # 直灌脚本（import 同目录 memory_buffer，必须同落 _internal 根）
-    ('memory_buffer.py', '.'),           # 缓冲池模块（直灌脚本子进程 import 用）
+    ('memory_buffer.py', '.'),           # 缓存池模块（直灌脚本子进程 import 用）
+    ('bge_embed_service.py', '.'),       # A 案嵌入微服务脚本（2026-12-02 卡点4）：
+                                         # bge_service_client 用发现的 Hindsight venv python
+                                         # 子进程拉起——必须在磁盘（datas），只在 PYZ 等于没有
 ] + pw_datas + ytdlp_datas + _mr_datas + [
     # ── Tcl/Tk 9 脚本库 zip（UI 三期截图遮罩 tkinter 运行依赖，2026-10-26）：
     #    Tk9 新 zipfs 布局——PyInstaller 6.22 hook 只收 DLL/_tkinter.pyd 不收

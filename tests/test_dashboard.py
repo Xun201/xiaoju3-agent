@@ -348,23 +348,22 @@ class HistoryApiTests(HistoryApiTestsBase):
         return {_dash.RELAY_VIA_HEADER: "relay"}
 
     def test_history_guest_via_relay_gets_empty(self):
-        """访客（中继来源，无身份头）拉历史必须空列表，绝不泄 50 条旧记录。"""
+        """中继访客（无身份头）→ 门禁 403，私有历史绝不泄
+        （2026-12-03 身份制门禁：访客不再有 200-空列表级访问）。"""
         self._write_history([
             {"role": "user", "content": "隐私问题甲"},
             {"role": "assistant", "content": "隐私回答乙"},
         ])
-        payload = self.client.get(
-            "/api/history", headers=self._relay_guest_headers()).get_json()
-        self.assertEqual(payload["code"], 200)   # 200+空列表=干净登录页，不 403
-        self.assertEqual(payload["data"]["messages"], [])
+        r = self.client.get("/api/history",
+                            headers=self._relay_guest_headers())
+        self.assertEqual(r.status_code, 403)
 
     def test_history_guest_terminal_source_also_isolated(self):
-        """访客经 terminal 通道同样隔离（ secretary 探针实测的另一入口）。"""
-        payload = self.client.get(
+        """中继访客经 terminal 通道 → 门禁 403 同样隔离。"""
+        r = self.client.get(
             "/api/history?source=terminal",
-            headers=self._relay_guest_headers()).get_json()
-        self.assertEqual(payload["code"], 200)
-        self.assertEqual(payload["data"]["messages"], [])
+            headers=self._relay_guest_headers())
+        self.assertEqual(r.status_code, 403)
 
     def test_history_loopback_creator_unaffected(self):
         """对照：回环（本机控制台）=creator，历史照常返回——没焊死老板的门。"""
@@ -2533,7 +2532,9 @@ class TodosFrontendAnchorTests(unittest.TestCase):
         with open(os.path.join(PROJECT_ROOT, "console.js"),
                   "r", encoding="utf-8") as f:
             js = f.read()
-        self.assertIn("fetch('/api/todos')", js)
+        # 2026-12-03 依赖骨架：普通轮询仍打 /api/todos（三元含
+        # ?view=next 仅「接下来」开关启用时生效——既有轮询零回归）
+        self.assertIn("fetch(todoNextView ? '/api/todos?view=next' : '/api/todos')", js)
         self.assertIn("TODOS_REFRESH_MS = 30000", js)
         # 尾巴 1：复选框双向——勾=done、取消=reopen（动态 action 端点）
         self.assertIn("class=\"todo-check\"", js)
@@ -3555,49 +3556,6 @@ class PanelSwitchTests(unittest.TestCase):
             resp = self.client.post("/api/brainstorm/evaluate",
                                     json={"selected": ["x"]})
         self.assertEqual(resp.status_code, 403)
-
-
-class DiscoveryResponderTests(unittest.TestCase):
-    """批165：UDP 探针-应答服务发现（PC IP 漂移根治，零新依赖）。"""
-
-    def _start(self, **kw):
-        import discovery_responder as dr
-        return dr.start_discovery_responder(**kw)
-
-    def test_probe_gets_reply_with_ip_and_info(self):
-        import discovery_responder as dr
-        import socket
-        t = self._start(get_info=lambda: {"port": 5003, "version": "t"},
-                        port=0 if False else dr.DISCOVER_PORT + 1)
-        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        c.settimeout(5)
-        c.sendto(b"XIAOJU_DISCOVER", ("127.0.0.1", dr.DISCOVER_PORT + 1))
-        data, _ = c.recvfrom(512)
-        c.close()
-        info = json.loads(data.decode("utf-8"))
-        self.assertTrue(info["ip"])
-        self.assertEqual(info["port"], 5003)
-        self.assertEqual(info["version"], "t")
-
-    def test_non_probe_payload_ignored(self):
-        import discovery_responder as dr
-        import socket
-        self._start(port=dr.DISCOVER_PORT + 2)
-        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        c.settimeout(1.5)
-        c.sendto(b"random-noise", ("127.0.0.1", dr.DISCOVER_PORT + 2))
-        with self.assertRaises(socket.timeout):
-            c.recvfrom(512)
-        c.close()
-
-    def test_discovery_enabled_env_switch(self):
-        import discovery_responder as dr
-        with mock.patch.dict(os.environ, {"XIAOJU3_DISCOVERY_ENABLED": "0"}):
-            self.assertFalse(dr.discovery_enabled())
-        with mock.patch.dict(os.environ, {"XIAOJU3_DISCOVERY_ENABLED": "1"}):
-            self.assertTrue(dr.discovery_enabled())
-
-
 class EmbedBackendSourceTests(unittest.TestCase):
     """批170（秘书纪律）：embed_backend 状态不许来自伪装运行态的兜底实例
     ——活实例标 source=运行态，文件兜底必须显式标「非运行态」。"""

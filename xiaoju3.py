@@ -58,8 +58,7 @@ ENV_WRITE_ALLOWLIST = frozenset({
     "XIAOJU3_HINDSIGHT_BASE", "XIAOJU3_HINDSIGHT_TOKEN",
     # [批172 2026-11-19] 一总多分：分记忆 bank 名 + 总记忆 bank 名
     "XIAOJU3_HINDSIGHT_BANK", "XIAOJU3_HINDSIGHT_TOTAL_BANK",
-    # [M3 批41] LAN 访问码固定（香橙派 mesh agent 与手机浏览器共用）
-    "XIAOJU3_LAN_AUTH_CODE",
+    # XIAOJU3_LAN_AUTH_CODE 已于 2026-12-03 随 LAN 码整体拆除
     # [批47] 造物主内部身份ID（凭证——控制台 Header/中继 token 判据）
     "XIAOJU3_CREATOR_ID",
     # [批69 补同步，2026-11-10] #370 ntfy 四键：.env.example 已含（3861a78）
@@ -229,7 +228,7 @@ except Exception:
 # 本地 Ollama
 LOCAL_URL = os.environ.get("LOCAL_URL", "http://127.0.0.1:11434/api/chat")
 LOCAL_PROBE_URL = os.environ.get("LOCAL_PROBE_URL", "http://127.0.0.1:11434/")
-LOCAL_MODEL = os.environ.get("LOCAL_MODEL", "deepseek-r1:1.5b")
+LOCAL_MODEL = os.environ.get("LOCAL_MODEL", "qwen3:4b-instruct")
 # 本地模型驻留时长（2026-11-21 老板令「本地模型休眠给我常驻关了」）：
 # 原来代码里写死 keep_alive=-1 = 永不卸载，实测 llama-server 常驻吃 5.2GB，
 # 与游戏同时开直接触发 Windows「虚拟内存不足」。改成默认 30s 后自动卸载；
@@ -286,7 +285,7 @@ MAX_MESSAGES = int(os.environ.get("MAX_MESSAGES", "50"))
 
 # 版本号（单一事实源，安装器方案步 A1：/api/status 下发、前端徽标、
 # build_exe.bat 构建时抓取注入 spec/Inno——手写处仅此一处）
-XIAOJU3_VERSION = "2.5.4.6"
+XIAOJU3_VERSION = "2.5.4.8"
 # #222 测试版身份尾巴（2026-11-05）：TEST_BUILD 时版本串自动带 -test——
 # 日志/关于页/HTTP 头全带，排查时一眼分清在跟哪个版本说话。
 if str(os.environ.get("XIAOJU3_TEST_BUILD", "0")).strip().lower() \
@@ -338,7 +337,7 @@ TTS_VOICE = os.environ.get("TTS_VOICE", "")
 DEVICE_TIER = os.environ.get("DEVICE_TIER", "auto")
 
 # medium 档使用的本地小模型
-LOCAL_MODEL_SMALL = os.environ.get("LOCAL_MODEL_SMALL", "qwen2.5:1.5b")
+LOCAL_MODEL_SMALL = os.environ.get("LOCAL_MODEL_SMALL", "qwen3:4b-instruct")
 
 # QQ 群聊触发词（文档 §2.3 / 界面文档 §2.3）
 TRIGGER_WORDS = ["小橘", "小桔", "橘3号", "橘三号", "AI测试"]

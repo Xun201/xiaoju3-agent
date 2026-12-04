@@ -34,18 +34,16 @@ class M4BridgeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         env = {"XIAOJU3_TUNNEL_SECRET": _secret_file(self.tmp.name),
-               "XIAOJU3_TUNNEL_ACCOUNT": "acc-m4",
-               "XIAOJU3_TEST_NO_LAN_AUTH": "1"}
+               "XIAOJU3_TUNNEL_ACCOUNT": "acc-m4"}
         self._env = mock.patch.dict(os.environ, env, clear=False)
         self._env.start()
-        self._lan = mock.patch.object(dash, "_LAN_AUTH", None)
-        self._lan.start()
+        # 2026-12-04：LAN 访问码整体拆除，_LAN_AUTH patch 不复存在；
+        # 鉴权门新语义：回环放行、中继×已配对放行、其余 403（无 env 旁路）
         dash.m4_reset_secret_cache()
         tc._PEER_IDENTITY.clear()
         self.client = dash.app.test_client()
 
     def tearDown(self):
-        self._lan.stop()
         self._env.stop()
         dash.m4_reset_secret_cache()
         tc._PEER_IDENTITY.clear()
@@ -106,20 +104,20 @@ class M4BridgeTests(unittest.TestCase):
         self.assertEqual(d["level"], "creator")
         self.assertEqual(d["via"], "relay")
 
-        # 旧手机（无身份凭证）经隧道=访客，绝不因回环误判造物主
+        # 2026-12-03 身份制门禁：中继访客/伪造/缺签 → 一律 403
+        # （访客不再有 guest 级端点访问——比旧"guest 视图"更收紧）
         r = self.client.get(path, headers=self._relay_headers("", path))
-        self.assertEqual(r.get_json()["data"]["level"], "guest")
-
-        # 伪造签名一律访客
+        self.assertEqual(r.status_code, 403)
         r = self.client.get(path, headers=self._relay_headers(
             idm.CREATOR_ID, path, "0" * 64))
-        self.assertEqual(r.get_json()["data"]["level"], "guest")
-
-        # 缺签名头也一律访客（只收紧不放宽）
+        self.assertEqual(r.status_code, 403)
         r = self.client.get(path, headers={dash.RELAY_VIA_HEADER: "relay"})
-        self.assertEqual(r.get_json()["data"]["level"], "guest")
+        self.assertEqual(r.status_code, 403)
 
     def test_lan_phone_signed_identity(self):
+        """2026-12-03 LAN 概念整体拆除：LAN 直连来源一律 403——
+        连四头 HMAC 正签也不再有放行通道（手机只走中继一条路）。
+        替代锚：签名口径本身由 test_sig_formula 与中继桥签用例覆盖。"""
         s = bytes.fromhex(SECRET_HEX)
         dev = "PHONE-A1B2"
         sig = dash.m4_derive_identity_sig(s, dev, idm.CREATOR_ID, FAR_FUTURE)
@@ -130,21 +128,22 @@ class M4BridgeTests(unittest.TestCase):
         base = {"REMOTE_ADDR": "198.18.1.0"}
         r = self.client.get("/api/identity/status", headers=headers,
                             environ_base=base)
-        self.assertEqual(r.get_json()["data"]["level"], "creator")
+        self.assertEqual(r.status_code, 403)
         bad = dict(headers)
         bad["X-XJ3-Identity-Sig"] = "0" * 64
         r2 = self.client.get("/api/identity/status", headers=bad,
                              environ_base=base)
-        self.assertEqual(r2.get_json()["data"]["level"], "guest")
-        # 过期凭证不认
+        self.assertEqual(r2.status_code, 403)
+        # 过期凭证同样拒
         old = dict(headers)
         old["X-XJ3-Identity-Exp"] = "1"
         r3 = self.client.get("/api/identity/status", headers=old,
                              environ_base=base)
-        self.assertEqual(r3.get_json()["data"]["level"], "guest")
+        self.assertEqual(r3.status_code, 403)
 
     def test_concurrent_pc_and_phone_no_bleed(self):
-        """PC(creator) 与手机(guest) 并发同端点，身份绝不串号。"""
+        """PC(creator) 与手机(中继访客) 并发同端点：pc=creator、
+        手机=403（2026-12-03 新门禁），身份绝不串号。"""
         path = "/api/identity/status"
         barrier = threading.Barrier(2, timeout=20)
         out = {}
@@ -153,13 +152,16 @@ class M4BridgeTests(unittest.TestCase):
             c = dash.app.test_client()
             barrier.wait()
             r = c.get(path, headers=headers)
-            out[tag] = r.get_json()["data"]["level"]
+            body = r.get_json()
+            out[tag] = (body.get("data") or {}).get("level") \
+                if r.status_code == 200 else "rejected:%d" % r.status_code
 
         t1 = threading.Thread(target=fire, args=("pc", {}))
         t2 = threading.Thread(target=fire, args=(
             "phone", self._relay_headers("", path)))
         t1.start(); t2.start(); t1.join(30); t2.join(30)
-        self.assertEqual(out, {"pc": "creator", "phone": "guest"})
+        self.assertEqual(out["pc"], "creator")
+        self.assertEqual(out["phone"], "rejected:403")
 
     # ---- ③ 云端盖章验签 + 派发门禁 ----
     def test_trusted_peer_identity_attestation(self):
@@ -189,8 +191,10 @@ class M4BridgeTests(unittest.TestCase):
                         return_value=(True, {"task_id": "T2"}, True)) as sub2:
             r2 = self.client.post(path, json=body,
                                   headers=self._relay_headers("", path))
+            # 2026-12-03 身份制门禁：中继访客在鉴权门即 403（比 LV4 层更前置）
             self.assertEqual(r2.status_code, 403)
-            self.assertIn("LV4", r2.get_json()["error"])
+            self.assertIn("需要已配对的设备身份",
+                          r2.get_json()["error"])
             self.assertFalse(sub2.called)
 
     def test_cors_allows_identity_headers(self):

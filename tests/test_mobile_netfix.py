@@ -139,7 +139,10 @@ class EmptyBaseGuardAnchorTests(unittest.TestCase):
         send_block = _span(self.js, "function sendMessage(text) {", "function sendRaw(")
         self.assertIn("(!BASE && inApk() && !RELAY.on)", send_block)
         self.assertIn("draftPush(text);", send_block)
-        self.assertIn("ensurePairGate(true);", send_block)   # 发送动作=无视 dismissal 强制引导
+        # 2026-12-03 老板令：发送绝不自动弹配对门（入草稿+toast 即可；
+        # 手动连接入口=点状态灯）。旧断言 ensurePairGate(true) 已随门禁撤销。
+        self.assertNotIn("ensurePairGate(true)", send_block,
+                         "发送路径不许再强制弹配对门")
 
     def test_pair_gate_functions_present(self):
         """配对门四件套（22b0d12 形态回迁）：载荷解析/逐候选探活/扫码器/

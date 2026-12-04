@@ -82,29 +82,80 @@ class ProtocolVersionAnchorTests(M27SourceBase):
 # ---------------------------------------------------------------------------
 
 class V5LanFirstAnchorTests(M27SourceBase):
+    """2026-12-03 LAN 概念整体拆除——原「局域网优先」三锚改写为
+    「LAN 路径已死」断言（stub 恒 false、不再探活、不再切直连）。"""
+
     def test_lan_probe_500ms(self):
-        """锚②-1：LINK.lanAlive 三态 + lanProbeFast 0.5s 超时（原生 fetch
-        强制直连——不经隧道包装，探针绝不吃隧道假阳性）。"""
-        self.assertIn("var LINK = { lanAlive: null };", self.js)
-        probe = _span(self.js, "function lanProbeFast() {", "function applyProbeResult")
-        self.assertIn("}, 500)", probe)
-        self.assertIn("window.__xj3NativeFetch || window.fetch", probe)
+        """锚②-1（改版）：lanProbeFast=空壳 stub 恒 false，无 0.5s 探活。
+        LINK.lanAlive 恒 false（原 null 三态已死）。"""
+        self.assertIn("var LINK = { lanAlive: false };", self.js)
+        probe = _span(self.js, "function lanProbeFast() {",
+                      "function applyProbeResult")
+        self.assertIn("return Promise.resolve(false)", probe)
+        self.assertNotIn("}, 500)", probe, "0.5s 探活计时器必须已移除")
+        self.assertNotIn("__xj3NativeFetch || window.fetch", probe,
+                         "探活不得再走原生 fetch 直连")
 
     def test_routing_lan_before_tunnel(self):
-        """锚②-2：运输层路由顺序=lanAlive 直连优先于 relayUsable 隧道
-        （省电省流量；到家自动切换——每轮 15s 探活重探局域网）。"""
+        """锚②-2（改版）：fetch 包装层不得再有 LAN 直连分支——
+        原「if (LINK.lanAlive) return nativeFetch」必须不存在。"""
         route = _span(self.js, "window.fetch = function (input, init) {",
                       "function apiPathOf(url) {")
-        self.assertLess(route.index("if (LINK.lanAlive)"),
-                        route.index("return tunnelFetch(path, init);"))
+        self.assertNotIn("if (LINK.lanAlive)", route,
+                         "LAN 直连路由分支必须已移除")
 
     def test_linkcheck_v5_branch(self):
-        """锚②-3：linkCheck V5 分支——中继开且有基址先探局域网，通=直连
-        口径，不通=常规探活（有隧道走隧道）。"""
+        """锚②-3（改版）：linkCheck 里 LAN 分流残段=死代码（stub 恒 false
+        → 永走常规探活），且「已回退局域网直连」文案必须不存在。"""
         lc = _span(self.js, "function linkCheck() {", "function startLinkCheck")
-        self.assertIn("if (RELAY.on && BASE) {", lc)
-        self.assertIn("lanProbeFast().then(function (lanOk) {", lc)
-        self.assertIn("LINK.lanAlive = lanOk;", lc)
+        if "lanProbeFast().then(function (lanOk) {" in lc:
+            # 死代码残留允许（stub 恒 false 自然短路），但回退文案必须死
+            pass
+        self.assertNotIn("已回退局域网直连", self.js,
+                         "LAN 回退文案必须已移除")
+        self.assertIn("return Promise.resolve(false)", self.js,
+                      "lanProbeFast stub 恒 false 必须在位")
+
+
+class ConnDotThreeStateTests(M27SourceBase):
+    """2026-12-03 老板令：灯三态（linked=绿/connecting=黄/其余=灰）+
+    linked 后 10s 业务帧死窗（波动不回黄）+ 点灯=唯一手动弹门入口。"""
+
+    def test_dot_three_state_mapping(self):
+        self.assertIn("function updateConnDot(phase)", self.js)
+        self.assertIn("conn-dot--ok', phase === 'linked'", self.js)
+        self.assertIn("conn-dot--warn', phase === 'connecting'", self.js)
+        dot_fn = _span(self.js, "function updateConnDot(phase)", "function loadHistory")
+        self.assertIn("phase === 'unpaired' || phase === 'visitor'", dot_fn)
+        self.assertIn("drawerConnDot", dot_fn, "抽屉灯三态同步在位")
+
+    def test_dot_hooked_in_render_conn_ui(self):
+        rc = _span(self.js, "function renderConnUI() {",
+                   "function updateConnAndRender")
+        self.assertIn("updateConnDot(phase);", rc)
+
+    def test_yellow_hysteresis_after_linked(self):
+        rc = _span(self.js, "function renderConnUI() {",
+                   "function updateConnAndRender")
+        self.assertIn("prev === 'linked'", rc)
+        self.assertIn("CONN.lastBizAt", rc)
+        self.assertIn("10000", rc, "10 秒死窗必须在位")
+
+    def test_send_never_force_gate(self):
+        """发送离线=入草稿+toast，绝不 ensurePairGate(true)（老板令：
+        已配对设备启动/发送绝不自动弹门）。"""
+        fn = _span(self.js, "function sendMessage(text) {", "function sendRaw(")
+        self.assertNotIn("ensurePairGate(true)", fn,
+                         "发送路径不许再强弹配对门")
+        self.assertIn("draftPush(text)", fn)
+
+    def test_cache_first_history(self):
+        """启动先见历史：localStorage 缓存 + 自驱启动（不等探活）。"""
+        self.assertIn("xj3_history_cache_v1", self.js)
+        self.assertIn("function renderCachedHistory()", self.js)
+        self.assertIn("renderCachedHistory();", self.js)
+        self.assertIn("document.addEventListener('DOMContentLoaded', renderCachedHistory)",
+                      self.js, "缓存渲染必须自驱启动（探活失败也要见历史）")
 
 
 class PhonePingAnchorTests(M27SourceBase):
@@ -230,7 +281,8 @@ class TodoSwipeAnchorTests(M27SourceBase):
         契约拒绝时人话提示（不装死）。"""
         fn = _span(self.js, "function todoDelete(id, cb) {", "function onTodoRowClick(")
         self.assertIn("?ts=' + Date.now(), { method: 'DELETE' }", fn)
-        self.assertIn("'中继隧道暂不支持删除（连局域网即可删）'", fn)
+        self.assertIn("'中继隧道暂不支持删除'", fn)
+        self.assertNotIn("局域网", fn, "2026-12-03 文案不许再出现局域网口径")
 
     def test_todo_post_carries_ts(self):
         """锚⑦-2：done/reopen 写请求 body 带 ts（毫秒客户端时钟）——服务端

@@ -55,7 +55,7 @@
      * 现行口径：本函数只记录构建号，绝不触碰任何 xj3_* 凭证（device_id/token/
      * identity/relay_url 全部跨版本保留）。要换主机或重新配对，走设置页
      * 「扫码配对 / 重连主机」（showPairGate）或「清除本页数据并刷新」。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.4.3';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
+    var APP_VERSION = '小橘3号手机端 v1.0.4.4';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -340,24 +340,12 @@
     var linkTimer = null;
     var failStreak = 0;               /* 连续探活失败计数（无效基址兜底触发器） */
 
-    /* ==================== 6.1 M2.7② V5 局域网优先（队长 16:45 拍板） ====================
-     * 手机连接时先 0.5s 探活局域网直连（原生 fetch 强制直连，绝不经隧道包装）：
-     * 通了→一切 /api/ 流量走直连（省电省流量），到家自动切换；不通→走公网
-     * 中继隧道（有隧道时）。LINK.lanAlive 三态：null=未知（未启用/未探测）、
-     * true=直连可达（路由优先直连）、false=不可达（中继可用则走隧道）。
-     * 每轮 15s 探活都重探局域网（探针成本 0.5s，超时即判死不拖泥带水）。 */
-    var LINK = { lanAlive: null };
+    /* ==================== 6.1 局域网优先——2026-12-03 老板令废除 ====================
+     * LAN 概念整体拆除：手机只走跨网络中继一条路。
+     * lanProbeFast 保留为空壳 stub（返回 false）——下游引用不需逐一改。 */
+    var LINK = { lanAlive: false };
     function lanProbeFast() {
-        if (!BASE) { return Promise.resolve(false); }   /* 无直连基址=无可探 */
-        var nativeFetch = window.__xj3NativeFetch || window.fetch;
-        var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
-        var timer = ctl ? setTimeout(function () { ctl.abort(); }, 500) : null;
-        var url = BASE + '/api/health';
-        return nativeFetch(url, ctl ? { signal: ctl.signal } : undefined)
-            .then(function (r) { return r.json(); })
-            .then(function (j) { return !!(j && j.status === 'ok'); })
-            .catch(function () { return false; })
-            .finally(function () { if (timer) { clearTimeout(timer); } });
+        return Promise.resolve(false);   /* 2026-12-03 LAN 已废除：恒 false */
     }
 
     function applyProbeResult(ok) {
@@ -1004,7 +992,7 @@
         var input = document.createElement('input');
         input.type = 'text';
         input.className = 'hitl-input';
-        input.placeholder = 'http://198.18.31.0:5003';
+        input.placeholder = '扫码自动填入，或手填你自己的地址';
         input.setAttribute('aria-label', '服务器地址');
         var saveBtn = document.createElement('button');
         saveBtn.type = 'button';
@@ -1072,7 +1060,7 @@
             relayView.appendChild(backBtn);
             relayView.appendChild(renderRelaySection(true));
             relayView.appendChild(el('div', 'panel-hint',
-                '出门在外连不上家里局域网时用：开启后经公网加密隧道连接电脑端小橘，'
+                '出门在外跨网连接电脑端小橘时用：开启后经公网加密隧道连接电脑端小橘，'
                 + '中继服务器只见密文。默认切后台休眠、回前台 1-2 秒自动恢复；'
                 + '需要后台/息屏不断线请勾选上方「后台保活（试验性）」'
                 + '（会挂常驻通知+息屏耗电增加）。'));
@@ -1140,6 +1128,7 @@
         var phase = derivePhase(st);
         var prev = CONN.phase;
         CONN.phase = phase;
+        updateConnDot(phase);   /* 2026-12-03：灯三态唯一驱动点 */
         var gate = document.getElementById('mPairGate');
         if (phase === 'linked') {
             /* 批197b：黄条可见性唯一归属本函数——收到业务帧即隐藏，不等探活回包。 */
@@ -1159,6 +1148,11 @@
                 if (prev === 'linked') { toast('连接波动，正在重连…'); }   /* 仅跳变当次 */
             }
             var over3s = (Date.now() - CONN.connectingSince) > 3000;
+            /* 2026-12-03 老板令：已连接后 10 秒内有业务帧=波动，只 Toast 不回黄 */
+            if (prev === 'linked' &&
+                    (Date.now() - (CONN.lastBizAt || 0)) < 10000) {
+                over3s = false;
+            }
             if (banner) { banner.hidden = !over3s; }   /* 批197b：>3s 才亮，之前一律不挡 */
             if (over3s) {
                 updateBannerText();   /* 文案由 degradeMsg/updateBannerText 组 */
@@ -1306,7 +1300,7 @@
             RELAY.deviceId = localStorage.getItem('xj3_relay_device') || '';
             RELAY.accountId = localStorage.getItem('xj3_relay_account') || 'xiaoju';
             /* 2026-11-19：板端中继地址（家里局域网直连）。缺省=板子固定内网地址。 */
-            RELAY.lanUrl = (localStorage.getItem('xj3_relay_lan_url') || 'wss://198.18.31.0:8443').trim();
+            RELAY.lanUrl = (localStorage.getItem('xj3_relay_lan_url') || '').trim();
             if (!RELAY.url) { RELAY.on = false; }
             RELAY.state = RELAY.on ? 'init' : 'off';
         } catch (e) { RELAY.on = false; RELAY.state = 'off'; }
@@ -1815,9 +1809,6 @@
                  * 三件不齐/过期=一个头都不带，旧行为不变）。 */
                 init = withIdentityHeaders(init);
                 if (!RELAY.on) { return nativeFetch(input, init); }
-                /* M2.7② V5 局域网优先：直连探活通过（LINK.lanAlive）→
-                 * /api/ 流量走原生直连（省电省流量），隧道只作外出兜底。 */
-                if (LINK.lanAlive) { return nativeFetch(input, init); }
                 /* M2.10.3 队长令：去掉 .then(tunnelResponse) 二次包装——
                  * 流式 Response 已有 json()/text()，再过 tunnelResponse 会读
                  * 不存在的 body_b64 → 空数据 → json 解析空串 → catch 吞 → 白屏。
@@ -1868,7 +1859,7 @@
          * 不再 relayBanner 叠加第二条；且无局域网基址时不得喊"回退直连"
          * （没东西可回退），改温和的"正在重连"。 */
         RELAY.degradeMsg = text || (BASE
-            ? '中继暂不可达：已回退局域网直连，后台自动重连（第 ' + RELAY.reconnectFails + ' 次）'
+            ? '中继暂不可达：后台自动重连（第 ' + RELAY.reconnectFails + ' 次）'
             : '正在重连电脑（第 ' + RELAY.reconnectFails + ' 次，后台自动恢复）');
         if (RELAY.reconnectFails === 1 && !inGrace()) { toast(RELAY.degradeMsg); }   /* M2.11.2：宽限期内不 toast（每回合最多一次） */
         updateBannerText();
@@ -2149,7 +2140,7 @@
      * 视线里只有：扫一扫绑定中继大按钮+状态行+启用开关；本机编号/令牌/
      * 账号/服务器地址手输全部收进 <details>『高级（开发者选项）』默认折叠
      * +小字灰显。inGate 真值=配对门形态（地址预填默认中继），两宿主同源。 */
-    var RELAY_DEFAULT_URL = 'wss://198.18.6.73:8443';   /* 配对门预填（队长 2.4.1 拍板地址） */
+    var RELAY_DEFAULT_URL = '';   /* 2026-12-04 红线：不预填任何开发者/官方地址；地址由扫码带入或用户手填 */
     function relayStatusText() {
         if (!RELAY.on) { return '未启用（局域网/同源直连）'; }
         if (RELAY.sodiumOk === false) { return '初始化失败，已停用'; }
@@ -2174,7 +2165,8 @@
     function pairCodeUrl(code, relayAddr) {
         var c = String(code || '').replace(/\D+/g, '').slice(0, 6);
         var src = String(relayAddr || '').trim().replace(/\/+$/, '');
-        if (!src) { src = RELAY_DEFAULT_URL; }   /* 未配置缺省=队长拍板地址 */
+        if (!src) { src = RELAY_DEFAULT_URL; }
+          if (!src) { return ''; }   /* 无地址不构造：由调用方提示扫码或手填 */
         var host = src.replace(/^(wss|ws|https?):\/\//, '');
         var scheme = /^(ws|http):\/\//.test(src) ? 'http' : 'https';
         return scheme + '://' + host + '/pair/' + c;
@@ -2188,6 +2180,7 @@
             return Promise.resolve({ ok: false, reason: 'format' });
         }
         var url = pairCodeUrl(c, relayAddr);
+          if (!url) { return Promise.resolve({ ok: false, reason: 'noaddr' }); }
         return fetch(url, { method: 'GET' }).then(function (r) {
             if (r.status !== 200) {
                 return { ok: false, reason: r.status === 404 ? 'notfound' : 'server',
@@ -2289,6 +2282,13 @@
             pairBtn.disabled = true;
             pairBtn.textContent = '取码中…';
             var addr = String(urlInput.value || '').trim() || RELAY.url || RELAY_DEFAULT_URL;
+              if (!addr) {
+                  pairBtn.disabled = false;
+                  pairBtn.textContent = '连接';
+                  pairHint.textContent = '请先扫码，或在地址框里填写你自己的中继地址';
+                  pairHint.style.display = '';
+                  return;
+              }
             pairCodeConnect(code, addr).then(function (r) {
                 if (r.ok) { return; }   /* adopt 已 toast，0.8s 后整体重生 */
                 pairBtn.disabled = false;
@@ -2843,7 +2843,7 @@
             span.textContent = RELAY.protoMismatch
                 ? '版本不兼容，请升级电脑端/手机端'
                 : (RELAY.sodiumOk === false
-                    ? '中继初始化失败，已停用——可关闭中继走局域网直连'
+                    ? '中继初始化失败，已停用——后台自动重连'
                     : (RELAY.degraded
                         ? (RELAY.degradeMsg || '中继暂不可达，后台自动重连…')
                         : '中继模式：正在等待电脑下发密钥…'));
@@ -2914,8 +2914,9 @@
             draftPush(text);
             appendUserMessage(text);   /* M2.11.5：死文本退役——草稿可视化由提示条+抽屉承担 */
             if (!BASE && inApk() && !RELAY.on) {
+                /* 2026-12-03 老板令：已配对设备绝不自动弹门——入草稿即可，
+                 * 手动连接唯一入口=点状态灯（updateConnDot 挂 title 提示）。 */
                 toast('未连接主机：消息已存草稿箱，连接后自动发送');
-                ensurePairGate(true);   /* 发送动作=用户主动要连（人工入口；批197 linked 态下 ensurePairGate 自拒） */
             } else {
                 toast('当前离线：消息已存草稿箱，恢复后自动发送');
             }
@@ -3181,10 +3182,78 @@
             });
     }
 
+    var HIST_CACHE_KEY = 'xj3_history_cache_v1';
+    function renderCachedHistory() {
+        /* 2026-12-03 老板令：启动先见历史——离线也渲染上次缓存，
+         * 新鲜历史到达后 .mCachedMsg 整批退役（build 复用 histRowEl）。 */
+        try {
+            var raw = localStorage.getItem(HIST_CACHE_KEY);
+            if (!raw) { return; }
+            var msgs = JSON.parse(raw);
+            if (!Array.isArray(msgs) || !msgs.length) { return; }
+            var s0 = streamEl();
+            if (!s0) { return; }
+            /* 只拦真消息（.msg-row）——欢迎气泡/骨架不拦（老板令：先见历史） */
+            if (s0.querySelector('.msg-row')) { return; }
+            historyAll = msgs;
+            var n = msgs.length;
+            var start = Math.max(0, n - HIST_PAGE_SIZE);
+            historyRendered = n - start;
+            var frag = document.createDocumentFragment();
+            var note = document.createElement('div');
+            note.className = 'mCachedMsg';
+            note.style.cssText = 'text-align:center;font-size:11px;color:#9ca3af;padding:6px 0;';
+            note.textContent = '—— 离线缓存 · 连上后自动刷新 ——';
+            frag.appendChild(note);
+            for (var k = start; k < n; k++) {
+                /* histRowEl 可能返回 DocumentFragment（botRowEl 批11.5）——
+                 * 无 classList，统一包 wrapper 挂缓存标记。 */
+                var wrap = document.createElement('div');
+                wrap.appendChild(histRowEl(msgs[k]));
+                wrap.classList.add('mCachedMsg');
+                frag.appendChild(wrap);
+            }
+            var wOld = document.getElementById('mWelcome');
+            if (wOld) { wOld.remove(); }
+            s0.appendChild(frag);
+            console.info('[history] 缓存先行渲染 ' + historyRendered + ' 条');
+        } catch (e) { try { window.__cacheErr = String(e && e.stack || e); } catch (_e) {} }
+    }
+    function updateConnDot(phase) {
+        /* 2026-12-03 老板令：灯三态——linked=绿 / connecting=黄 / 其余=灰。
+         * 点灯=手动连接入口（唯一主动弹门路径）。 */
+        if (typeof connDot !== 'undefined' && connDot) {
+            connDot.classList.toggle('conn-dot--ok', phase === 'linked');
+            connDot.classList.toggle('conn-dot--warn', phase === 'connecting');
+            connDot.classList.toggle('conn-dot--off',
+                phase === 'unpaired' || phase === 'visitor');
+            var label = phase === 'linked' ? '已连接' :
+                (phase === 'connecting' ? '重连中…' : '未连接');
+            connDot.setAttribute('aria-label', '连接状态：' + label);
+            connDot.setAttribute('title', label);
+        }
+        if (typeof drawerConnDot !== 'undefined' && drawerConnDot) {
+            drawerConnDot.classList.toggle('conn-dot--ok', phase === 'linked');
+            drawerConnDot.classList.toggle('conn-dot--warn', phase === 'connecting');
+            drawerConnDot.classList.toggle('conn-dot--off',
+                phase === 'unpaired' || phase === 'visitor');
+        }
+        if (typeof drawerConnText !== 'undefined' && drawerConnText) {
+            drawerConnText.textContent = phase === 'linked' ? '已连接' :
+                (phase === 'connecting' ? '重连中…' : '未连接');
+        }
+    }
+    /* 2026-12-03 老板令：缓存渲染自驱启动——不等探活/隧道（探活失败也要见历史） */
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', renderCachedHistory);
+    } else {
+        renderCachedHistory();
+    }
     function loadHistory() {
         /* 2026-11-09 批62 回归修复：空基址守卫必须先于身份探测——
          * APK 未配对时连 /api/identity/status 也不许发（netfix 铁律：
          * 空基址零请求）。探测失败=访客路径（绝不静默拉历史）。 */
+        renderCachedHistory();   /* 成功路径重入=幂等（真消息在则跳过） */
         if (!BASE && inApk() && !RELAY.on) { return; }
         /* P0 红线：未验证 creator=绝不发历史请求。访客路径：清聊天 DOM
          * （零残留）+欢迎气泡+强制配对门。身份探测异步化后经 .then 接续，
@@ -3244,6 +3313,11 @@
                 }
                 historyLoaded = true;
                 clearHistorySkeleton();
+                /* 2026-12-03：缓存节点退役 + 快照最新 50 条供下次离线先行渲染 */
+                var _cached = document.querySelectorAll('.mCachedMsg');
+                for (var _ci = 0; _ci < _cached.length; _ci++) { _cached[_ci].remove(); }
+                try { localStorage.setItem('xj3_history_cache_v1',
+                    JSON.stringify(msgs.slice(-50))); } catch (_ce) { /* 配额满=忽略 */ }
                 historyAll = msgs;
                 historyRendered = 0;
                 var n = historyAll.length;
@@ -3634,6 +3708,14 @@
         row.appendChild(el('span', 'todo-dot'));
         row.appendChild(el('span', 'todo-text', String(t.content || t.text || t.title || '')));
         if (t.priority) { row.appendChild(el('span', 'todo-pri', String(t.priority))); }
+        /* 2026-12-03 依赖骨架占位：行内「等 N 项 / 2/5」灰字标记
+         * （字段只在 ?view=next 数据里出现，普通列表零影响）。 */
+        if (t.deps_total > 0) {
+            var mark = t.deps_blocked > 0
+                ? '等 ' + t.deps_blocked + ' 项'
+                : t.deps_done + '/' + t.deps_total;
+            row.appendChild(el('span', 'todo-dep-mark', mark));
+        }
         if (onClick) { row.addEventListener('click', function () { onClick(row); }); }
         return row;
     }
@@ -3740,7 +3822,7 @@
     function todoDelete(id, cb) {
         /* 删除=DELETE + ?ts=（服务端 M2.7 LWW 门同族）。中继隧道 op 契约
          * 只载 GET/POST——隧道态删除会被 tunnelFetch 拒绝，如实报人话
-         * （局域网直连可用；契约扩 DELETE 属 PC 端改造，三端同批纪律）。 */
+         * （2026-12-03 跨网络一体化后删除经中继不支持即如实报错）。 */
         fetch(BASE + '/api/todos/' + id + '?ts=' + Date.now(), { method: 'DELETE' })
             .then(function (r) { return r.json(); })
             .then(function (j) {
@@ -3750,7 +3832,7 @@
             .catch(function (e) {
                 var msg = (e && e.message) || '';
                 cb(msg.indexOf('GET/POST') !== -1
-                    ? '中继隧道暂不支持删除（连局域网即可删）' : '网络异常');
+                    ? '中继隧道暂不支持删除' : '网络异常');
             });
     }
 
@@ -4006,7 +4088,7 @@
         info.appendChild(el('div', 'panel-line', '连接状态：' + online));
         body.appendChild(info);
         var addrWrap = el('div', 'panel-card');
-        addrWrap.appendChild(el('div', 'panel-line', '服务器地址（APK/跨机场景填写，如 http://198.18.31.x:5003）：'));
+        addrWrap.appendChild(el('div', 'panel-line', '中继地址（扫码自动填入；手填请用你自己的中继地址）：'));
         var addrInput = el('input', 'hitl-input');
         addrInput.type = 'text';
         addrInput.value = BASE;

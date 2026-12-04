@@ -231,9 +231,9 @@ class DegradeAnchorTests(unittest.TestCase):
         deg = _code_only(_span(self.js, "function relayDegrade(text) {",
                                "function relayConnect() {"))
         # M2.11 双横幅案：降级文案只进 RELAY.degradeMsg → updateBannerText
-        # 单一声源；无局域网基址时改温和"正在重连"（没东西可回退）。
+        # 单一声源；LAN 已拆除（2026-12-03），降级文案改"后台自动重连"。
         self.assertIn("RELAY.degradeMsg = text || (BASE", deg)
-        self.assertIn("'中继暂不可达：已回退局域网直连", deg)
+        self.assertIn("'中继暂不可达：后台自动重连", deg)
         self.assertIn("updateBannerText();", deg)
         retry = _code_only(_span(self.js, "function scheduleRelayRetry() {",
                                  "function relayConnect() {"))
@@ -241,14 +241,14 @@ class DegradeAnchorTests(unittest.TestCase):
         self.assertIn("setTimeout(relayConnect, fast ? 3000 : 30000)", retry)
 
     def test_wrapper_falls_back_to_direct(self):
-        """运输层降级路径：隧道未就绪→原样透传原生 fetch（直连模式，
-        BASE 前缀/同源相对由调用方 url 自带）。"""
-        wrapper = _code_only(_span(self.js, "window.fetch = function (input, init) {",
-                                   "function apiPathOf(url) {"))
+        """2026-12-03 LAN 拆除：fetch 包装层不得再有 lanAlive 直连分支——
+        降级=横幅+自动重连（test_dead_relay_degrades_no_lan_fallback 覆盖），
+        包装层只保留「非 /api 原生放行 + 隧道承运」两条路。"""
+        wrapper = _span(self.js, "window.fetch = function (input, init) {",
+                        "function apiPathOf(url) {")
         self.assertIn("return nativeFetch(input, init);", wrapper)
-        # M2.10.3/V5：路由改 RELAY.on + LINK.lanAlive 直连优先，
-        # 隧道兜底走 tunnelFetch（旧 relayUsable() 判定已退役）
-        self.assertIn("if (LINK.lanAlive)", wrapper)
+        self.assertNotIn("if (LINK.lanAlive)", wrapper,
+                         "LAN 直连分支必须已移除（替代锚：无 LAN 回退）")
         self.assertIn("return tunnelFetch(path, init);", wrapper)
 
     def test_probe_single_impl_untouched(self):
@@ -776,10 +776,9 @@ class RelayRuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(r["r1"]["health"]["status"], "ok",
                          "http_resp 未按 id 关联 resolve：%s" % r["r1"])
 
-    def test_dead_relay_degrades_to_direct(self):
-        """断网降级：wss 握手即败 → 30s 内（本测 400ms 观测窗）降级横幅
-        '中继不可达' + relayState().degraded + fetch 回退直连（BASE 存在时
-        请求进原生 fetch，路径带 BASE 前缀）。"""
+    def test_dead_relay_degrades_no_lan_fallback(self):
+        """断网降级：wss 握手即败 → 降级横幅'中继不可达'+ degraded。
+        2026-12-03 LAN 已拆除：降级后只等中继重连，不回退局域网直连。"""
         self._skip_if_no_node()
         seed = dict(self._RELAY_SEED)
         seed["xj3_mobile_base"] = "http://lan-pc:5003"
@@ -794,16 +793,15 @@ class RelayRuntimeSmokeTests(unittest.TestCase):
                          proc.stderr.decode("utf-8", "replace"))
         r = _parse_marker(proc)
         self.assertTrue(r["relay"]["degraded"], "未进入降级态")
-        # M2.11 双横幅案：降级文案只进 updateBannerText 单一声源（连接横幅），
-        # 独立中继横幅不再叠加；宽限期内 hidden 可为真（M2.11.2 秒弹案），
-        # 故锚文案落点而非显隐，断言更强也更稳。
-        self.assertIn("中继暂不可达：已回退局域网直连", r["connBannerText"],
+        self.assertIn("中继暂不可达：后台自动重连", r["connBannerText"],
                       "降级文案未落到单一声源：%s" % r["connBannerText"])
         self.assertEqual(r["relayBannerText"], "",
                          "M2.11 单一声源：独立中继横幅不得再叠降级文案")
-        # 回退直连：探活经包装层落入原生 fetch 且带 BASE 前缀
-        self.assertTrue(any(u == "http://lan-pc:5003/api/health" for u in r["fetchCalls"]),
-                        "降级后未回退直连（未见 BASE 前缀请求）：%s" % r["fetchCalls"])
+        # LAN 已拆除：降级后不许回退局域网直连（fetch 不应有 BASE 前缀请求）
+        lan_calls = [u for u in r["fetchCalls"]
+                     if "lan-pc:5003" in u and "/api/health" in u]
+        self.assertEqual(lan_calls, [],
+                         "LAN 已拆除但降级后仍回退直连：%s" % r["fetchCalls"])
 
 
 if __name__ == "__main__":

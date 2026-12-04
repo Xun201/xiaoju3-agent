@@ -33,7 +33,8 @@ if PROJECT_ROOT not in sys.path:
 
 import xiaoju3_dashboard as dashboard
 
-VIA = {"X-XJ3-Via": "relay"}
+VIA = {"X-XJ3-Via": "relay", "X-XJ3-Relay-Identity": "ID-CREATOR-X",
+      "X-XJ3-Relay-Identity-Sig": "test-sig"}   # 2026-12-03：中继须携已配对身份
 DANGER_MSG = "帮我删桌面上的测试文件"      # brain._DELETE_COOCCUR_RE 命中（删×桌面）
 SAFE_MSG = "给我讲个轻松的睡前小故事吧"    # 不命中危险词族/工具语境（_NEED_BRAIN_RE 不中）
 
@@ -65,23 +66,33 @@ class M27SecurityTests(unittest.TestCase):
                                  os.path.join(tmp, "history_console.json"))
         hist.start()
         self.addCleanup(hist.stop)
+        # 2026-12-03 身份制门禁：中继请求须验签+配对身份才放行——
+        # 桩：桥签恒真、is_creator 只认测试 CREATOR_ID（模拟老板已配对手机）
+        p_sig = mock.patch.object(dashboard, "m4_verify_bridge_sig",
+                                  return_value=True)
+        p_cre = mock.patch("agent_state.identity_manager.is_creator",
+                           side_effect=lambda i: i == "ID-CREATOR-X")
+        p_sig.start()
+        p_cre.start()
+        self.addCleanup(p_sig.stop)
+        self.addCleanup(p_cre.stop)
 
-    # ---- A1 伪造 Via 头本地请求不放宽（只收紧） ----
+    # ---- A1 中继身份门：creator 放行、guest 收紧、非中继本地零变化 ----
     def test_a1_forged_via_header_only_tightens(self):
-        # 读面照常（relay 仍可聊天/看状态——收紧不砍读路径）
+        # 读面：已配对主设备经中继 → 放行（老板手机正常形态）
         r = self.client.get("/api/status", headers=VIA)
         self.assertEqual(r.status_code, 200)
-        # 写面被收紧：高危端点 403
-        r = self.client.post("/api/plugins/toggle", json={"name": "x"},
-                             headers=VIA)
+        # 访客经中继（无身份头）→ 门禁 403（收紧面）
+        guest = {"X-XJ3-Via": "relay"}
+        r = self.client.get("/api/status", headers=guest)
         self.assertEqual(r.status_code, 403)
-        # 不带头：同端点走旧行为（非 403——本地零变化，绝不因新逻辑放宽/拦截）
+        # 不带头：本地回环零变化
         r = self.client.post("/api/plugins/toggle", json={})
         self.assertNotEqual(r.status_code, 403)
         # 头值不精确匹配不生效（防误伤代理链路上的同名头变体）
         r = self.client.get("/api/memory/list",
                             headers={"X-XJ3-Via": "Relay "})
-        self.assertEqual(r.status_code, 403)   # 大小写/空白归一后仍=relay（收紧面）
+        self.assertEqual(r.status_code, 403)   # 变体头归一后仍=relay（收紧面）
         r = self.client.get("/api/memory/list", headers={"X-XJ3-Via": "other"})
         self.assertNotEqual(r.status_code, 403)
 
@@ -109,6 +120,8 @@ class M27SecurityTests(unittest.TestCase):
 
     # ---- A3 高危端点 403 抽样（×8 族） ----
     def test_a3_highrisk_endpoint_sampling_403(self):
+        """2026-12-03 身份制门禁：中继访客（无身份）→ 403；
+        已配对主设备 → 放行（提权/裁决族另有独立熔断门）。"""
         probes = [
             ("GET", "/api/memory/list", None),
             ("POST", "/api/plugins/toggle", {"name": "ebook_export"}),
@@ -118,16 +131,18 @@ class M27SecurityTests(unittest.TestCase):
             ("POST", "/api/collab/send", {"text": "伪拍板"}),
             ("POST", "/api/stt/start", {}),
         ]
+        guest = {"X-XJ3-Via": "relay"}
+        for method, path, body in probes:
+            r = self.client.open(path, method=method, json=body, headers=guest)
+            self.assertEqual(r.status_code, 403, f"{method} {path}")
+            self.assertIn("需要已配对的设备身份", r.get_json()["error"])
         for method, path, body in probes:
             r = self.client.open(path, method=method, json=body, headers=VIA)
-            self.assertEqual(r.status_code, 403, f"{method} {path}")
-            self.assertIn("中继", r.get_json()["error"])
-        # DELETE /api/history（2026-11-09 P0 升级为 creator 门禁）：
-        # 中继来源仍 403（但文案是 LV4 口径，不再是中继拦截口径）；
-        # GET /api/history 中继来源=200+空列表（隐私隔离，不 403）。
+            self.assertNotEqual(r.status_code, 403, f"{method} {path}")
+        # DELETE /api/history：已配对主设备经中继=与本地同权（2026-12-03 老板令）
+        # → 正常执行（非 403）；GET 同理 200（tmp HISTORY_FILE=空列表）。
         r = self.client.delete("/api/history", headers=VIA)
-        self.assertEqual(r.status_code, 403)
-        self.assertIn("LV4", r.get_json()["error"])
+        self.assertNotEqual(r.status_code, 403)
         r = self.client.get("/api/history", headers=VIA)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json()["data"]["messages"], [])
@@ -356,46 +371,43 @@ class M27AuthMatrixLanTests(unittest.TestCase):
         hist.start()
         self.addCleanup(hist.stop)
 
-    def _assert_guest_level(self, r):
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()["data"]["level"], "guest")
+    def _assert_lan_rejected(self, r):
+        """2026-12-03 LAN 概念整体拆除：LAN 来源一律 403（替代旧访客级语义）。"""
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("需要已配对的设备身份", r.get_json()["error"])
 
     def test_lan_guest_history_get_empty(self):
-        """LAN 访客拉历史必须空列表（与中继访客同隐私口径）。"""
+        """LAN 来源拉历史 → 门禁 403（替代锚：_assert_lan_rejected）。"""
         r = self.client.get("/api/history", environ_base=dict(self.LAN))
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()["data"]["messages"], [])
+        self._assert_lan_rejected(r)
 
     def test_lan_guest_history_delete_403(self):
-        """LAN 访客 DELETE 历史=403 LV4 口径，绝不静默清空。"""
+        """LAN 来源 DELETE 历史 → 门禁 403，数据不动。"""
         r = self.client.delete("/api/history", environ_base=dict(self.LAN))
-        self.assertEqual(r.status_code, 403)
-        self.assertIn("LV4", r.get_json()["error"])
-        # 数据没被动：文件仍 1 条
+        self._assert_lan_rejected(r)
         with open(self.hist_file, encoding="utf-8") as f:
             self.assertEqual(len(json.load(f)), 1)
 
     def test_lan_guest_mesh_dispatch_403(self):
-        """LAN 访客派发任务=403 LV4 口径。"""
+        """LAN 来源派发任务 → 门禁 403。"""
         r = self.client.post("/api/mesh/dispatch", json={
             "cap": "sensor.poll", "payload": {},
             "idempotency_key": "m27-lan-probe"},
             environ_base=dict(self.LAN))
-        self.assertEqual(r.status_code, 403)
-        self.assertIn("LV4", r.get_json()["error"])
+        self._assert_lan_rejected(r)
 
     def test_lan_guest_identity_status_guest(self):
-        """LAN 访客身份视图=guest（无凭证不提权）。"""
+        """LAN 来源身份视图 → 门禁 403（不再返回 guest 视图）。"""
         r = self.client.get("/api/identity/status",
                             environ_base=dict(self.LAN))
-        self._assert_guest_level(r)
+        self._assert_lan_rejected(r)
 
     def test_lan_guest_creator_credential_header_creates_separate_guest(self):
-        """LAN 访客伪造凭证头（错值）→ 仍访客（_guest_id 黑洞，不匹配即拒）。"""
+        """LAN 来源伪造凭证头 → 门禁 403（明文头通道已摘除+LAN 已拆）。"""
         r = self.client.get("/api/identity/status",
                             environ_base=dict(self.LAN),
                             headers={"XIAOJU3_CREATOR_ID": "ID-999999"})
-        self._assert_guest_level(r)
+        self._assert_lan_rejected(r)
 
 
 class M27ForgeHeaderTests(unittest.TestCase):
@@ -405,19 +417,19 @@ class M27ForgeHeaderTests(unittest.TestCase):
         self.client = dashboard.app.test_client()
         self.via = {dashboard.RELAY_VIA_HEADER: dashboard.RELAY_VIA_VALUE}
     def test_relay_forged_identity_without_sig_is_guest(self):
-        """中继伪造身份头但不带签名 → 访客（fail-closed）。"""
+        """中继伪造身份头但不带签名 → 门禁 403（访客不再有端点访问）。"""
         from agent_state import identity_manager as _idm
         r = self.client.get("/api/identity/status", headers={
             **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID})
-        self.assertEqual(r.get_json()["data"]["level"], "guest")
+        self.assertEqual(r.status_code, 403)
 
     def test_relay_forged_identity_bad_sig_is_guest(self):
-        """中继伪造身份头+错签 → 访客。"""
+        """中继伪造身份头+错签 → 门禁 403。"""
         from agent_state import identity_manager as _idm
         r = self.client.get("/api/identity/status", headers={
             **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID,
             "X-XJ3-Relay-Identity-Sig": "0" * 64})
-        self.assertEqual(r.get_json()["data"]["level"], "guest")
+        self.assertEqual(r.status_code, 403)
 
     def test_relay_bridge_sig_path_binding_blocks_replay(self):
         """桥签绑路径：A 端点正签重放到 B 端点 → 访客（防重放）。"""
@@ -433,7 +445,8 @@ class M27ForgeHeaderTests(unittest.TestCase):
                 **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID,
                 "X-XJ3-Relay-Identity-Sig": sig_a})
             self.assertEqual(r.get_json()["data"]["level"], "creator")
-            # 同签名打到另一路径（/api/history）→ 降级访客：私有历史不泄露
+            # 同签名打到另一路径（/api/history）→ 验签失败=访客=门禁 403
+            # （2026-12-03 起访客无端点访问，私有历史绝不泄露）
             tmp = tempfile.mkdtemp(prefix="xj3_m27_replay_")
             replay_hist = mock.patch.object(
                 dashboard, "HISTORY_FILE",
@@ -446,7 +459,7 @@ class M27ForgeHeaderTests(unittest.TestCase):
             r2 = self.client.get("/api/history", headers={
                 **self.via, "X-XJ3-Relay-Identity": _idm.CREATOR_ID,
                 "X-XJ3-Relay-Identity-Sig": sig_a})
-            self.assertEqual(r2.get_json()["data"]["messages"], [])
+            self.assertEqual(r2.status_code, 403)
         finally:
             dashboard._M4_SECRET_CACHE.clear()
             dashboard._M4_SECRET_CACHE.update(old)
@@ -473,21 +486,20 @@ class M27PlaintextCredentialClosedTests(unittest.TestCase):
         self.addCleanup(hist.stop)
 
     def test_lan_plaintext_creator_header_default_id_denied(self):
-        """核心锚：LAN + 明文 CREATOR_ID 默认值（原 F1 攻击向量）→ 访客。"""
+        """核心锚：LAN + 明文 CREATOR_ID 默认值 → 门禁 403（LAN 已整体拆除）。"""
         from agent_state import identity_manager as _idm
         r = self.client.get("/api/identity/status",
                             environ_base=dict(self.LAN),
                             headers={"XIAOJU3_CREATOR_ID": _idm.CREATOR_ID})
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()["data"]["level"], "guest")
+        self.assertEqual(r.status_code, 403)
 
     def test_lan_plaintext_creator_header_no_history_leak(self):
-        """同向量打 /api/history：私有历史绝不泄露（fail-closed 读面）。"""
+        """同向量打 /api/history：门禁 403，私有历史绝不泄露。"""
         from agent_state import identity_manager as _idm
         r = self.client.get("/api/history",
                             environ_base=dict(self.LAN),
                             headers={"XIAOJU3_CREATOR_ID": _idm.CREATOR_ID})
-        self.assertEqual(r.get_json()["data"]["messages"], [])
+        self.assertEqual(r.status_code, 403)
 
     def test_lan_plaintext_creator_header_no_delete_no_dispatch(self):
         """同向量打写面：DELETE 历史/派发任务=403（fail-closed 写面）。"""
@@ -506,7 +518,8 @@ class M27PlaintextCredentialClosedTests(unittest.TestCase):
             self.assertEqual(len(json.load(f)), 1)
 
     def test_lan_signed_fourheader_still_works_not_regressed(self):
-        """对照：LAN 四头 HMAC 正签（合法通道）→ creator 仍放行（未焊死门）。"""
+        """2026-12-03 LAN 概念整体拆除：四头正签通道随 LAN 退役——
+        LAN 来源即使四头正签也一律门禁 403（替代锚：中继桥签通道）。"""
         from agent_state import identity_manager as _idm
         secret = b"N" * 32
         old = dict(dashboard._M4_SECRET_CACHE)
@@ -523,7 +536,7 @@ class M27PlaintextCredentialClosedTests(unittest.TestCase):
                                     "X-XJ3-Identity-Sig": sig,
                                     "X-XJ3-Identity-Exp": str(exp),
                                     "X-XJ3-Identity-Device": "PHONE-F1OK"})
-            self.assertEqual(r.get_json()["data"]["level"], "creator")
+            self.assertEqual(r.status_code, 403)
         finally:
             dashboard._M4_SECRET_CACHE.clear()
             dashboard._M4_SECRET_CACHE.update(old)
@@ -540,7 +553,7 @@ class M27PlaintextCredentialClosedTests(unittest.TestCase):
         同形词不误触）：只断言 header.get(...) 调用形态不存在。"""
         import inspect
         import re as _re
-        src = inspect.getsource(dashboard._lan_auth_guard)
+        src = inspect.getsource(dashboard._auth_gate)
         # ① 读头调用形态已消失（get("XIAOJU3_CREATOR_ID") 及变量别 名形态）
         self.assertIsNone(_re.search(
             r'headers?\.get\(\s*["\']XIAOJU3_CREATOR_ID["\']', src),

@@ -133,9 +133,9 @@ function __xj3Audit(msg) {
     window.__xj3SavePageState = saveSnapshot;   // 调试/后续扩展钩子
 })();
 
-// ==================== Vendored QR 库（MIT，本地化内嵌） ====================
+// ============== Vendored QR 库（qrcode-generator=MIT / jsQR=Apache-2.0，本地内嵌） ==============
 // ① qrcode-generator 1.4.4（Kazuhiko Arase，MIT）——桌面端二维码生成
-// ② jsQR 1.4.0（Cozmo，MIT）——手机端扫码解码（getUserMedia+canvas）
+// ② jsQR 1.4.0（Cozmo，Apache-2.0）——手机端扫码解码（getUserMedia+canvas）
 // 来源 npmmirror/jsdelivr；内嵌避免新增静态文件与外网依赖。
 //---------------------------------------------------------------------
 //
@@ -2388,40 +2388,34 @@ var qrcode = function() {
 // multibyte support
 !function() {
 
-  qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
-    // http://stackoverflow.com/questions/18729405/how-to-convert-utf8-string-to-byte-array
-    function toUTF8Array(str) {
-      var utf8 = [];
-      for (var i=0; i < str.length; i++) {
-        var charcode = str.charCodeAt(i);
-        if (charcode < 0x80) utf8.push(charcode);
-        else if (charcode < 0x800) {
-          utf8.push(0xc0 | (charcode >> 6),
-              0x80 | (charcode & 0x3f));
+    qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
+      // 按 RFC 3629（UTF-8 编码规则）自行实现；优先用运行时自带编码器
+      if (typeof TextEncoder !== 'undefined') {
+        return Array.prototype.slice.call(new TextEncoder().encode(s));
+      }
+      var out = [], i, cp, low;
+      for (i = 0; i < s.length; i++) {
+        cp = s.charCodeAt(i);
+        if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < s.length) {
+          low = s.charCodeAt(i + 1);
+          if (low >= 0xdc00 && low <= 0xdfff) {
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+            i++;
+          }
         }
-        else if (charcode < 0xd800 || charcode >= 0xe000) {
-          utf8.push(0xe0 | (charcode >> 12),
-              0x80 | ((charcode>>6) & 0x3f),
-              0x80 | (charcode & 0x3f));
-        }
-        // surrogate pair
-        else {
-          i++;
-          // UTF-16 encodes 0x10000-0x10FFFF by
-          // subtracting 0x10000 and splitting the
-          // 20 bits of 0x0-0xFFFFF into two halves
-          charcode = 0x10000 + (((charcode & 0x3ff)<<10)
-            | (str.charCodeAt(i) & 0x3ff));
-          utf8.push(0xf0 | (charcode >>18),
-              0x80 | ((charcode>>12) & 0x3f),
-              0x80 | ((charcode>>6) & 0x3f),
-              0x80 | (charcode & 0x3f));
+        if (cp < 0x80) {
+          out.push(cp);
+        } else if (cp < 0x800) {
+          out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+        } else if (cp < 0x10000) {
+          out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+        } else {
+          out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+                   0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
         }
       }
-      return utf8;
-    }
-    return toUTF8Array(s);
-  };
+      return out;
+    };
 
 }();
 
@@ -3468,8 +3462,10 @@ var qrcode = function() {
           .catch(err => console.error('保存折叠状态失败', err));
     }
 
+    let todoNextView = false;   /* 2026-12-03 依赖骨架：「接下来」视图开关 */
+
     function loadTodos() {
-        fetch('/api/todos')
+        fetch(todoNextView ? '/api/todos?view=next' : '/api/todos')
             .then(res => res.json())
             .then(res => {
                 if (res.code === 200) renderTodos(res.data);
@@ -3478,6 +3474,18 @@ var qrcode = function() {
                 console.error('获取待办失败', err);
                 markConnecting();
             });
+    }
+
+    function toggleTodoNextView() {
+        /* 2026-12-03 骨架占位：只切数据源与标记显示，不做样式打磨 */
+        todoNextView = !todoNextView;
+        const btn = document.getElementById('todos-next-toggle');
+        if (btn) btn.style.fontWeight = todoNextView ? '700' : '400';
+        loadTodos();
+    }
+    const _nextBtn = document.getElementById('todos-next-toggle');
+    if (_nextBtn) {
+        _nextBtn.addEventListener('click', toggleTodoNextView);
     }
 
     function renderTodos(data) {
@@ -3612,6 +3620,9 @@ var qrcode = function() {
             return `<li class="todo-item${doneCls}" data-id="${t.id}">` +
                     `<input type="checkbox" class="todo-check"${checked} title="勾选=完成，取消=恢复">` +
                     `${pinBtn}${agedBadge}<span class="todo-text${textExpanded ? ' todo-text-expanded' : ''}" title="${escapeHtml(t.content)}">${escapeHtml(t.content)}</span>` +
+                    (todoNextView && t.deps_total > 0
+                        ? `<span style="color:#9ca3af;font-size:11px;margin-left:4px;">${t.deps_blocked > 0 ? '等 ' + t.deps_blocked + ' 项' : (t.deps_done + '/' + t.deps_total)}</span>`
+                        : '') +
                     `<span class="todo-text-toggle" data-id="${t.id}" title="展开/收起全文">${textArrow}</span>` +
                     (todoTime ? `<span class="todo-time">${todoTime}</span>` : '') +
                     `${prControl}${delBtn}</li>` + noteHtml;

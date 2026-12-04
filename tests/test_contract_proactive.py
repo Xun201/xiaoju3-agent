@@ -90,10 +90,12 @@ def test_non_contract_no_retry(monkeypatch):
 # ---------------------------------------------------------------- 中继豁免反后门
 
 def test_relay_exemption_requires_valid_signature_chain():
-    """伪造中继头不得绕过 R2-1 令牌门、更不得升成 creator。
+    """伪造中继头不得绕过令牌门、更不得升成 creator。
 
-    断言链：①带 X-XJ3-Via: relay 但无合法桥签 → /api/history 仍按访客返回空；
-    ②同一请求不带令牌也能过令牌门（豁免只免令牌，不办身份）。
+    2026-12-03 身份制门禁新语义：伪造中继身份 → 鉴权门直接 403
+    （旧语义是 200+访客空历史；新语义连访客级访问也没有，更收紧）。
+    断言链：①伪造桥签 → /api/history 403 且历史内容零泄露；
+    ②同请求在令牌门启用态同样被拒（豁免只免令牌，不办身份）。
     """
     import xiaoju3_dashboard as dash
     fake = [{"role": "user", "content": "老板的隐私"},
@@ -105,6 +107,7 @@ def test_relay_exemption_requires_valid_signature_chain():
         dash._LOCAL_TOKEN_CACHE.update({"tried": True, "token": "tok-real"})
         try:
             c = dash.app.test_client()
+            # 2026-12-03 身份制门禁：伪造中继身份 → 鉴权门 403（历史绝不泄露）
             r = c.get("/api/history",
                       environ_base={"REMOTE_ADDR": "127.0.0.1"},
                       headers={"X-XJ3-Via": "relay",
@@ -112,8 +115,9 @@ def test_relay_exemption_requires_valid_signature_chain():
                                "X-XJ3-Identity-Sig": "forged",
                                "X-XJ3-Identity-Exp": "9999999999",
                                "X-XJ3-Identity-Device": "evil"})
-            assert r.status_code == 200, "中继豁免只免令牌门，不应 403"
-            msgs = json.loads(r.get_data(as_text=True))["data"]["messages"]
-            assert msgs == [], "伪造中继身份绝不能拿到 creator 历史（否则就是后门）"
+            assert r.status_code == 403, \
+                "伪造中继身份必须被鉴权门 403（不得拿任何历史）"
+            assert "老板的隐私" not in r.get_data(as_text=True), \
+                "伪造中继身份绝不能拿到 creator 历史（否则就是后门）"
         finally:
             dash._LOCAL_TOKEN_CACHE.update({"tried": False, "token": None})

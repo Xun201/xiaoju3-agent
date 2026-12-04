@@ -876,7 +876,7 @@ def _local_extract_lite(message):
     给云端当速记上下文。≤3s 连接+6s 读超时，任何失败返回 None（静默——
     小脑缺席时云端拿原始消息照样干活，绝不拖垮主链）。"""
     try:
-        small = os.environ.get("LOCAL_MODEL_SMALL", "qwen2.5:1.5b")
+        small = os.environ.get("LOCAL_MODEL_SMALL", "qwen3:4b-instruct")
         payload = {
             "model": small,
             "messages": [

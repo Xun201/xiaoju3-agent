@@ -78,8 +78,8 @@ def print_report():
     arch = platform.machine() or "未知"
     tier = detect_tier()
     tier_meaning = {
-        "high": "高配：本地大模型优先（qwen2.5:7b/14b），工具汇总走本地，失败切云端",
-        "medium": "混合：本地小模型优先（qwen2.5:0.5b），工具汇总走云端",
+        "high": "高配：本地大模型优先（qwen3:4b-instruct），工具汇总走本地，失败切云端",
+        "medium": "混合：本地模型优先（qwen3:4b-instruct），工具汇总走云端",
         "low": "低配：跳过本地探测，直接使用云端",
     }[tier]
     print("=" * 50)
@@ -94,7 +94,7 @@ def print_report():
     print('  1. .env 写入：DEVICE_TIER=%s' % tier)
     print("  2. 环境变量：export DEVICE_TIER=%s" % tier)
     print("  3. 保持默认 auto：每次启动自动按本报告口径探测")
-    print("     （medium 档小模型可用 LOCAL_MODEL_SMALL 覆盖，默认 qwen2.5:0.5b）")
+    print("     （medium 档小模型可用 LOCAL_MODEL_SMALL 覆盖，默认 qwen3:4b-instruct）")
     return tier
 
 

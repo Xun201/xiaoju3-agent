@@ -40,15 +40,19 @@ def _make_db(path):
 
 
 def _make_events(path):
+    # 2026-12-04 修「日期过期假红」：reject_count_today 按"今天"过滤，
+    # 种子日期曾写死 2026-12-01，跨天必红——改为动态今天，语义不变。
+    import time as _t
+    today = _t.strftime("%Y-%m-%d")
     rows = [
-        {"timestamp": "2026-12-01T10:00:00", "level": "INFO", "category": "memory",
+        {"timestamp": today + "T10:00:00", "level": "INFO", "category": "memory",
          "action": "inject_with_links", "result": "命中3条+邻居1条",
          "details": {"main_ids": ["a", "b", "c"], "neighbor_ids": ["n1"]}},
-        {"timestamp": "2026-12-01T10:05:00", "level": "WARN", "category": "memory",
+        {"timestamp": today + "T10:05:00", "level": "WARN", "category": "memory",
          "action": "reject", "result": "同轮自证拒绝", "details": {"detail": "同轮自证"}},
-        {"timestamp": "2026-12-01T10:06:00", "level": "WARN", "category": "memory",
+        {"timestamp": today + "T10:06:00", "level": "WARN", "category": "memory",
          "action": "armed", "result": "进入待确认", "details": {"detail": "编号 7"}},
-        {"timestamp": "2026-12-01T10:07:00", "level": "INFO", "category": "todo",
+        {"timestamp": today + "T10:07:00", "level": "INFO", "category": "todo",
          "action": "add", "result": "非记忆类事件"},
     ]
     with io.open(path, "w", encoding="utf-8") as f:

@@ -6,7 +6,7 @@
 - 批181 质量改造（老板令：质量优先，慢无所谓）：
   ① 多视角分桶发散（BRAINSTORM_PERSONAS，默认 1=单轮向后兼容）；
   ② 提示词加反面示例 + 要求每条写「触发条件+动作+机制」；
-  ③ 关键词粗筛升级为本地语义筛（nomic-embed-text，失败自动回退关键词筛）；
+  ③ 关键词粗筛升级为本地语义筛（2026-12-02 起走本地 HF bge，失败自动回退关键词筛）；
   ④ 近重复去除 + MMR 多样性挑选，防 10 条一个样。
 - 收敛：仅用户在控制台勾选后手动触发，把勾选条目(<2KB)交 brain.ask_cloud
   「严苛技术架构师」评估（temperature 0.3 冷收敛）；
@@ -25,8 +25,8 @@ IDEA_COUNT = 10
 EVAL_PAYLOAD_MAX_IDEAS = 10
 DIVERGENCE_TAG = "【疯狂脑洞·未评估】"
 # 发散专用模型键（批155 修复：主脑 r1:1.5b 发散会输出自辩语不是点子）。
-# 默认 qwen2.5:1.5b；生产可用 env BRAINSTORM_MODEL 覆盖。
-BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen2.5:1.5b")
+# 默认 qwen3:4b-instruct；生产可用 env BRAINSTORM_MODEL 覆盖。
+BRAINSTORM_MODEL = os.environ.get("BRAINSTORM_MODEL", "qwen3:4b-instruct")
 
 _TOPIC_RETRY_TEMPERATURES = (0.7, 0.5)
 _TOPIC_RETRY_MIN_KEPT = 5
@@ -137,7 +137,18 @@ def _relevance_filter(topic, ideas):
     return [s for s in ideas if any(k in s for k in kws)]
 
 
-# ---------------- 本地语义筛（批181，零云端、复用板子/P C 上的 nomic-embed） -------------
+# ---------------- 本地语义筛（批181，零云端；2026-12-02 起嵌入改走本地 HF bge，不再占 ollama） -------------
+
+# 嵌入通道（A 案卡点2/3/4 治理，2026-12-02）：进程内不再加载 torch——由
+# bge_service_client 按需拉起独立微服务（发现的 Hindsight venv python 跑
+# bge_embed_service.py，闲置 5 分钟自退）；发现不到运行环境时客户端显式
+# 打印原因并返回 None，调用方回退关键词筛（绝不静默）。
+from bge_service_client import embed_batch as _service_embed
+
+
+def _embed_hf(texts):
+    """本地 bge 批量嵌入（独立微服务通道），失败返回 None（原因已打印）。"""
+    return _service_embed(list(texts))
 
 def _embed_url(base_url):
     if not base_url:
@@ -151,7 +162,9 @@ def _embed_url(base_url):
 
 
 def _embed(texts, base_url, embed=None, timeout=120):
-    """批量取向量；失败返回 None（调用方回退关键词筛，绝不编造）。"""
+    """批量取向量；失败返回 None（调用方回退关键词筛，绝不编造）。
+    2026-12-02 起首选本地 HF bge（不占 ollama），ollama /api/embed 仅作显式配置时的备选。
+    """
     items = [str(t) for t in texts]
     if not items:
         return None
@@ -161,10 +174,15 @@ def _embed(texts, base_url, embed=None, timeout=120):
         except Exception:
             return None
         return vecs if isinstance(vecs, list) and len(vecs) == len(items) else None
-    url = _embed_url(base_url)
-    if not url:
+    hf = _embed_hf(items)
+    if hf is not None:
+        return hf
+    # 显式配置了 ollama 嵌入模型时才走 ollama 备选（默认路径已不再使用 nomic）
+    ollama_embed_model = os.environ.get("BRAINSTORM_EMBED_MODEL_OLLAMA")
+    if not ollama_embed_model or not base_url:
         return None
-    model = os.environ.get("BRAINSTORM_EMBED_MODEL", "nomic-embed-text")
+    url = _embed_url(base_url)
+    model = ollama_embed_model
     try:
         resp = requests.post(url, json={"model": model, "input": items},
                              timeout=timeout)

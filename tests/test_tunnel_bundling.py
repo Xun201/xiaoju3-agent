@@ -95,9 +95,15 @@ class BundledIssAnchorTests(unittest.TestCase):
         cls.files = _section(cls.full, "[Files]")
 
     def test_b1_bundles_relay_cert_to_data_relay(self):
-        """B1：[Files] 含 relay_cert.pem → {app}\\xiaoju3_data\\relay 随包行。"""
-        self.assertIn('Source: "_dev\\relay\\cloud\\relay_cert.pem"', self.files)
-        self.assertIn('DestDir: "{app}\\xiaoju3_data\\relay"', self.files)
+        """B1（2026-12-04 反向重写·老板红线「不能把我家设备变成别人家的」）：
+        发行包严禁捆绑开发者中继证书（CN=私有云地址会装进每个人机器）。
+        [Files] 段必须零 relay_cert 行；中继证书改为使用者自建自放。"""
+        source_lines = [l for l in self.files.splitlines()
+                        if l.strip().startswith("Source:")]
+        hits = [l for l in source_lines if "relay_cert" in l]
+        self.assertEqual(hits, [],
+                         "开发者云证书严禁随发行包分发（Source 行级断言）")
+        self.assertNotIn('DestDir: "{app}\\xiaoju3_data\\relay"', self.files)
 
     def test_b2_never_bundles_master_secret(self):
         """B2（红线反向锚）：[Files] 段禁出现 secret.key Source 行——
