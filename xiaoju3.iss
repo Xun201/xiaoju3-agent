@@ -1,4 +1,4 @@
-﻿; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
+; 小橘3号 · Inno Setup 安装器（安装器方案步 B2/B3a/B3 修复，详见 docs/INSTALLER_STEP_B_DESIGN.md 与 docs/INSTALLER_STEP_B3_CODE_FIX_DESIGN.md）
 ; 铁律：
 ;   用户数据目录（xiaoju3_data / agent_state）由程序首启生成、绝不整体打包；
 ;   隧道三件套：证书与身份**都不随包**（2026-12-04 改）——中继由使用者自建，
@@ -266,6 +266,7 @@ end;
 procedure InitializeWizard();
 var
   AvNotice: String;
+  FwNotice: String;
 begin
   WizardWasCreated := True;   { 旗唯一写点：向导窗体此刻已创建（设计稿 §1.1） }
   SelfCheckPageID := CreateOutputMsgPage(wpInfoBefore,
@@ -281,6 +282,35 @@ begin
     + '详细说明见安装目录下的《杀软误报说明.txt》（安装完成后可在安装目录查看）。';
   CreateOutputMsgPage(SelfCheckPageID,
     '杀毒软件提示', '可能出现的报警与正确处理方式', AvNotice);
+  { 批204（2026-12-05）：防火墙放行预告页——老板令「要在装的时候告诉人家，
+    别让人猜」。本安装器按既有设计以无管理员权限运行（PrivilegesRequired=
+    lowest），放行防火墙必须管理员：安装步骤里会弹**一次**管理员确认框
+    （Windows UAC），点「是」即自动放行；点「否」也不影响安装本体，
+    只是用手机连接功能时需要自行放行端口 18443。 }
+  FwNotice := '接下来会弹出**一次** Windows 管理员确认框，'
+    + '用于自动放行手机连接所需的端口（18443，仅对专用网络生效）。' + #13#10 + #13#10
+    + '点「是」：装完即可用手机扫码连接，什么都不用再设。' + #13#10
+    + '点「否」：安装照常完成，只是手机连接可能连不上（可在重装时再点「是」）。' + #13#10 + #13#10
+    + '卸载小橘3号时，会自动删除这条放行规则，不留垃圾。';
+  CreateOutputMsgPage(SelfCheckPageID,
+    '管理员权限说明', '为手机连接自动放行一个端口（一次确认）', FwNotice);
+end;
+
+{ 批204：安装完成后放行防火墙（提权一次；用户拒绝=非致命，安装照常） }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    try
+      ShellExec('runas', 'netsh',
+        'advfirewall firewall add rule name="小橘3号局域网连接" dir=in action=allow protocol=TCP localport=18443 profile=private',
+        '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    except
+      { 用户拒绝 UAC/弹框失败：非致命——控制台「开始手机连接」会给人话提示 }
+    end;
+  end;
 end;
 
 procedure DeinitializeSetup();
@@ -320,18 +350,32 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  FwResultCode: Integer;
 begin
   case CurUninstallStep of
     usUninstall:
-      if PurgeUserData then
       begin
+        { 批204：卸载时删除安装时放行的防火墙规则（不留垃圾）。卸载器与
+          安装器同为无管理员权限运行，删除也要提权——弹一次 UAC；拒绝=
+          规则残留（非致命，可手动 netsh delete，规则名固定可查）。 }
         try
-          { 白名单：只许这两个数据目录，禁删安装目录本体（卸载器自身仍在运行）；
-            DelTree 6.7.3 签名 (Path, IsDir, DeleteFiles, DeleteSubdirsAlso): Boolean }
-          DelTree(ExpandConstant('{app}') + chr(92) + 'xiaoju3_data', True, True, True);
-          DelTree(ExpandConstant('{app}') + chr(92) + 'agent_state', True, True, True);
+          ShellExec('runas', 'netsh',
+            'advfirewall firewall delete rule name="小橘3号局域网连接"',
+            '', SW_HIDE, ewWaitUntilTerminated, FwResultCode);
         except
-          { 删除失败=静默保留（安全向）；完成页按 DirExists 实况如实提示，不谎报 }
+          { 拒绝/失败=规则残留，非致命：规则名固定，可手工删 }
+        end;
+        if PurgeUserData then
+        begin
+          try
+            { 白名单：只许这两个数据目录，禁删安装目录本体（卸载器自身仍在运行）；
+              DelTree 6.7.3 签名 (Path, IsDir, DeleteFiles, DeleteSubdirsAlso): Boolean }
+            DelTree(ExpandConstant('{app}') + chr(92) + 'xiaoju3_data', True, True, True);
+            DelTree(ExpandConstant('{app}') + chr(92) + 'agent_state', True, True, True);
+          except
+            { 删除失败=静默保留（安全向）；完成页按 DirExists 实况如实提示，不谎报 }
+          end;
         end;
       end;
     usPostUninstall:

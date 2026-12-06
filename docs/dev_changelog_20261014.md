@@ -154,13 +154,13 @@
 
 - **persona 还原**：50 标记删+affinity 还原 4.0+判定锁解除（生产库零残留）；.env 双开关按拍板**保持 ON**（用户日常用）
 - **tag v1.0.5 → 6278678**（bump commit，XIAOJU3_VERSION=1.0.5 一致性核验）已推
-- **Release**：https://github.com/Xun201/xiaoju3-agent/releases/tag/v1.0.5 ——资产 xiaoju3-1.0.5-setup.exe 72,487,225B（ISCC 39s 编译），**sha256 双端核验 PASS**（b1f0535c…本地=GitHub 端）；三段式文案（新特性/修复与安全/工程与体验）
+- **Release**：https://github.com/<用户>201/xiaoju3-agent/releases/tag/v1.0.5 ——资产 xiaoju3-1.0.5-setup.exe 72,487,225B（ISCC 39s 编译），**sha256 双端核验 PASS**（b1f0535c…本地=GitHub 端）；三段式文案（新特性/修复与安全/工程与体验）
 - **1.0.6 候选登记**：todos #330 P1——虚假能力声明修复（A=prompt 白名单式能力边界+C 限定版高危动词强制云端；B regex 不推荐）；插入脚本 _dev/add_todo_106_capability.py（note 全角引号坑复避）
 - 至此 1.0.4→1.0.5 全链收官：四修（修 B/裸 JSON/persona/打字机）+#227 批 A/B+人格演化批 1-3+白屏修复全部上车并 Release
 
 ## 二十三、#319 灵魂架构落地设计稿 v2（纯设计零代码，等拍板）
 
-- 侦察六项实测：灵魂核五类载体全在 agent_state+清单外 12 项需分级（mood/todos/位置/会话/记账=扩展候选，trace/proactive/recent=派生不迁）；paths.py 双根锚已收编 12 模块（硬编码 11 处全回环端点合法，**载体解耦债=低**）；migration.py 家底厚（export/import zip+MANIFEST 密钥只列名+PeerWatch 多端守望+health_bp——骨架全复用只扩清单）；#227 阻碍小（灵魂核在数据层）；Pi=Tailscale 198.18.4.0 24h 常开=中枢天然候选；user_id 无终端维度（需新增 device_id）
+- 侦察六项实测：灵魂核五类载体全在 agent_state+清单外 12 项需分级（mood/todos/位置/会话/记账=扩展候选，trace/proactive/recent=派生不迁）；paths.py 双根锚已收编 12 模块（硬编码 11 处全回环端点合法，**载体解耦债=低**）；migration.py 家底厚（export/import zip+MANIFEST 密钥只列名+PeerWatch 多端守望+health_bp——骨架全复用只扩清单）；#227 阻碍小（灵魂核在数据层）；Pi=Tailscale <内网IP> 24h 常开=中枢天然候选；user_id 无终端维度（需新增 device_id）
 - 设计稿落盘 _dev/design_319_soul_landing_v2.md（约 250 行）：灵魂核三档清单（core/ext/不迁）+soul_manifest.py 单点化+migration v2 复用（soul_meta sha256+integrity 前检+导入自动备份）/回写协议（POST /api/soul/writeback+outbox 指数退避+下线全量）/冲突判定（A2 核心权威+文件级一期+conflicts 表+偏好类分身赢事实类核心赢）/五批计划（批 1 单机迁移→批 2 自回写→批 3 Pi 双端→批 4 冲突→批 5 二期）
 - **推荐路线 B 渐进**（15-20 天，每批独立可验可回退）：迁移损坏是唯一高级风险，渐进限制爆炸半径；批 1 结束即有换机迁移独立价值；5 天差价买风险摊薄
 

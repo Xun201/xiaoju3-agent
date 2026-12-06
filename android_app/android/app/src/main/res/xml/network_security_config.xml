@@ -1,28 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- M2.2 自签证书信任（真机 4G 的隐藏地雷，2026-11-01）：手机 WebView 连
-     wss://198.18.6.73:8443 会被系统 CA 拒（自签链无系统锚点）——Android
-     标准解法=networkSecurityConfig：system 锚点 + @raw/relay_cert 双信任。
-     官方口径（developer.android.com/privacy-and-security/security-config）：
-     ① <certificates src="@raw/…"/> 支持 PEM/DER（本件=PEM 原样）；
-     ② NSC 存在时 cleartextTrafficPermitted 覆盖 manifest 的
-        android:usesCleartextTraffic（该标志被忽略）——故必须在此显式
-        cleartextTrafficPermitted="true"，否则局域网直连 http://198.18.0.x
-        :5003 全断（真机 LAN 配对主路径）；
-     ③ NSC 对 WebView 生效=Android 7.0 (API 24)+；本应用 minSdk 22，
-        API 22/23 老设备不读 NSC 也不读被忽略的 usesCleartextTraffic 以外
-        的变化（行为同旧包，无回归）。
-     证书来源：_dev/relay/cloud/relay_cert.pem（CN=198.18.6.73，
-     SAN=IP:198.18.6.73，有效期 2026-10-31→2036-10-28，
-     SHA256=FD:1A:B7:69:57:05:AF:EA:FA:C0:D8:16:E4:AE:F7:B8:CA:A1:51:ED:
-     DD:EC:77:B0:CA:CA:A4:72:EA:92:3D:6D）。 -->
+<!-- 网络安全配置（2026-12-05 批201 改版：隐私第一，包内不内置任何证书）。
+
+     改版原因（老板令「防隐私泄露第一，不惜任何代价」）：旧版在包内内置了
+     开发者自签的中继信任锚，其 SAN 绑着开发者真实网络地址，随 APK 分发等于
+     泄露开发者网络信息。现相关文件已全部移除，APK 不携带任何证书。
+
+     现行信任口径：
+       ① 系统信任的 CA 签发的证书 → 直接信任（正规证书的中继开箱即连）；
+       ② 自签证书的中继 → 系统 CA 不认，WebView 原生 WebSocket 会在握手阶段
+          被拒。首次信任（TOFU）尚未实现，见 _dev 待办；在此之前自签中继
+          在本包上连不上，这是老板已知情并接受的代价。
+
+     必须保留的两条（真机实锤，勿删）：
+       ① <certificates src="system"/>：系统 CA 锚点；
+       ② cleartextTrafficPermitted="true"：NSC 存在时它会覆盖 Manifest 的
+          android:usesCleartextTraffic（该标志被忽略）——不显式打开，局域网
+          http 明文直连会全断。
+
+     NSC 对 WebView 生效 = Android 7.0 (API 24)+；本应用 minSdk 22。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system"/>
-            <certificates src="@raw/relay_cert"/>
-            <!-- 2026-11-19 板端中继自签证书（CN=xiaoju3-relay，SAN=IP:198.18.31.0,IP:198.18.6.73）：
-                 家里局域网直连板端中继用；旧证书保留，云端入口继续可用。 -->
-            <certificates src="@raw/relay_cert_lan"/>
+            <!-- 批202（甲路线）：自建小 CA 由用户在首次配对时安装到系统用户区 -->
+            <certificates src="user"/>
         </trust-anchors>
     </base-config>
 </network-security-config>

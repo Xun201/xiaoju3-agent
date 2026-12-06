@@ -344,10 +344,13 @@ class QrPairAnchorTests(unittest.TestCase):
 
     def test_adopt_writes_four_keys_runtime(self):
         """领养链（node 真跑）：xj3relay 码→同步写四键+xj3_relay_on=1+
-        返回 true；0.8s 后 reload（零断层整体重生）；局域网码返回 false
-        且不写任何键不 reload。"""
+        返回 true；批204e 起不再整页 reload（reload 重跑 1.3MB 解析链=
+        「扫完码到弹信任等十几秒」真机实锤）——就地灌配置并立即发起连接
+        （register 帧真发出）；局域网码返回 false 且不写任何键。"""
         self._skip_if_no_node()
-        proc = _run_node(QRPAIR_DRIVER, wait=1200)   # > 60ms 驱动 + 800ms reload
+        # 批204e：就地连接需要 sodium 桩 + WS 桩（真跑 register 发送）
+        proc = _run_node(SODIUM_STUB + "global.__WS_MODE = 'ok';\n"
+                         + QRPAIR_DRIVER, wait=1200)   # > 60ms 驱动 + 就地连接
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
         r = _parse_marker(proc)
         qr = r["qr"]
@@ -359,7 +362,11 @@ class QrPairAnchorTests(unittest.TestCase):
         self.assertEqual(store.get("xj3_relay_token"), "ab" * 32)
         self.assertEqual(store.get("xj3_relay_account"), "xiaoju")
         self.assertEqual(store.get("xj3_relay_on"), "1", "扫完未自动开启")
-        self.assertGreaterEqual(r["reloads"], 1, "领养后未整体重生（reload）")
+        # 批204e：领养后不许整页 reload（就地连接，零断层风险场景）
+        self.assertEqual(r["reloads"], 0, "领养后不许整页 reload（就地连接）")
+        # 就地连接已发起：register 帧真发出（WS_MODE=ok 桩）
+        types = [f.get("type") for f in r.get("wsSent") or []]
+        self.assertIn("register", types, "领养后必须就地发起连接（register）")
 
     def test_scan_dispatch_relay_first_lan_untouched(self):
         """扫码派发层：onDecode 中继码优先分支先于 parsePairingPayload；
@@ -406,24 +413,77 @@ class QrPairAnchorTests(unittest.TestCase):
         self.assertIn("高级（开发者选项）", self.html)          # 内联同步锚
 
     def test_relay_cert_trust_config(self):
-        """自签证书信任三件套：res/raw/relay_cert.pem（与云上证书逐字节一致+
-        PEM 头）+ res/xml/network_security_config.xml（@raw/relay_cert+system
-        双信任+cleartextTrafficPermitted=true 保 LAN 直连）+ Manifest
-        application 引用 android:networkSecurityConfig。"""
-        src = _read("_dev", "relay", "cloud", "relay_cert.pem")
-        raw = _read("android_app", "android", "app", "src", "main", "res",
-                    "raw", "relay_cert.pem")
-        self.assertEqual(raw, src, "res/raw 证书与云上签发件漂移")
-        self.assertIn("-----BEGIN CERTIFICATE-----", raw)
+        """网络安全配置契约（2026-12-05 批201 改语义：隐私第一，包内零证书）。
+
+        旧语义（至 2026-12-04）：res/raw/relay_cert.pem 与云端签发件逐字节一致
+        + NSC 里 @raw/relay_cert 双信任——即把开发者自签证书打进 APK。
+        老板令「防隐私泄露第一，不惜任何代价」：证书 SAN 绑着开发者真实 IP，
+        随包分发=泄露，故整条作废。
+
+        新语义钉四条：
+          ① res/raw/ 下不许有任何证书文件（.pem/.crt/.cer）
+          ② NSC 里不许出现 @raw/ 证书引用
+          ③ NSC 必须保留 system 锚点 + cleartextTrafficPermitted="true"
+             （后者缺失=局域网 http 直连全断，真机实锤）
+          ④ Manifest 仍引用 NSC"""
+        raw_dir = os.path.join(PROJECT_ROOT, "android_app", "android", "app",
+                               "src", "main", "res", "raw")
+        leftovers = []
+        if os.path.isdir(raw_dir):
+            leftovers = [f for f in os.listdir(raw_dir)
+                         if f.lower().endswith((".pem", ".crt", ".cer", ".der", ".p12", ".pfx"))]
+        self.assertEqual(leftovers, [], "res/raw 残留证书文件——隐私红线")
         cfg = _read("android_app", "android", "app", "src", "main", "res",
                     "xml", "network_security_config.xml")
+        self.assertNotIn("@raw/", cfg, "NSC 仍在引用包内证书——隐私红线")
+        self.assertNotIn("relay_cert", cfg, "NSC 仍提及 relay_cert——隐私红线")
         for token in ("<base-config cleartextTrafficPermitted=\"true\">",
-                      "<certificates src=\"system\"/>",
-                      "<certificates src=\"@raw/relay_cert\"/>"):
+                      "<certificates src=\"system\"/>"):
             self.assertIn(token, cfg)
+        # NSC 注释里也不许留真实 IP / 指纹
+        import re
+        self.assertIsNone(re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", cfg),
+                          "NSC 注释残留真实 IP")
         man = _read("android_app", "android", "app", "src", "main",
                     "AndroidManifest.xml")
         self.assertIn('android:networkSecurityConfig="@xml/network_security_config"', man)
+
+    def test_no_dev_cert_or_addr_in_mobile_sources(self):
+        """批201（隐私红线）：手机端打包源里不许有开发者证书本体与真实地址。
+
+        扫 assets/public/ 全目录（整个目录会被打进 APK）+ res/：证书块、
+        云端真实公网 IP、其指纹、备份文件（.bak 曾被打进 APK 泄露 IP）。"""
+        import re
+        pub = os.path.join(PROJECT_ROOT, "android_app", "android", "app",
+                           "src", "main", "assets", "public")
+        res = os.path.join(PROJECT_ROOT, "android_app", "android", "app",
+                           "src", "main", "res")
+        bad = []
+        for root in (pub, res):
+            for dp, dn, fn in os.walk(root):
+                for f in fn:
+                    p = os.path.join(dp, f)
+                    rel = os.path.relpath(p, PROJECT_ROOT)
+                    if ".bak" in f:
+                        bad.append(rel + "（备份文件会被打进 APK）")
+                        continue
+                    try:
+                        if os.path.getsize(p) > 8_000_000:
+                            continue
+                        b = open(p, "rb").read()
+                    except OSError:
+                        continue
+                    if b"BEGIN CERTIFICATE" in b or \
+                            b"BEGIN CERTIFICATE".decode().encode("utf-16-le") in b:
+                        bad.append(rel + "（证书本体）")
+                    if re.search(rb"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", b):
+                        # 只认真实公网 IP 段，本地回环/测试地址不算
+                        for m in re.finditer(rb"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", b):
+                            ip = m.group(0).decode("ascii")
+                            if ip.startswith(("49.", "198.18.", "192.168.31.")):
+                                bad.append(rel + "（真实地址 " + ip + "）")
+                                break
+        self.assertEqual(bad, [], "手机端打包源命中隐私红线")
 
 
 # ---------------------------------------------------------------------------
@@ -681,9 +741,25 @@ global.__pcPump = function () {
 };
 setTimeout(global.__pcPump, 15);
 global.__driveHttp = function () {
-  return fetch('/api/health').then(function (r) { return r.json(); })
-    .then(function (j) { global.__r1 = { health: j }; })
-    .catch(function (e) { global.__r1 = { healthErr: String(e && e.message || e) }; });
+  /* 批204 修测桩时序（批203 版为死代码：裸 RELAY 在桩全局不可见，
+   * typeof 恒 'undefined' → 轮询从未生效，退化为 120ms 固定时刻与
+   * 握手竞速——负载高即红）。改走页面全局验收口 __xj3Mobile
+   * .relayState().state==='up'（与 sessionKey 同一同步块置位，
+   * mobile_app.js wave_ack 分支）判定握手完成，再走契约 fetch；
+   * ≤2s 未完成照旧发 fetch＝「隧道未就绪」红，不掩盖真问题。 */
+  var tries = 0;
+  function attempt() {
+    tries++;
+    var st = (window.__xj3Mobile && window.__xj3Mobile.relayState)
+      ? window.__xj3Mobile.relayState() : null;
+    if (st && st.state !== 'up' && tries <= 40) {
+      return setTimeout(attempt, 50);
+    }
+    return fetch('/api/health').then(function (r) { return r.json(); })
+      .then(function (j) { global.__r1 = { health: j }; })
+      .catch(function (e) { global.__r1 = { healthErr: String(e && e.message || e) }; });
+  }
+  return attempt();
 };
 setTimeout(function () { global.__driveHttp(); }, 120);
 '''

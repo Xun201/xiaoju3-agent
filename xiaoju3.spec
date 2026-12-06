@@ -55,6 +55,10 @@ datas=[
     # PYZ——data 落 _MEIPASS，spec_from_file_location 直读）
     ('_dev/ocr_warmup.py', '_dev'),
     ('_dev/ocr_local.py', '_dev'),
+    # 云中继一键部署的两份程序文件（批204：部署时上传到用户自己的服务器；
+    # relay_deploy.relay_cloud_file 按 _MEIPASS/_dev/relay 解析，必须在磁盘）──
+    ('_dev/relay/server.py', '_dev/relay'),
+    ('_dev/relay/auth.py', '_dev/relay'),
     ('index.html', '.'),               # 前端三件套（dashboard 从资源根直读）
     ('xj3_network_core.js', '.'),      # 双端共享网络核心（排雷批唯一实现）
     ('console.js', '.'),
@@ -240,6 +244,9 @@ datas=[
         #    合规批：pynput(LGPLv3) 按队长最高红线移除，录制层=自研 ctypes
         #    LL 钩子零依赖；在包库全部 MIT/Apache/BSD，无强传染协议 ──
         'desktop_tools',
+        # ── 批204（在家直连中继）：lan_relay 被 dashboard 端点内延迟导入，
+        #    静态分析不可见——必须显式列（desktop_tools 同款铁律） ──
+        'lan_relay',
         'uiautomation',
         'comtypes',
         'comtypes.client',

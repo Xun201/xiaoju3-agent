@@ -125,7 +125,7 @@ class M4BridgeTests(unittest.TestCase):
                    "X-XJ3-Identity-Sig": sig,
                    "X-XJ3-Identity-Exp": str(FAR_FUTURE),
                    "X-XJ3-Identity-Device": dev}
-        base = {"REMOTE_ADDR": "198.18.1.0"}
+        base = {"REMOTE_ADDR": "192.0.2.10"}
         r = self.client.get("/api/identity/status", headers=headers,
                             environ_base=base)
         self.assertEqual(r.status_code, 403)

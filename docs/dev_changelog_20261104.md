@@ -103,7 +103,7 @@ G1 L0×official 小条在场+caps 静默降级 ｜ G2/G4 lan_only 小条不画 �
 
 ### Checklist 执行实录
 - 第 0 步 ✅：5003 health ok（重启前快照）；_stranger_hazard_gate 2 处在位；生产插件同步（waker 20 模板版+prompts 诚实边界版，PROD-SYNC-VERIFIED，生产侧 .bak-20261104-ms3 备份）。
-- 第 2 步 ✅：3000 探活 get_login_info 200——QQ 1706205831「小橘3号」在线，NapCat OneBot v11。
+- 第 2 步 ✅：3000 探活 get_login_info 200——QQ <QQ已删除>「小橘3号」在线，NapCat OneBot v11。
 - 第 3 步 ✅：积压排空确认——全部生产日志零 POST /onebot 上报事件（零积压回放，无复活洪水风险）。
 
 ### 解冻三刀
@@ -112,7 +112,7 @@ G1 L0×official 小条在场+caps 静默降级 ｜ G2/G4 lan_only 小条不画 �
 ### 事故与处置（如实记录）
 - 误伤：仓库版"停止小橘3号.bat"按当前目录过滤，误杀本仓库 zcode MCP 陪跑进程（zcode 通道后续改走 Bash 直连，无实际损失）。
 - 沙箱作业对象收割：4 种通道（cmd start / PowerShell Start-Process / python DETACHED Popen / schtasks-被黑名单拦）起的 xiaoju3.exe 全部随工具进程退出被连带回收——11:19 分离启动日志实锤启动链完全健康（"QQ 接入层已启动 (5003)→整体拉起"），纯环境限制。
-- ⚠️ 生产当前离线（进程被回收后未再拉起）。队长双击 F:\XUNandxiaoju3\xiaoju3.exe 即恢复——env 已解冻、插件已同步，起来就是复活态。
+- ⚠️ 生产当前离线（进程被回收后未再拉起）。队长双击 <生产目录>\xiaoju3.exe 即恢复——env 已解冻、插件已同步，起来就是复活态。
 
 ### 验证证据
 - 解冻回归 68/68 绿（waker 社交/防复读+express 熔断+复活前置锚）；提交 115129c 已推。
@@ -134,7 +134,7 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 
 ### 终验快照（全部实抓）
 - 三进程：xiaoju3.exe 11348/32004/30236 全在线（队长双击拉起，脱离沙箱作业对象）。
-- 5003 health：{"status":"ok"} ✅；3000 get_login_info：QQ 1706205831「小橘3号」在线 ✅。
+- 5003 health：{"status":"ok"} ✅；3000 get_login_info：QQ <QQ已删除>「小橘3号」在线 ✅。
 - 生产日志（dashboard_live_20261104_112717.log）：零 ERROR/零 Traceback，API 全 200 正常服务。
 - zcode MCP 陪跑进程此前被仓库版停止脚本误杀（按目录过滤误伤），本批验证走 Bash 直连完成；zcode 通道下次会话自愈。
 
@@ -185,7 +185,7 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 - 附加发现：unittest 不执行 conftest.py（pytest 专属）——env 隔离锚改干净 env 注入。
 
 ## 待队长 10 秒
-生产三进程（11:27 代）仍跑旧代码——杀掉后沙箱收割问题依旧，请队长再双击一次 F:/XUNandxiaoju3/xiaoju3.exe，P0 修复全套生效（毒株清剿已在库层面生效，正在跑的进程下次读库即干净）。
+生产三进程（11:27 代）仍跑旧代码——杀掉后沙箱收割问题依旧，请队长再双击一次 F:/<用户>andxiaoju3/xiaoju3.exe，P0 修复全套生效（毒株清剿已在库层面生效，正在跑的进程下次读库即干净）。
 
 
 ---
@@ -202,7 +202,7 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 - 验证：7 锚全绿（接线 4+模块 3）+scripts 组 45 绿+真机冒烟 PASS（起 3s 存活/停即退）。
 
 ## 线上代码还需要改什么（答队长问）
-当前线上（.py 直跑生产）**不需要其他修改即可带托盘重启**：把仓库 xiaoju3_launcher.py+tray_icon.py+assets 同步到 F:/XUNandxiaoju3/ 后双击 exe（exe 是旧版 frozen 入口→spawn launcher .py？**否**——exe 内嵌 frozen launcher，不读外部 .py！）。**结论：线上要见托盘必须重打 exe**（build_exe.bat，约 3-5 分钟）；重打前队长可继续任务管理器法。
+当前线上（.py 直跑生产）**不需要其他修改即可带托盘重启**：把仓库 xiaoju3_launcher.py+tray_icon.py+assets 同步到 F:/<用户>andxiaoju3/ 后双击 exe（exe 是旧版 frozen 入口→spawn launcher .py？**否**——exe 内嵌 frozen launcher，不读外部 .py！）。**结论：线上要见托盘必须重打 exe**（build_exe.bat，约 3-5 分钟）；重打前队长可继续任务管理器法。
 ## 重打 exe 待办
 跑 build 流程（spec 已备）→ 三道闸验收 → 交付中心/安装包 更新。
 
@@ -364,7 +364,7 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 - F 盘 35 个历史备份（exe.bak-20261028~1101 系列+oldA2/oldfin/oldwf+5 个 _internal.bak）全数归拢 _old_backups/（待队长点头后删，主目录清爽：1 exe+1 internal+1 internal.bak+1 prompts.bak）。
 
 ## 2. 桌面双小橘调查 ✅（结论：无 C 盘旧安装，虚惊）
-- 桌面「小橘3号 · 控制台.lnk」→ F://XUNandxiaoju3//xiaoju3.exe（LNK 二进制 GBK 解析实锤）；开始菜单同指。
+- 桌面「小橘3号 · 控制台.lnk」→ F://<用户>andxiaoju3//xiaoju3.exe（LNK 二进制 GBK 解析实锤）；开始菜单同指。
 - 「小橘协作工作台.lnk」→ collab_desktop/dist3（独立产品线，非冲突）。
 - C 盘 Program Files/Local/Programs 零 xiaoju3 残留。队长看到的"两个"=快捷方式+文件夹本体（同一程序两视图）。
 - 已建「小橘3号（正式版）.lnk」桌面快捷方式（模板复制法，指向 F 盘主 exe）。
@@ -390,7 +390,7 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 - ocr_local.py 升位主目录（原 _dev 探测版同源，打包 spec 已有 datas 收录）
 - xiaoju3_dashboard._vision_reply_for：三级分流重写（本地优先+意图判定正则+1200 字截断）
 - vision_tools.vision_ask_image：增 extra_context 可选参（向后兼容，旧两参调用零影响）
-- 生产同步：dashboard/vision_tools/ocr_local 三件已 cp 到 F:/XUNandxiaoju3/
+- 生产同步：dashboard/vision_tools/ocr_local 三件已 cp 到 F:/<用户>andxiaoju3/
 
 ## 验证
 - tests/test_ocr_link.py 4/4 全绿：接线锚（本地链在云端前）+意图正则+签名兼容+**e2e 真图端到端**（"图里写的什么字？"→回答含图中"Invoice Total 998"+本地 OCR 标注）
@@ -412,7 +412,7 @@ waker.py/prompts.py/xiaoju3.py/ocr_local.py 均有 .bak-20261104-ms3/-hardening 
 
 ## 立宪（发版命名规范，永久生效）
 格式=软件名-平台-架构-版本-类型（xiaoju3-windows-x64-v2.3.0-setup.exe 式）。禁野生命名（debug/测试版字样禁入 Release 资产名；测试件只留本地交付中心）。
-链接：https://github.com/Xun201/xiaoju3-agent/releases/tag/v2.3.0
+链接：https://github.com/<用户>201/xiaoju3-agent/releases/tag/v2.3.0
 
 
 ---
@@ -457,7 +457,7 @@ T-01（CSS+渲染验证）+ T-02（新 APK 真机双栏）双 PASS。v1.2.2.8 �
 # T-05c/T-06 批（18:09-18:12）
 
 ## T-05c 探活（原样上报）
-- ping 198.18.31.0：网关 .190 代答"无法访问目标主机"×3 → 宿主不可达；SSH ConnectTimeout → **板子不在线**（与 11-03 深度休眠记录一致）。
+- ping <内网IP>：网关 .190 代答"无法访问目标主机"×3 → 宿主不可达；SSH ConnectTimeout → **板子不在线**（与 11-03 深度休眠记录一致）。
 - 哨兵依赖面只读核查：纯 stdlib + 本地 tunnel_client，零外部三方（Py3.8 实锤）。
 - OneBot 3000 复核：**无监听**（半启动状态坐实，挂起）。
 

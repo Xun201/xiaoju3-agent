@@ -64,7 +64,7 @@
 
 - **任务 2-1 ui_pref 落盘竞态修复（已部署）**：午批巡检实锤 WinError 32（三进程共享 ui_pref.json，os.replace 撞占用；10-27 侧栏拖宽批 set_layout_pref 高频写踩响，队长宽度偏好可能丢过一次）→ desktop_launcher.py `_save_ui_pref` 加 retry×3×指数退避（50/100/200ms）全败如实抛（产品级通用修，非本机特调）。
 - **任务 2-2 唤醒 [表情] 泄漏三堵+人称强制（已部署）**：waker.py 三处漏网堵死（extract 剥裸 `[表情]`/strip 任意位置剥全形态/情绪词表补位），新增 `enforce_persona`（"我想你"→"小橘想你"+句首无主语"想主人/想你"前补"小橘"），_WAKE_PROMPT 例句补"小橘"自称+人称铁律行（"小橘想主人了"）。waker 插件同步生产 md5 双端一致。
-- **部署全链**：PyInstaller 重建→taskkill（MSYS_NO_PATHCONV=1 老坑再踩再录）→deploy_shutil（copied=2/kept_same=1529/locked=0，exe md5 ed790c2c 双端 MATCH）→插件同步→schtasks 拉起→三进程 13:46 全新+health ok+PYZ 嵌套 code object 终验过。回滚锚=`F:\XUNandxiaoju3\xiaoju3.exe.bak-20261028-leakfix`。
+- **部署全链**：PyInstaller 重建→taskkill（MSYS_NO_PATHCONV=1 老坑再踩再录）→deploy_shutil（copied=2/kept_same=1529/locked=0，exe md5 ed790c2c 双端 MATCH）→插件同步→schtasks 拉起→三进程 13:46 全新+health ok+PYZ 嵌套 code object 终验过。回滚锚=`<生产目录>\xiaoju3.exe.bak-20261028-leakfix`。
 - **任务 1 上下文解药（_dev，未接线）**：`_dev/design_context_multitable.md`（现状=compress_context 条数驱动 Token 失明；三策略对抗论证裁决=递归摘要主干+Token 双阈值+RAG 兜底）+ask_deepseek 秘书会诊（同判，留痕 514 tokens 2.63s）+`_dev/context_manager_prototype.py`（estimate_tokens 零依赖启发式+70% 触发+递归压缩前情提要单份不增殖，自测 7/7）。
 - **任务 3-1 审查员质量门边界跑满**：+8 锚（多规则并存每规则一hit/severity 透传/复读阈值 0.8 边界/标点免疫/实例隔离/长文首句/空入参）→32 锚全绿。
 - **任务 3-2 PyAV 真视频无 ffmpeg 验证**：rabbit320（h264+AAC）→16k/mono/7.8s/124267 帧 PASS；两真片无音轨样本顺带验证报错路径；素材源实测=test-videos/filesamples 可达但可能无音轨、google 域 SSL 拦、mdn.github.io 全绿。
@@ -182,7 +182,7 @@
 
 ## 深夜批㉒：版本倒挂修复→v2.2.1 Released+新号保命模式
 
-- **版本倒挂修复**：v2.1.1 Release+tag 删除（版本从 2.2.0 倒退系误发）→ 重发 **v2.2.1**（版本单源 xiaoju3.py 已升）。Release：https://github.com/Xun201/xiaoju3-agent/releases/tag/v2.2.1
+- **版本倒挂修复**：v2.1.1 Release+tag 删除（版本从 2.2.0 倒退系误发）→ 重发 **v2.2.1**（版本单源 xiaoju3.py 已升）。Release：https://github.com/<用户>201/xiaoju3-agent/releases/tag/v2.2.1
 - **新号保命模式**：QQ 日限 40 条（超限静默到次日）+ 最小间隔 3-6s + 选股 QQ 屏蔽引导去控制台；conftest 第四哨兵（XIAOJU3_QQ_SAFE_MODE=0 测试态）。
 - 生产车已部署 version=2.2.1 三进程在跑。
 

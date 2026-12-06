@@ -61,10 +61,14 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import memory_buffer  # noqa: E402  （纯 stdlib，venv 3.14 可直接 import）
+from agent_state import memory_scope  # noqa: E402  （库白名单闸，纯 stdlib）
 
 MODEL_NAME = "BAAI/bge-small-zh-v1.5"
 EXPECTED_DIM = 512
-BANK_ID = "xiaoju3-project"
+# 目标库名。真正放行哪些库由 agent_state/memory_scope.json 的白名单决定
+# （2026-12-05：把「只动指定库」从人工纪律变成配置强制）；本常量只在
+# 白名单里取默认值——不在名单里的库 run() 直接拒，绝不悄悄写到别处。
+BANK_ID = memory_scope.primary_bank()
 DOC_PREFIX = "xj3buf-"
 BATCH_LIMIT = 500
 EMBED_BATCH = 32
@@ -189,6 +193,11 @@ def import_batch(cur, items, rows):
 
 
 def run(dry_run=False, limit=BATCH_LIMIT, verbose=True):
+    try:
+        memory_scope.require_bank(BANK_ID)
+    except memory_scope.MemoryScopeRefused as e:
+        return {"ok": False, "error": str(e),
+                "note": "目标库不在白名单，未写库、未清池"}
     st = memory_buffer.stats()
     if not st["enabled"]:
         return {"ok": False, "error": "缓冲池开关关闭（XIAOJU3_MEMORY_BUFFER=0）"}

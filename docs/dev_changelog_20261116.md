@@ -54,7 +54,7 @@
 - **安装插曲**：首两跑 rc=1——安装器被「小橘3号 正在运行」挡住（/SUPPRESSMSGBOXES 默认 Cancel，日志实锚），正解=先 taskkill 3 进程再静默安装 rc=0 → 拉起 → **install_gate --expect 2.5.3.26 [PASS]** → **/api/status=2.5.3.26**；
 - **生产新功能实抓**：/api/localmodel/status 200（抓到驻留 xiaomi-ocr 1029.4MB——生产控制台「本地模型」卡+「休眠本地模型·清空显存」按钮已可用）；生产 console.js SHA=仓库 7ec9b85e…（批162 全量前端进包）。
 
-**任务二：香橙派 3B 部署（IP 198.18.31.0，老板口径轻量常驻哨兵）**
+**任务二：香橙派 3B 部署（IP <内网IP>，老板口径轻量常驻哨兵）**
 - 板端侦察：aarch64 Ubuntu 20.04.6 / py3.8.10 / 8GB / NVMe 117G（13% 用）；
 - torch 2.0.1 aarch64 CPU + numpy 1.24.4（--user，系统 1.17.4 API 0xd 与 torch 需 0x10 冲突实锚升级）；
 - 哨兵脚本 `~/xiaoju_sentinel/xiaoju_sentinel.py`：/proc/interrupts 采样→(6,60) 滑窗→Tiny1DCNN 推理→心跳回传；**无模型/无 torch 自动降级 rule 模式**（不静默失败）；

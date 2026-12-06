@@ -33,7 +33,7 @@
 
 ### 回滚
 - 代码：git revert 8b0e290；文件备份 `main.py.bak-20261029-thinkcard` / `xiaoju3_dashboard.py.bak-20261029-thinkcard` / `.env.example.bak-20261029-thinkcard`。
-- 生产 exe：`F:\XUNandxiaoju3\xiaoju3.exe.bak-20261029-thinkcard`（36,797,658B）。
+- 生产 exe：`<生产目录>\xiaoju3.exe.bak-20261029-thinkcard`（36,797,658B）。
 - 快速行为回退（免重建）：生产 .env 加 `XIAOJU3_CONSOLE_CLOUD_MODEL=deepseek-chat` 重启即回非思考模式（无卡但正常回复）。
 
 
@@ -55,7 +55,7 @@
 
 ### 回滚
 - 代码：git revert 1297673；文件备份 index.html.bak-20261029-svg / console.js.bak-20261029-svg。
-- 生产 exe：F:\XUNandxiaoju3\xiaoju3.exe.bak-20261029-svg（双反斜杠=正常路径分隔）。
+- 生产 exe：<生产目录>\xiaoju3.exe.bak-20261029-svg（双反斜杠=正常路径分隔）。
 
 
 ## 12caa71 — fix(铃铛失效+密钥面板穿模)：双根因穿透修复（v2.2.1 内部补丁，已部署生产）
@@ -75,7 +75,7 @@
 
 ### 回滚
 - 代码：git revert 12caa71；备份 console.js.bak-20261029-penetration。
-- 生产 exe：F:\XUNandxiaoju3\xiaoju3.exe.bak-20261029-penetration。
+- 生产 exe：<生产目录>\xiaoju3.exe.bak-20261029-penetration。
 
 
 ## 深夜批 — feat(现代确认弹窗)：原生 confirm 全量退役（v2.2.1 内部补丁，已部署生产）
@@ -96,7 +96,7 @@
 
 ### 回滚
 - 代码：git revert 本笔；备份 index.html.bak-20261029-modal / console.js.bak-20261029-modal。
-- 生产 exe：F:\XUNandxiaoju3\xiaoju3.exe.bak-20261029-modal。
+- 生产 exe：<生产目录>\xiaoju3.exe.bak-20261029-modal。
 
 
 ## 深夜二批 — feat(首个 APK 本地构建成功)+fix(QQ 幽灵追问)+破案(API 断连)

@@ -410,15 +410,58 @@ class BulletproofLayoutAnchors(unittest.TestCase):
         self.assertIn("flex: 1;", css)
 
     def test_icons_unified(self):
-        """锚㉚：圆钮图标统一 24x24 stroke-2。
+        """锚㉚：输入栏图标统一 24x24 stroke-2（2026-12-05 批200 改语义；
+        批204 扩「电脑文件」入菜单后计数 6→7）。
 
-        2026-12-01：新增「传文件」「粘到电脑」两个圆钮（mDropBtn/mClipBtn），
-        24x24 图标从 4 处变 6 处——数量同步为 6 并钉住两个新钮存在，
-        防有人再悄悄加图标却不走统一规格。"""
+        旧语义（至 2026-12-04）：24x24 恰好 6 处 = 输入栏 5 钮（附件/传文件/
+        剪贴板/麦克风/发送）+ 抽屉 1 钮，钉的是「5 钮平铺」的旧布局。
+        批200：发送键与电脑端统一为向上箭头（22x22 stroke-2.5，照
+        index.html:2469），不再是 24x24 的纸飞机；输入栏常驻改为「＋/麦克风/
+        发送」三钮，附件/传文件/剪贴板三钮收进 #mPlusMenu（id 不变、原绑定
+        照旧）。批204：电脑文件（mPcFilesBtn）第四钮进菜单。
+        故 24x24 计数 = 「＋」+ 麦克风 + 菜单内四钮 + 抽屉 1 钮 = 7。
+        下面逐条钉住新结构，防有人把旧布局或纸飞机改回来。"""
         html = _read("mobile.html")
-        self.assertEqual(html.count('width="24" height="24"'), 6)
-        self.assertIn('id="mDropBtn"', html)
-        self.assertIn('id="mClipBtn"', html)
+        self.assertEqual(html.count('width="24" height="24"'), 7)
+        # 发送键：与电脑端同形态（向上箭头 22x22 stroke-2.5）
+        self.assertIn('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>', html,
+                      "发送键必须是向上箭头（与电脑端 .send-btn 同形态）")
+        self.assertNotIn('<polygon points="22 2 15 22 11 13 2 9 22 2"/>', html,
+                         "纸飞机图标回流——发送键须与电脑端统一为向上箭头")
+        # 「＋」菜单存在且默认收起；四个低频钮在菜单内
+        self.assertIn('id="mPlusMenu"', html)
+        i_menu = html.index('id="mPlusMenu"')
+        i_end = html.index("</footer>", i_menu)
+        menu = html[i_menu:i_end]
+        for bid in ("mAttachBtn", "mDropBtn", "mClipBtn", "mPcFilesBtn"):
+            self.assertIn('id="%s"' % bid, menu, "%s 必须在「＋」菜单内" % bid)
+        # 常驻行只许三钮：「＋」在行首、其后是输入框、麦克风、发送
+        i_row = html.index('class="composer-row"')
+        row = html[i_row:i_menu]
+        self.assertEqual(row.count("<button"), 3, "常驻行必须恰好 3 个按钮")
+        self.assertLess(row.index('id="mPlusBtn"'), row.index('id="mInput"'),
+                        "「＋」必须在输入框左侧")
+        self.assertLess(row.index('id="mInput"'), row.index('id="mMicBtn"'))
+        self.assertLess(row.index('id="mMicBtn"'), row.index('id="mSendBtn"'))
+
+    def test_composer_not_squeezed(self):
+        """锚㉜（2026-12-05 批200）：输入栏不许再被挤成一坨。
+
+        病根=5 个 48px 钮 + 间距/内边距共吃 296px，360 宽手机上输入框只剩
+        64px（约 3 个汉字）。钉住：常驻钮 40px、发送键与电脑端同蓝同置灰、
+        「＋」菜单开关已接 JS。"""
+        css = _read("mobile.css")
+        self.assertIn("width: 40px;", css, "常驻钮须为 40px")
+        self.assertNotIn("width: 48px;                   /* 语音/发送钮 48px",
+                         css, "48px 常驻钮回流——输入栏又会被挤没")
+        self.assertIn(".round-btn--primary { background: #2563eb; color: #fff; }",
+                      css, "发送键须与电脑端 .send-btn 同蓝 #2563eb")
+        self.assertIn(".round-btn--primary:disabled { opacity: 0.4;",
+                      css, "发送键空态须与电脑端同种置灰（opacity 0.4）")
+        self.assertIn(".plus-menu[hidden] { display: none; }", css)
+        js = _read("mobile_app.js")
+        self.assertIn("function bindPlusMenu()", js, "「＋」菜单开关未接 JS")
+        self.assertIn("bindPlusMenu();", js, "bindPlusMenu 未在 init 挂载")
 
     def test_visible_version(self):
         """锚㉛（2026-11-07 队长立宪重构）：终端版本号互不相关——手机

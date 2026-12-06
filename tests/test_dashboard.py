@@ -2013,7 +2013,9 @@ class ThinkCardFrontendTests(unittest.TestCase):
                  "proactive-audit", "proactive-summary",
                  "proactive-summary-text", "proactive-arrow", "queue-bar",
                  "xj3-link-banner", "xj3-err-bar", "mesh-test-btn",   # showToast/关于卡（#264 B2d）/开发者开关行（#264 B2c）/主动性审计框（#271③ Phase 1）/探活横幅（10-30 深夜批）/[批30] P0 错误上屏条/[批43] 调度中心测试按钮 首次调用时 createElement 自建
-                 "dev-admin-items"}   # [批52 乙] 14 项管理员设置容器，buildDevSwitchRow 首次展开时 createElement 自建
+                 "dev-admin-items",
+                 "todos-undo-btn",  # 批203：待办卡头撤销钮（运行时 innerHTML 动态挂载，同 toast 类）
+                 }   # [批52 乙] 14 项管理员设置容器，buildDevSwitchRow 首次展开时 createElement 自建
         # 2026-11-19：外观下拉由 console.js 在设置页运行时 createElement 后赋 id
         # （见 buildSettingsPane 的 themeSel.id = 'ui-pref-theme'），index.html 里没有静态节点。
         dynamic_ids |= {"ui-pref-theme"}
@@ -2126,7 +2128,7 @@ class WebSanitizeTests(unittest.TestCase):
     def test_image_replaced_and_path_not_leaked(self):
         """[CQ:image] → [表情] 占位：本机绝对路径不外泄给网页用户。"""
         out = web_sanitize.sanitize_for_web(
-            "看这个 [CQ:image,file=file:///home/orangepi/workspace/emoji_library/开心_1234.jpg]")
+            "看这个 [CQ:image,file=file:///home/<user>/workspace/emoji_library/开心_1234.jpg]")
         self.assertEqual(out, "看这个 [表情]")
         self.assertNotIn("file://", out)
         self.assertNotIn("CQ", out)
@@ -2179,7 +2181,7 @@ class ChatCqSanitizeTests(HistoryApiTestsBase):
         服务器本机绝对路径不进响应也不落盘。"""
         with mock.patch.object(dashboard, "smart_ask") as ms, _quiet():
             ms.return_value = (
-                "看这个[CQ:image,file=file:///home/orangepi/workspace/emoji_library/开心_1234.jpg]",
+                "看这个[CQ:image,file=file:///home/<user>/workspace/emoji_library/开心_1234.jpg]",
                 "🏠 本地")
             payload = self.client.post("/api/chat", json={"message": "表情"}).get_json()
 
@@ -2609,7 +2611,7 @@ class TodosFrontendAnchorTests(unittest.TestCase):
             js = f.read()
         self.assertIn("const delBtn = t.status === 'done'", js)   # 仅 done 渲染
         self.assertIn('class="todo-del" data-id="${t.id}"', js)
-        self.assertIn("${prControl}${delBtn}</li>", js)           # 模板已挂
+        self.assertIn("${prControl}${abandonBtn}${delBtn}</li>", js)           # 模板已挂
         self.assertIn("确定删除这条已完成的待办？删除后不可恢复。", js)
         self.assertIn("fetch(`/api/todos/${tid}`, { method: 'DELETE' })", js)
         del_start = js.index("button.todo-del')")          # 分支必须在 click 委托体内

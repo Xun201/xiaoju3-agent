@@ -42,9 +42,9 @@
 
 ## 五、晚段：批 3-b 实战拉锯 + Pi 掉线根因定案（用户回家实操）
 
-- **批 3-b 实战**：WiFi 切 31.x ✓→免密通→六文件 sftp 传毕（/home/orangepi/soul-core/）→docker build 两次被掉线打断——**build 拉镜像负载→欠压→掉线=欠压病理实时表演**
+- **批 3-b 实战**：WiFi 切 31.x ✓→免密通→六文件 sftp 传毕（/home/<用户>/soul-core/）→docker build 两次被掉线打断——**build 拉镜像负载→欠压→掉线=欠压病理实时表演**
 - **途中修部署脚本三 bug**：finally-return 陷阱（return 前 close 连接返回已关 client）/exec 作用域（函数内 exec 须传 globals()）/deploy_home GBK 解码——坑库候选
-- **路径修正**：/opt→/home/orangepi/soul-core（orangepi 无 /opt 写权限；docker 组可用已验）
+- **路径修正**：/opt→/home/<用户>/soul-core（<设备名> 无 /opt 写权限；docker 组可用已验）
 - **双路自动战布好**：pw_loop_lan_deploy.py（LAN 智能状态机 2h：连上→查镜像→run+health→断则重启 build）+Tailscale 撞窗循环兜底（8:00 硬闸）
 
 ## 六、Pi 掉线根因定案（用户实操发现，全链闭环）

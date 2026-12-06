@@ -154,12 +154,16 @@ class ScanFullscreenStyleAnchorTests(unittest.TestCase):
 
     def test_scan_ui_mounts_by_class_not_inline_modal(self):
         """JS 挂载走 .pair-scan* 类（可锚可验 computed）；旧居中小白框
-        Modal 内联样式（z-index:10000 居中卡）绝迹。"""
+        Modal 内联样式（z-index:10000 居中卡）绝迹。
+
+        锚形态收窄（2026-12-05）：只禁恰好 10000——批203 CA 引导浮层的
+        z-index:100000（六零）是合法前置层，不得被子串误伤。"""
         scan = _span(self.js, "function openPairScanner() {", "function onDecode(text) {")
         self.assertIn("overlay.className = 'pair-scan';", scan)
         self.assertIn("video.className = 'pair-scan__video';", scan)
         self.assertIn("closeBtn.addEventListener('click', stop);", scan)
-        self.assertNotIn("z-index:10000", _code_only(self.js))
+        self.assertIsNone(re.search(r"z-index:10000(?!\d)", _code_only(self.js)),
+                          "旧居中小白框 Modal（恰好 z-index:10000）回流")
 
     def test_css_four_place_byte_equal(self):
         """三处同步纪律（css 件）：源件=内联段=www=assets 逐字节全等。"""

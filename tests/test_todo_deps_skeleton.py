@@ -134,6 +134,25 @@ class DepsEndpointTests(unittest.TestCase):
         # blocked 数的是「直接前置」（A 只直接依赖 B）；传递阻塞由可做判定管
         self.assertEqual(info["deps_blocked"], 1)
 
+
+    def test_abandon_route_separate_from_delete(self):
+        """批203：放弃≠删除——abandon 后行仍在（状态 abandoned）、
+        view=next 排除、undo/last 可恢复。"""
+        tid = self.ids[2]
+        r = self.client.post("/api/todos/%d/abandon" % tid)
+        self.assertEqual(r.status_code, 200)
+        rows = self.sm.get_todos(limit=10)
+        row = next(t for t in rows if t["id"] == tid)
+        self.assertEqual(row["status"], "abandoned")   # 行还在，只是放弃
+        r_next = self.client.get("/api/todos?view=next")
+        got = [t["id"] for t in r_next.get_json()["data"]["todos"]]
+        self.assertNotIn(tid, got, "abandoned 不该出现在可做视图")
+        r_undo = self.client.post("/api/todos/undo/last")
+        self.assertEqual(r_undo.status_code, 200)
+        rows2 = self.sm.get_todos(limit=10)
+        row2 = next(t for t in rows2 if t["id"] == tid)
+        self.assertEqual(row2["status"], "pending")   # 撤销后恢复
+
     def test_undo_restores_previous_value(self):
         """撤销：改说明 → undo/last → 回到改前。"""
         tid = self.ids[0]
@@ -149,15 +168,24 @@ class DepsEndpointTests(unittest.TestCase):
                         if t["id"] == tid)
         self.assertEqual(restored["note"], before["note"])
 
-    def test_todos_no_view_zero_regression(self):
-        """不带 view：返回键与条目形状与旧行为一致（无依赖字段混入）。"""
+    def test_todos_full_list_dep_marks(self):
+        """批203 新规格：不带 view 的普通列表也下发依赖标记
+        （deps_total/deps_done/deps_blocked），核心键与旧一致；
+        有前置的行带标记，无前置的行不带。旧前端只读已知键=零破坏。"""
         r = self.client.get("/api/todos")
         data = r.get_json()["data"]
         for key in ("todos", "pending_count", "done_count", "last_job",
                     "collapsed_groups"):
             self.assertIn(key, data)
-        for t in data["todos"]:
-            self.assertNotIn("deps_total", t)
+        a = self.ids[0]
+        self.client.post("/api/todos/%d/deps" % self.ids[1],
+                         json={"depends_on": a})
+        r2 = self.client.get("/api/todos")
+        rows = {t["id"]: t for t in r2.get_json()["data"]["todos"]}
+        b_id = self.ids[1]
+        self.assertIn("deps_total", rows[b_id])   # 标记挂在「依赖持有者」乙上
+        self.assertEqual(rows[b_id]["deps_blocked"], 1)
+        self.assertNotIn("deps_total", rows[self.ids[2]])   # 无前置行不带标记
 
 
 if __name__ == "__main__":

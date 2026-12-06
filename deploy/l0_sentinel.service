@@ -9,12 +9,12 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=orangepi
-WorkingDirectory=/home/orangepi/xiaoju3-agent
+WorkingDirectory=/home/<user>/xiaoju3-agent
 # 主控地址经环境注入（部署脚本生成 drop-in；默认走 LAN 网关段）
 Environment=XJ3_MASTER_URL=http://198.18.31.0:5003
 Environment=XJ3_L0_INTERVAL=30
 Environment=XJ3_L0_MAX_BACKOFF=600
-ExecStart=/usr/bin/python3 -u /home/orangepi/xiaoju3-agent/l0_sentinel.py
+ExecStart=/usr/bin/python3 -u /home/<user>/xiaoju3-agent/l0_sentinel.py
 Restart=always
 # systemd 级重试退避：崩了 5s 后拉起，连续崩也至少隔 5s（防 fork 炸）
 RestartSec=5

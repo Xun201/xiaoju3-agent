@@ -966,6 +966,24 @@ class StateManager:
         finally:
             conn.close()
 
+    def todo_dep_marks(self):
+        """批203：全量待办依赖标记聚合（一条 SQL），供普通列表行内显示
+        「等 N 项 / x/y」；view=next 行另有 step_no/steps_total（骨架口径）。"""
+        import sqlite3
+        conn = sqlite3.connect(self.todos_db)
+        try:
+            rows = conn.execute(
+                "SELECT d.todo_id, COUNT(*) AS total, "
+                "COALESCE(SUM(CASE WHEN t.status IN ('done','abandoned') "
+                "THEN 1 ELSE 0 END), 0) AS done "
+                "FROM todo_deps d LEFT JOIN todos t ON t.id = d.depends_on "
+                "GROUP BY d.todo_id").fetchall()
+        finally:
+            conn.close()
+        return {r[0]: {"deps_total": r[1], "deps_done": r[2] or 0,
+                       "deps_blocked": r[1] - (r[2] or 0)} for r in rows}
+
+
     def todos_view_next(self, limit=200):
         """「接下来」视图：get_todos 全量→只留可做的，附带依赖标记字段。"""
         rows = self.get_todos(limit=limit)

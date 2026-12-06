@@ -33,9 +33,39 @@ import xiaoju3_dashboard as dashboard
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# 载荷契约 v1 的 fp 字面值（队长令原文）——与代码常量双断言防漂移
-CONTRACT_FP = ("FD:1A:B7:69:57:05:AF:EA:FA:C0:D8:16:E4:AE:F7:B8"
-               ":CA:A1:51:ED:DD:EC:77:B0:CA:CA:A4:72:EA:92:3D:6D")
+# 载荷契约 v1 的 fp 字段：2026-12-05 批201 起不再有「字面值常量」——指纹改为
+# 运行期从证书文件现算（防隐私泄露：写死的指纹=开发者中继的身份标识）。
+# 下面两个辅助函数给锚用：对证书 DER 实算 SHA-256 colon-hex，与载荷比对。
+
+
+def _sha256_fp_of_cert(cert_path):
+    """对 PEM 证书的 DER 算 SHA-256，返回 colon-hex 大写；算不出返回 ''。"""
+    import base64
+    import hashlib
+    import re
+    if not cert_path or not os.path.exists(cert_path):
+        return ""
+    pem = open(cert_path, encoding="utf-8", errors="replace").read()
+    if "\x00" in pem:
+        pem = pem.replace("\x00", "")
+    m = re.search(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
+                  pem, re.S)
+    if not m:
+        return ""
+    der = base64.b64decode(re.sub(r"\s", "", m.group(1)))
+    h = hashlib.sha256(der).hexdigest().upper()
+    return ":".join(h[i:i + 2] for i in range(0, 64, 2))
+
+
+def _cert_used_by_env(tmp):
+    """该测试环境里 relay_server_cert_fingerprint 实际会读的证书路径
+    （与实现同口径：master_secret 同目录的 relay_cert.pem，缺失则回落
+    tunnel_client.DEV_RELAY_CERT）。"""
+    cert = os.path.join(tmp, "relay_cert.pem")
+    if os.path.exists(cert):
+        return cert
+    import tunnel_client as _tc
+    return _tc.DEV_RELAY_CERT
 
 
 def _read(*parts):
@@ -114,6 +144,9 @@ class RelayPairingEndpointTests(unittest.TestCase):
         """载荷契约 v1 七字段+pair_code 键集闭合 + master_secret 绝不出现在响应里。"""
         with tempfile.TemporaryDirectory() as tmp, _mock_cloud_down():
             resp = self._get_with_env(tmp)
+            # 必须在临时目录存活期内取：该环境实际读到的证书 → 实算指纹
+            expected_fp = _sha256_fp_of_cert(_cert_used_by_env(tmp))
+            runtime_fp = dashboard.relay_server_cert_fingerprint()
         self.assertEqual(resp.status_code, 200)
         j = resp.get_json()
         self.assertEqual(j.get("code"), 200)
@@ -138,8 +171,14 @@ class RelayPairingEndpointTests(unittest.TestCase):
         self.assertEqual(data["account"], "xiaoju")
         self.assertRegex(data["device_id"], r"^PHONE-[0-9A-F]{4}$")
         self.assertRegex(data["token"], r"^[0-9a-f]{64}$")
-        self.assertEqual(data["fp"], CONTRACT_FP)
-        self.assertEqual(data["fp"], dashboard.RELAY_SERVER_CERT_FP)
+        # 载荷 fp（2026-12-05 批201 改语义）：指纹不再写死在源码里，而是运行期
+        # 从随包证书现算。故这里断言「fp 形状合法」+「等于对证书文件的实算值」，
+        # 不再拿字面值比对——写死的字面值本身就是开发者中继的身份标识。
+        self.assertRegex(data["fp"], r"^([0-9A-F]{2}:){31}[0-9A-F]{2}$")
+        self.assertEqual(data["fp"], runtime_fp)
+        if expected_fp:
+            self.assertEqual(data["fp"], expected_fp,
+                             "载荷指纹须等于对实际证书文件的 SHA-256 实算")
         self.assertIsNone(data["pair_code"])
         # 批48 / M4：身份凭证形状 + 签名为本机 master_secret 真实派生
         from agent_state import identity_manager as _idm
@@ -389,6 +428,27 @@ class RelayPairingConsoleAnchorsTests(unittest.TestCase):
             self.console_js)
         # 弹窗关闭必须清定时器（防后台空转打端点）
         self.assertIn("clearInterval(relayRefreshTimer)", self.console_js)
+
+
+    def test_no_hardcoded_relay_fingerprint_in_sources(self):
+        """批201（隐私红线）：源码里不许写死中继证书指纹。
+
+        写死的指纹是开发者那台中继的身份标识，随源码/包外发即泄露。
+        钉两条：① dashboard 不再有指纹字面常量 ② 任何 colon-hex 32 段的
+        指纹串都不许出现在 dashboard / 手机端三源里。"""
+        import re
+        dash = _read("xiaoju3_dashboard.py")
+        self.assertNotIn("RELAY_SERVER_CERT_FP", dash,
+                         "写死的指纹常量回流——隐私红线")
+        fp_re = re.compile(r"\b(?:[0-9A-F]{2}:){31}[0-9A-F]{2}\b")
+        self.assertEqual(fp_re.findall(dash), [], "dashboard 残留指纹字面值")
+        for rel in ("mobile_app.js", "mobile.css", "mobile.html",
+                    "android_app/www/index.html"):
+            p = os.path.join(PROJECT_ROOT, rel)
+            if os.path.exists(p):
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    self.assertEqual(fp_re.findall(f.read()), [],
+                                     rel + " 残留指纹字面值——隐私红线")
 
 
 if __name__ == "__main__":

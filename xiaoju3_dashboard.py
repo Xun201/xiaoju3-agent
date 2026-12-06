@@ -814,11 +814,55 @@ def api_pairing_info():
 # device_id+token 写入四个 xj3_relay_* 键并自动开中继——免手输 token。
 
 # 云中继服务器 TLS 证书 SHA-256 指纹（colon-hex 大写，32B）——手机端 wss
-# 自签直连的核对锚（载荷契约 v1 的 fp 字段）。2026-11-01 实测 =
-# sha256(_dev/relay/cloud/relay_cert.pem 的 DER)；证书轮换须同步更新此常量
-# （换证=换指纹，旧码扫后 TLS 校验失败属预期防护而非 bug）。
-RELAY_SERVER_CERT_FP = ("FD:1A:B7:69:57:05:AF:EA:FA:C0:D8:16:E4:AE:F7:B8"
-                        ":CA:A1:51:ED:DD:EC:77:B0:CA:CA:A4:72:EA:92:3D:6D")
+# 自签直连的核对锚（载荷契约 v1 的 fp 字段）。
+# 2026-12-05 批201（老板令「防隐私泄露第一」）：指纹不再写死在源码里——写死的
+# 指纹是开发者那台中继的身份标识，随源码/包外发即泄露。改为运行期从随包证书
+# 文件现算（与 master_secret 同目录的 relay_cert.pem，三级路径解析同
+# tunnel_client）。证书轮换无需改代码；找不到/算不出 → 空串（手机端对空 fp
+# 宽容：String(doc.fp || '')），绝不因此 500。
+_RELAY_CERT_FP_CACHE = {"fp": None, "tried": False}
+
+
+def relay_server_cert_fingerprint():
+    """云中继证书 SHA-256 指纹（colon-hex 大写）；算不出返回空串。"""
+    if _RELAY_CERT_FP_CACHE["tried"]:
+        return _RELAY_CERT_FP_CACHE["fp"] or ""
+    _RELAY_CERT_FP_CACHE["tried"] = True
+    fp = ""
+    try:
+        import base64 as _b64
+        import hashlib as _hl
+        import re as _re
+        import tunnel_client as _tc
+        env = _tc._load_env()
+        secret_path = _tc.resolve_master_secret_path(env)
+        cert_path = os.path.join(os.path.dirname(secret_path), "relay_cert.pem")
+        if not os.path.exists(cert_path):
+            cert_path = _tc.DEV_RELAY_CERT
+        with open(cert_path, encoding="utf-8", errors="replace") as f:
+            pem = f.read()
+        # 兼容 UTF-16 编码的 PEM（历史上板端证书曾以 UTF-16 落盘）
+        if "\x00" in pem:
+            pem = pem.replace("\x00", "")
+        m = _re.search(
+            r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
+            pem, _re.S)
+        if m:
+            der = _b64.b64decode(_re.sub(r"\s", "", m.group(1)))
+            digest = _hl.sha256(der).hexdigest().upper()
+            fp = ":".join(digest[i:i + 2] for i in range(0, 64, 2))
+    except Exception:
+        fp = ""
+    _RELAY_CERT_FP_CACHE["fp"] = fp
+    return fp
+
+
+def relay_reset_cert_fp_cache():
+    """测试/证书轮换后重算。"""
+    _RELAY_CERT_FP_CACHE["fp"] = None
+    _RELAY_CERT_FP_CACHE["tried"] = False
+
+
 # 载荷契约 v1：{"v":1,"type":"xj3relay",url,account,device_id,token,fp}
 RELAY_PAIRING_PAYLOAD_VERSION = 1
 RELAY_PAIRING_PAYLOAD_TYPE = "xj3relay"
@@ -944,7 +988,7 @@ def api_relay_pairing():
                    "identity_id": _identity_id,
                    "identity_sig": _identity_sig,
                    "identity_exp": _identity_exp,
-                   "fp": RELAY_SERVER_CERT_FP}
+                   "fp": relay_server_cert_fingerprint()}
         # —— M2.4: 云端暂存 6 位码（失败降级 pair_code=None，二维码照旧）——
         pair_code = None
         try:
@@ -960,6 +1004,313 @@ def api_relay_pairing():
                         "error": "中继配对信息生成失败（%s）——请检查电脑端 "
                                  "master_secret（XIAOJU3_TUNNEL_SECRET 指向的 "
                                  "secret.key）与云中继服务器是否同源" % e}), 503
+
+
+# ==================== 在家直连中继（批204：电脑自己当连接站，用户零操作） ====================
+_LAN_RELAY_PORT = {"port": 18443}   # start 记录、status 回读（单进程内）
+
+
+def _relay_pairing_payload(url):
+    """按 /api/relay/pairing 同一口径签发配对载荷（指到给定 url）。
+    家中继（/api/lan_relay/start）与云中继（/api/relay_cloud/pairing）
+    共用同一签发实现——防三处口径漂移。master_secret 绝不进返回体。"""
+    import hashlib as _hl
+    import secrets as _secrets
+    import tunnel_client as _tc
+    env = _tc._load_env()
+    secret = _tc.read_master_secret_file(_tc.resolve_master_secret_path(env))
+    device_id = "PHONE-" + _secrets.token_hex(2).upper()
+    token = _tc.derive_register_token(secret, device_id)
+    ttl_days = int(env.get("XIAOJU3_TUNNEL_TTL_DAYS") or 7)
+    ttl_exp = int(time.time()) + ttl_days * 86400
+    ttl_token = _hl.sha256(secret + device_id.encode("utf-8")
+                           + str(ttl_exp).encode("ascii")).hexdigest()
+    try:
+        from agent_state import identity_manager as _idm
+        _identity_id = _idm.CREATOR_ID
+        _identity_exp = int(ttl_exp)
+        _identity_sig = m4_derive_identity_sig(secret, device_id,
+                                               _identity_id, _identity_exp)
+    except Exception:
+        _identity_id, _identity_exp, _identity_sig = "", 0, ""
+    return {"v": RELAY_PAIRING_PAYLOAD_VERSION,
+            "type": RELAY_PAIRING_PAYLOAD_TYPE,
+            "url": url, "account": env.get("XIAOJU3_TUNNEL_ACCOUNT") or "xiaoju",
+            "device_id": device_id, "token": token,
+            "ttl_token": ttl_token, "ttl_exp": ttl_exp,
+            "identity_id": _identity_id,
+            "identity_sig": _identity_sig,
+            "identity_exp": _identity_exp}
+# 机箱原则：中继=进程内线程（lan_relay.py，aiohttp 已是锁定依赖零新依赖），
+# 不要求用户跑脚本、不依赖仓库路径（_dev/relay/server.py 是开发件不进包）。
+# 一键流程：起本机中继(0.0.0.0:18443, 自签证书首启生成后复用=指纹稳定) →
+# 隧道重指向本机（全量 env 快照仅覆盖三键；停止按 .env 原样恢复）→
+# 签发在家配对载荷（与 /api/relay/pairing 同一口径，仅 url=本机地址）。
+
+def _lan_relay_paths():
+    import lan_relay as _lr_unused   # noqa: F401  确认模块可导入
+    import paths as _paths
+    d = os.path.join(_paths.DATA_ROOT, "xiaoju3_data", "relay_local")
+    return os.path.join(d, "relay.crt"), os.path.join(d, "relay.key")
+
+
+def _lan_relay_cert_fingerprint(certfile):
+    """本机中继证书 SHA-256 指纹（colon-hex 大写）；算不出返回空串（手机端宽容）。"""
+    try:
+        import base64 as _b64
+        import hashlib as _hl
+        import re as _re
+        with open(certfile, encoding="utf-8", errors="replace") as fh:
+            pem = fh.read()
+        body = _re.sub(r"-----[^-]+-----", "", pem).replace("\r", "").replace("\n", "")
+        der = _b64.b64decode(body)
+        digest = _hl.sha256(der).hexdigest().upper()
+        return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+    except Exception:
+        return ""
+
+
+def _lan_relay_token_validator(secret):
+    """register 帧 token 校验回调（长期 token + S1-1 短期凭证两档，
+    口径同 /api/relay/pairing 的派生与 _dev/relay/auth.py）。"""
+    import hashlib as _hl
+    import hmac as _hmac
+
+    def _v(frame):
+        device_id = str(frame.get("device_id") or "")
+        token = str(frame.get("token") or "")
+        try:
+            import tunnel_client as _tc
+            want = _tc.derive_register_token(secret, device_id)
+        except Exception as e:
+            return False, "token 派生失败（%s）" % e
+        if _hmac.compare_digest(str(want), token):
+            return True, ""
+        ttl_token = str(frame.get("ttl_token") or "")
+        ttl_exp = str(frame.get("ttl_exp") or "")
+        if ttl_token and ttl_exp:
+            want_ttl = _hl.sha256(secret + device_id.encode("utf-8")
+                                  + ttl_exp.encode("ascii")).hexdigest()
+            if _hmac.compare_digest(want_ttl, ttl_token):
+                try:
+                    if int(ttl_exp) > int(time.time()):
+                        return True, ""
+                    return False, "短期凭证已过期"
+                except ValueError:
+                    return False, "ttl_exp 非法"
+        return False, "token 校验失败"
+    return _v
+
+
+@app.route('/api/lan_relay/start', methods=['POST'])
+@_relay_forbidden
+def api_lan_relay_start():
+    """一键起本机中继 + 隧道重指向本机 + 签发在家配对载荷。绝不 500（pairing 同款全包 try）。"""
+    import secrets as _secrets
+    try:
+        import lan_relay as _lr
+        import tunnel_client as _tc
+        env = _tc._load_env()
+        secret = _tc.read_master_secret_file(_tc.resolve_master_secret_path(env))
+    except Exception as e:
+        return jsonify({"code": 503,
+                        "error": "在家直连启动失败：master_secret 读取失败（%s）"
+                                 "——需要与配对签发同源" % e}), 503
+    # 端口：默认 18443；body 可带 {"port": N} 覆盖（测试/将来弹性用）。
+    # 被占时给人话报错（503），绝不静默换端口——端口是配对载荷与防火墙
+    # 规则的一部分，换了手机端/防火墙就对不上。
+    try:
+        body = request.get_json(silent=True) or {}
+        port = int(body.get("port") or 18443)
+    except (TypeError, ValueError):
+        port = 18443
+    if not (1024 <= port <= 65535):
+        return jsonify({"code": 400, "error": "端口非法（1024-65535）"}), 400
+    _LAN_RELAY_PORT["port"] = port
+    certfile, keyfile = _lan_relay_paths()
+    ok, reason = _lr.start_lan_relay(port, certfile, keyfile,
+                                     _lan_relay_token_validator(secret))
+    if not ok:
+        return jsonify({"code": 503, "error": "在家直连启动失败：%s" % reason}), 503
+    lan_ip = _lr.lan_relay_primary_ip()
+    # 隧道重指向本机：全量 env 快照仅覆盖三键（保守其余键原样），失败不阻塞
+    # 中继本体（手机仍可直连本机中继，PC 桥接稍后恢复）
+    tunnel_redirected = False
+    try:
+        redirect_env = _tc._load_env()
+        redirect_env["XIAOJU3_TUNNEL_ENABLED"] = "1"
+        redirect_env["XIAOJU3_TUNNEL_URL"] = "wss://127.0.0.1:%d" % port
+        redirect_env["XIAOJU3_TUNNEL_CAFILE"] = certfile
+        _tc.stop_background(timeout=5.0)
+        tunnel_redirected = bool(_tc.start_background(env=redirect_env))
+    except Exception as e:
+        print("[lan-relay] 隧道重指向失败（中继仍在跑，手机仍可直连）: %r" % e)
+    # —— 配对载荷：与 /api/relay/pairing 同一签发口径（共用 _relay_pairing_payload
+    #    助手，仅 url=本机地址）；fp=本机证书指纹 ——
+    url = "wss://%s:%d" % (lan_ip, port)
+    payload = _relay_pairing_payload(url)
+    payload["fp"] = _lan_relay_cert_fingerprint(certfile)
+    return jsonify({"code": 200, "data": dict(payload,
+                    lan_ip=lan_ip, port=port,
+                    tunnel_redirected=tunnel_redirected)})
+
+
+@app.route('/api/lan_relay/stop', methods=['POST'])
+@_relay_forbidden
+def api_lan_relay_stop():
+    """停本机中继 + 隧道按 .env 原样恢复。绝不 500。"""
+    try:
+        import lan_relay as _lr
+        import tunnel_client as _tc
+        _lr.stop_lan_relay()
+        restored = False
+        try:
+            _tc.stop_background(timeout=5.0)
+            restored = bool(_tc.start_background())   # 默认 env=os.environ+.env 原样
+        except Exception as e:
+            print("[lan-relay] 隧道恢复失败: %r" % e)
+        return jsonify({"code": 200, "data": {"running": False,
+                        "tunnel_restored": restored}})
+    except Exception as e:
+        return jsonify({"code": 503, "error": "停止失败：%s" % e}), 503
+
+
+@app.route('/api/lan_relay/status')
+@_relay_forbidden
+def api_lan_relay_status():
+    """只读状态（控制台卡轮询/重开弹窗回填用）。绝不返回密钥。"""
+    try:
+        import lan_relay as _lr
+        running = _lr.lan_relay_running()
+        data = {"running": running, "lan_ip": _lr.lan_relay_primary_ip(),
+                "port": _LAN_RELAY_PORT["port"],
+                "online": _lr.lan_relay_online("xiaoju")}
+        certfile, _kf = _lan_relay_paths()
+        data["fp"] = _lan_relay_cert_fingerprint(certfile) if running else ""
+        return jsonify({"code": 200, "data": data})
+    except Exception as e:
+        return jsonify({"code": 503, "error": "状态读取失败：%s" % e}), 503
+
+
+# ==================== 云中继一键部署（批204：用户自己的 Ubuntu 服务器） ====================
+# 编排在 relay_deploy.py（SSH 执行器可注入，单测不真连）；这里只管任务
+# 生命周期与进度查询。密码只进 SSH 连接参数（内存），绝不进日志/进度/返回体。
+_DEPLOY_JOBS = {}
+_DEPLOY_JOBS_LOCK = threading.Lock()
+
+
+def _deploy_job_worker(job, host, username, password, key_path,
+                       server_port, ssh_port):
+    import relay_deploy as _rd
+
+    def on_step(i, state_, detail):
+        with _DEPLOY_JOBS_LOCK:
+            job["steps"][i]["state"] = state_
+            job["steps"][i]["detail"] = str(detail)[:200]
+
+    try:
+        result = _rd.deploy_relay(host, username, server_port=server_port,
+                                  ssh_port=ssh_port, password=password,
+                                  key_path=key_path, on_step=on_step)
+        with _DEPLOY_JOBS_LOCK:
+            job["ok"] = True
+            job["address"] = result["address"]
+            job["done"] = True
+    except _rd.DeployError as e:
+        with _DEPLOY_JOBS_LOCK:
+            job["ok"] = False
+            job["error"] = "卡在「%s」：%s" % (e.step_name, str(e))
+            job["failed_step"] = e.step_index
+            job["done"] = True
+            if 0 <= e.step_index < len(job["steps"]):
+                job["steps"][e.step_index]["state"] = "fail"
+    except Exception as e:
+        with _DEPLOY_JOBS_LOCK:
+            job["ok"] = False
+            job["error"] = "部署异常：%r" % e
+            job["done"] = True
+
+
+@app.route('/api/relay_cloud/deploy', methods=['POST'])
+@_relay_forbidden
+def api_relay_cloud_deploy():
+    """发起云中继一键部署（后台线程跑，前端轮询 status）。绝不 500 无人话。"""
+    body = request.get_json(silent=True) or {}
+    host = str(body.get("host") or "").strip()
+    username = str(body.get("username") or "ubuntu").strip() or "ubuntu"
+    password = str(body.get("password") or "")
+    key_path = str(body.get("key_path") or "").strip()
+    try:
+        server_port = int(body.get("server_port") or 8443)
+        ssh_port = int(body.get("ssh_port") or 22)
+    except (TypeError, ValueError):
+        return jsonify({"code": 400, "error": "端口必须是数字"}), 400
+    if not host:
+        return jsonify({"code": 400, "error": "缺服务器地址"}), 400
+    if not (password or key_path):
+        return jsonify({"code": 400,
+                        "error": "缺登录方式：填密码或密钥文件路径（二选一）"}), 400
+    if not (1 <= server_port <= 65535 and 1 <= ssh_port <= 65535):
+        return jsonify({"code": 400, "error": "端口范围非法"}), 400
+    import uuid as _uuid
+    job_id = _uuid.uuid4().hex[:12]
+    import relay_deploy as _rd
+    job = {"job_id": job_id,
+           "steps": [{"name": n, "state": "wait", "detail": ""}
+                     for n in _rd.STEP_NAMES],
+           "done": False, "ok": None, "error": "", "address": "",
+           "host": host, "server_port": server_port}
+    t = threading.Thread(target=_deploy_job_worker,
+                         args=(job, host, username, password, key_path,
+                               server_port, ssh_port),
+                         daemon=True, name="xj3-relay-deploy-" + job_id)
+    with _DEPLOY_JOBS_LOCK:
+        _DEPLOY_JOBS[job_id] = job
+    t.start()
+    return jsonify({"code": 200, "data": {"job_id": job_id}})
+
+
+@app.route('/api/relay_cloud/deploy/status')
+@_relay_forbidden
+def api_relay_cloud_deploy_status():
+    """进度查询（返回体绝不含密码/密钥路径——本来就只存步骤与人话）。"""
+    job_id = str(request.args.get("job_id") or "")
+    with _DEPLOY_JOBS_LOCK:
+        job = _DEPLOY_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"code": 404, "error": "任务不存在（可能已重启丢失）"}), 404
+        snapshot = {
+            "job_id": job_id, "steps": [dict(s) for s in job["steps"]],
+            "done": job["done"], "ok": job["ok"], "error": job["error"],
+            "address": job["address"], "host": job["host"],
+            "server_port": job["server_port"],
+        }
+    return jsonify({"code": 200, "data": snapshot})
+
+
+@app.route('/api/relay_cloud/pairing', methods=['POST'])
+@_relay_forbidden
+def api_relay_cloud_pairing():
+    """给用户自己部署的云中继签发配对载荷（「生成配对码」按钮用）。
+    fp 留空（远端证书指纹未回取，手机端对空 fp 宽容——TOFU 照常弹窗）。"""
+    body = request.get_json(silent=True) or {}
+    host = str(body.get("host") or "").strip()
+    try:
+        server_port = int(body.get("server_port") or 8443)
+    except (TypeError, ValueError):
+        server_port = 8443
+    if not host:
+        return jsonify({"code": 400, "error": "缺服务器地址"}), 400
+    if not (1 <= server_port <= 65535):
+        return jsonify({"code": 400, "error": "端口范围非法"}), 400
+    try:
+        payload = _relay_pairing_payload("wss://%s:%d" % (host, server_port))
+        payload["fp"] = ""
+        return jsonify({"code": 200, "data": payload})
+    except Exception as e:
+        return jsonify({"code": 503,
+                        "error": "配对码生成失败（%s）——需要电脑端 "
+                                 "master_secret 与签发同源" % e}), 503
 
 
 # ============================ 桌面技能（DA1 录制回放） ============================
@@ -2278,6 +2629,12 @@ def api_todos():
     状态（todo_extractor 单槽，无任务时 None），卡片据此显示"⏳ 正在阅读"。
     """
     todos = state_manager.get_todos(limit=200)   # 尾巴 G：卡片全量口径（旧默认 50 会截断）
+    # 批203：依赖标记（普通列表行内显示「等 N 项 / x/y」；view=next 行另有步号）
+    dep_marks = state_manager.todo_dep_marks()
+    for _t in todos:
+        _m = dep_marks.get(_t.get("id"))
+        if _m:
+            _t.update(_m)
     pending_count = sum(1 for t in todos if t["status"] == "pending")
     payload_todos = todos
     if request.args.get("view") == "next":
@@ -4268,8 +4625,65 @@ def _inbox_unique_path(root, name):
         cand = os.path.join(root, "%s_%s%s%s" % (stem, stamp, suffix, ext))
 
 
+# ---- 阶段二门禁（2026-12-05）：文件收发一律「已配对设备」才放行 ----
+# 判据与全站鉴权门同源：回环=本机控制台；中继=已配对主设备且桥签已验
+# （伪造/缺签在 before_request 已降级访客 → 这里 False）。fail-closed。
+# 注：手机上「已配对」的凭据形态是桥签绑定的 identity + 绑路径签名，
+# 不是另建一份 device_id/token 清单（本项目无持久设备清单，见共享记忆）。
+FILE_RELAY_MAX_MB_DEFAULT = 50
+
+
+def _relay_file_max_bytes():
+    """中继回程单文件上限（中继进程扛不住 200MB 直传）。"""
+    try:
+        mb = int(os.environ.get("XIAOJU3_RELAY_FILE_MAX_MB",
+                                str(FILE_RELAY_MAX_MB_DEFAULT)))
+    except ValueError:
+        mb = FILE_RELAY_MAX_MB_DEFAULT
+    return max(1, mb) * 1024 * 1024
+
+
+def _file_transfer_allowed():
+    if getattr(g, "relay", False):
+        return _relay_paired_creator()
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
+def _file_gate(fn):
+    @functools.wraps(fn)
+    def _guard(*args, **kwargs):
+        if not _file_transfer_allowed():
+            return jsonify({"code": 403,
+                            "error": "该操作需要已配对的设备身份——请先完成手机"
+                                     "配对，或在电脑端控制台操作"}), 403
+        return fn(*args, **kwargs)
+    return _guard
+
+
+def _inbox_resolve(name):
+    """把外部文件名解析成收件箱内的真实路径；越界/空名一律拒。"""
+    root = os.path.realpath(_inbox_root())
+    base = os.path.basename((name or "").replace("\\", "/")).strip()
+    if not base or base in (".", ".."):
+        raise ValueError("缺文件名")
+    real = os.path.realpath(os.path.join(root, base))
+    if os.path.commonpath([root, real]) != root:
+        raise ValueError("文件名非法（越出收件箱）")
+    return root, real
+
+
+def _sha256_of(path):
+    import hashlib as _hl
+    h = _hl.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 @app.route("/api/file_drop", methods=["POST"])
 @_relay_forbidden
+@_file_gate
 def api_file_drop():
     """手机传文件到电脑收件箱（阶段一）。返回落盘名、字节数、绝对路径。"""
     f = request.files.get("file")
@@ -4297,6 +4711,7 @@ def api_file_drop():
 
 @app.route("/api/inbox/list", methods=["GET"])
 @_relay_forbidden
+@_file_gate
 def api_inbox_list():
     """收件箱最近文件（给控制台/手机看「刚传的到了」用）。"""
     root = os.path.realpath(_inbox_root())
@@ -4316,6 +4731,54 @@ def api_inbox_list():
         return jsonify({"code": 500, "error": "读收件箱失败：%s" % e}), 500
     files.sort(key=lambda x: x["mtime"], reverse=True)
     return jsonify({"code": 200, "data": {"dir": root, "files": files[:20]}})
+
+
+@app.route("/api/file_info", methods=["GET"])
+@_relay_forbidden
+@_file_gate
+def api_file_info():
+    """取回前先看：名字 / 大小 / SHA256 —— 手机下载后自己再算一次能对上。"""
+    try:
+        _root, real = _inbox_resolve(request.args.get("name"))
+    except ValueError as e:
+        return jsonify({"code": 400, "error": str(e)}), 400
+    if not os.path.isfile(real):
+        return jsonify({"code": 404, "error": "收件箱里没有这个文件"}), 404
+    st = os.stat(real)
+    return jsonify({"code": 200, "data": {
+        "name": os.path.basename(real), "size": st.st_size,
+        "sha256": _sha256_of(real),
+        "mtime": datetime.fromtimestamp(st.st_mtime)
+        .strftime("%Y-%m-%d %H:%M:%S")}})
+
+
+@app.route("/api/file_get", methods=["GET"])
+@_relay_forbidden
+@_file_gate
+def api_file_get():
+    """手机从电脑收件箱取文件（阶段二·电脑→手机）。
+
+    直传单次 GET，靠 conditional=True 支持 Range（断点续传/分块拉取都走它，
+    不另造分片协议——分片协议自己要处理序、重传、重组，收益不抵风险）。
+    中继回程超 50MB 直接拒并给人话，绝不静默失败。
+    """
+    try:
+        root, real = _inbox_resolve(request.args.get("name"))
+    except ValueError as e:
+        return jsonify({"code": 400, "error": str(e)}), 400
+    if not os.path.isfile(real):
+        return jsonify({"code": 404, "error": "收件箱里没有这个文件"}), 404
+    size = os.path.getsize(real)
+    cap = _relay_file_max_bytes()
+    if getattr(g, "relay", False) and size > cap:
+        return jsonify({"code": 400,
+                        "error": "这个文件 %dMB，走外网超过 %dMB 上限传不了——"
+                                 "回家在局域网里传"
+                                 % (int(size / 1048576.0 + 0.5),
+                                    int(cap / 1048576.0))}), 400
+    base = os.path.basename(real)
+    return send_from_directory(root, base, as_attachment=True,
+                               download_name=base, conditional=True)
 
 
 def _set_system_clipboard(text):

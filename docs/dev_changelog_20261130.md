@@ -12,10 +12,10 @@
 - **背景**：2.5.3.59 已在生产跑过验收（5003 在听、`/api/status` 正确），老板拍板直接定 2.5.4 正式版，
   `2.5.3.59` 这个号作废（版本号必须真实递增，不留废号）。
 - **动作**：回滚包先备好（`xiaoju3-2.5.3.59-setup.exe`，179,782,307 B，SHA256 `b3b9ff05…`），
-  再用静默安装 `/DIR=F:\XUNandxiaoju3` 覆盖升级 2.5.4，安装器不自启、手动拉起三进程。
+  再用静默安装 `/DIR=<生产目录>` 覆盖升级 2.5.4，安装器不自启、手动拉起三进程。
 - **实证**：三进程 PID 27908 / 38808 / 37248（19:49 启动）；5003 在听；`/api/status` 回 `2.5.4`；
   `install_gate.py --check` **[PASS]**（全机唯一、HKCU Run / 桌面 / 开始菜单 / 卸载记录全指
-  `F:\XUNandxiaoju3\xiaoju3.exe`）。
+  `<生产目录>\xiaoju3.exe`）。
 - **新包**：`xiaoju3-2.5.4-setup.exe` 179,786,048 B，SHA256 `caaa0acc…`。
 - **转正**：GitHub `v2.5.4` 由 pre-release 转正式 Release（release id 463291152）；
   README 电脑端两行改指 `v2.5.4`（正式）/ `v2.5.4.1-snap`（快照），三条链接实测 200。
@@ -76,7 +76,7 @@
   `UnicodeEncodeError`，进程 16 秒就退 → 子进程强制 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1`。
 - **实测**：优雅停止 **3.0 秒**；重启到健康 **20.1–23.9 秒**。
 - **自启清理**：HKCU Run 的 `Hindsight` 由 `cmd /c F:\Hindsight\start.bat` 改为
-  `"C:\Python314\pythonw.exe" "F:\Orangepi_number3\hindsight_tray.py"`；失败的计划任务
+  `"C:\Python314\pythonw.exe" "<工程根>\hindsight_tray.py"`；失败的计划任务
   `\HindsightAutoStart_session`（上次结果 1）删除，只留一条干净链路。
 - **打包**：`xiaoju3.spec` 补 `'hindsight_tray'` hiddenimport；`xiaoju3.iss` 补
   `ValueName: "Hindsight"` → `"{app}\xiaoju3.exe" --hindsight-tray`；`xiaoju3_launcher.py` 加角色分流。

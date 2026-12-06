@@ -456,7 +456,7 @@ class MobileNetfixRuntimeSmokeTests(unittest.TestCase):
         prefix = (
             "global.fetch = function (url) { return Promise.reject(new Error('offline')); };\n"
             "global.__CAP = { isNativePlatform: function () { return true; } };\n"
-            "global.__SEED = { 'xj3_api_base': 'http://198.18.1.0:5003' };\n"
+            "global.__SEED = { 'xj3_api_base': 'http://192.0.2.10:5003' };\n"
         )
         # mobile_app.js 再执行两遍（二次/三次加载语义），第三遍前把新键改成用户手存值
         mjs = _read("mobile_app.js")  # mobile.js 死件已归档 2026-11-05
@@ -479,12 +479,12 @@ class MobileNetfixRuntimeSmokeTests(unittest.TestCase):
         r = _parse_marker(proc)
         ph = r["phases"]
         # 第一次加载：孤儿旧键 → 迁入新键
-        self.assertEqual(ph["first"]["base"], "http://198.18.1.0:5003")
+        self.assertEqual(ph["first"]["base"], "http://192.0.2.10:5003")
         self.assertEqual(ph["first"]["store"].get("xj3_mobile_base"),
-                         "http://198.18.1.0:5003", "旧键值未迁入新键")
+                         "http://192.0.2.10:5003", "旧键值未迁入新键")
         self.assertIn("迁移", ph["first"]["src"])
         # 第二次加载：幂等——新键已就位，来源=已保存地址，旧键保留
-        self.assertEqual(ph["second"]["base"], "http://198.18.1.0:5003")
+        self.assertEqual(ph["second"]["base"], "http://192.0.2.10:5003")
         self.assertEqual(ph["second"]["store"], ph["first"]["store"],
                          "二次执行改写了存储（迁移不幂等）")
         # 第三次加载：新键优先——用户改存的地址不被旧键复活覆盖

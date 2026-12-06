@@ -348,8 +348,8 @@ button:disabled { cursor: default; }
 .composer-row {
     display: flex;
     align-items: flex-end;
-    gap: 8px;
-    padding: 8px 12px;
+    gap: 6px;
+    padding: 8px 10px;
 }
 .composer-input {
     flex: 1;
@@ -370,8 +370,9 @@ button:disabled { cursor: default; }
 
 .round-btn {
     flex: none;
-    width: 48px;                   /* 语音/发送钮 48px（UI 文档 §五） */
-    height: 48px;
+    position: relative;
+    width: 40px;                   /* 常驻钮 40px（原 48px：5 钮挤没输入框，批200） */
+    height: 40px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -380,9 +381,43 @@ button:disabled { cursor: default; }
     background: transparent;
     color: var(--text-2);
 }
+/* 触控热区撑到 44px（视觉 40px）：不占布局，只扩可点范围 */
+.round-btn::before {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+}
 .round-btn:active { transform: scale(0.97); }
-.round-btn--primary { background: var(--primary); color: #fff; }
-.round-btn--primary:disabled { background: #d1d5db; color: #fff; }   /* 空内容灰态 */
+.round-btn--primary { background: #2563eb; color: #fff; }   /* 与电脑端 .send-btn 同蓝（index.html:1796） */
+.round-btn--primary:disabled { opacity: 0.4; cursor: not-allowed; }   /* 空内容置灰，同电脑端 index.html:1801 */
+
+/* 「＋」弹出菜单（批200）：附件/传文件/剪贴板三个低频钮收进来 */
+.plus-menu {
+    position: fixed;
+    left: 10px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 58px);
+    z-index: 80;
+    min-width: 208px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--bg-drawer);
+    box-shadow: 0 8px 24px rgba(31, 41, 55, 0.18);
+}
+.plus-menu[hidden] { display: none; }
+.plus-menu .round-btn {
+    width: 100%;
+    height: 44px;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 12px;
+    border-radius: var(--radius-btn);
+    color: var(--text-1);
+    font-size: 15px;
+    text-align: left;
+}
+.plus-menu .round-btn:active { background: var(--fill); }
 
 /* ==================== modal drawer（UI 文档 §四） ==================== */
 .drawer-scrim {

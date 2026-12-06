@@ -9,7 +9,7 @@
 
 **背景**：老板 #4665 【批182】批准「把源库里那两条永远写不进的空壳物理删掉」，要求删后 `plan()` 差集归零（343/343，0 差异）。
 
-**执行**：zcode-包工头（套餐）执行，先导出留档 `F:\XUNandxiaoju3\_ops\hollow_memories_export_20261127.jsonl`，然后调
+**执行**：zcode-包工头（套餐）执行，先导出留档 `<生产目录>\_ops\hollow_memories_export_20261127.jsonl`，然后调
 `DELETE /v1/default/banks/xiaoju3-project/memories?document_id=<id>` 试探删除接口。
 
 **结果**：服务端**忽略了 `document_id` 过滤参数**，直接清空整个 bank，原文返回
@@ -60,7 +60,7 @@
 **步骤**：
 1. `pg_restore` 到临时库 `xj3_verify_tmp`
 2. 确认临时库里分库正好 343 条
-3. 6 张表（documents/chunks/memory_units/entities/unit_entities/memory_links）导 CSV 到 `F:\Orangepi_number3\_ops\_csv\`（2.8 MB，保留作证据）
+3. 6 张表（documents/chunks/memory_units/entities/unit_entities/memory_links）导 CSV 到 `<工程根>\_ops\_csv\`（2.8 MB，保留作证据）
 4. 在真库事务里：删掉 348 条假数据 → 导入 343 条原样 → `COMMIT`
 
 **验证结果**：
@@ -214,7 +214,7 @@ pending_write = 0
 ```
 State              : Ready
 StartWhenAvailable : True      ← 关机错过会在开机后补跑
-Action             : C:\Python314\python.exe -X utf8 F:\XUNandxiaoju3\_ops\memory_sync_auto.py
+Action             : C:\Python314\python.exe -X utf8 <生产目录>\_ops\memory_sync_auto.py
                      --source xiaoju3-project --target xiaoju3-total --apply --allow-lossy
 Trigger            : 每日 03:40
 LastRunTime        : 2026-11-27 08:40:50   LastTaskResult = 0
@@ -288,7 +288,7 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
 ## S4 封板 + 两项补充核实（2026-11-27 11:40 · 队长封板，秘书记录）
 
 **【S4 封板】判据通过：**
-1. 计划任务 `XJ3-Memory-Sync` **实抓已指向 `_ops\memory_sync_auto.py`**（Arguments = `-X utf8 F:\XUNandxiaoju3\_ops\memory_sync_auto.py --source xiaoju3-project --target xiaoju3-total --apply --allow-lossy`）；`MEM_GUARD_PCT` 在 auto 里 3 处（= 三道锁）、老脚本 0 处；LastRun 2026-11-27 08:40:50 Result=0，Next 2026-11-28 03:40。
+1. 计划任务 `XJ3-Memory-Sync` **实抓已指向 `_ops\memory_sync_auto.py`**（Arguments = `-X utf8 <生产目录>\_ops\memory_sync_auto.py --source xiaoju3-project --target xiaoju3-total --apply --allow-lossy`）；`MEM_GUARD_PCT` 在 auto 里 3 处（= 三道锁）、老脚本 0 处；LastRun 2026-11-27 08:40:50 Result=0，Next 2026-11-28 03:40。
 2. 补跑机制实锤：`StartWhenAvailable=True` 生效，11-27 03:40 因老板关机未跑，**08:40:50 补跑成功**（当时源库还在事故恢复中为空，验的是「空源不炸」）。
 3. 零消耗实锤：10:04 手动补跑，零新记忆秒退、**Ollama 进程 0 个**、台账记「无新记忆，跳过（零消耗）」。
 4. 对账归零：**分库 341 / 总库 348 / 差集 0**（锁 2026-11-27 11:00 时点值，PostgreSQL 实查 memory_units）。
@@ -300,7 +300,7 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
 **告警规则：** 次日对账差集非 0，或台账出现 `lossy` / `dropped` → S4 降级「待复核」，群内告警，不许静默。
 
 **【补充核实一 · lossy 字段】结论：无 lossy 字段。**
-- 生产台账 `F:\XUNandxiaoju3\_ops\memory_sync_ledger.jsonl` 全量搜 `lossy|dropped|skipped`，只命中 `skipped` 2 条（11-26T23:59:45 夜间窗口、11-27T10:04:12 无新记忆），**无任何 `lossy` / `dropped` 字段**。
+- 生产台账 `<生产目录>\_ops\memory_sync_ledger.jsonl` 全量搜 `lossy|dropped|skipped`，只命中 `skipped` 2 条（11-26T23:59:45 夜间窗口、11-27T10:04:12 无新记忆），**无任何 `lossy` / `dropped` 字段**。
 - `_ops` 目录下所有 `.jsonl/.log/.txt` 搜 `lossy`：**0 命中**。
 - 说明：`--allow-lossy` 只控制「服务端丢弃抽不出事实的条目时是否判 FAIL」，属运行时判据开关，脚本不把它写进台账。
 
@@ -343,14 +343,14 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
 
 ### 三、板端 A 档兜底值班（判定 + 通知两段）
 - WorkBuddy 额度耗尽（402/14018 积分用完）停摆，秘书接手自写。
-- 交付：`/home/orangepi/xj3-standby/xj3_standby.py`（487 行，md5 `6f4cc4d718d106b8a587ce757ae3638a`）
+- 交付：`/home/<用户>/xj3-standby/xj3_standby.py`（487 行，md5 `6f4cc4d718d106b8a587ce757ae3638a`）
   + `xj3-standby.service`（**写好但未安装、未 enable**）。仓库镜像 `_ops/standby/`。
 - 判据：应用层心跳 `HTTP 200 且 body.code==200 且 full_sync/mismatch 都在`；
   1 次只记日志 / 2 次疑似离线 / 3 次进值班 / 连续 5 次成功 → 交还 + 摘要；
   整网断不切值班、恢复后补发「值班未启动，因整网中断」；反向信号 `POST :18099/pc-online`。
 - 两个实抓到的坑：
   ① 探针必须带板端 `XJ3_LAN_CODE`（不带 → **401**，会把「电脑在跑」误判成离线）；
-  ② 探针必须借用已注册设备名 `orangepi-3b`（未注册服务端直接 404），且不发 `res`/`caps_hash`
+  ② 探针必须借用已注册设备名 `<设备名>`（未注册服务端直接 404），且不发 `res`/`caps_hash`
      （不发 res 才不会覆盖哨兵 sense_state，不发 caps_hash 才不会触发 full_sync 重注册）。
 - 自测抓到并修掉的真 bug：进值班时没清零「连续成功」计数，恢复只用了 3 次就交还；
   修后实测 1/5→5/5 才交还。
@@ -415,7 +415,7 @@ A：服务端对「抽不出事实」的条目返回 HTTP 500 拒收。占位符
 **④ 装包：不动**（等队长明确同意，届时给回滚包 + 停机窗口）。
 
 **⑤ 板端值班装服务（保持 disabled）**
-- `sudo` 要密码（orangepi 无免密），**不瞎试密码**；系统级 `/etc/systemd/system/` 未装。
+- `sudo` 要密码（<设备名> 无免密），**不瞎试密码**；系统级 `/etc/systemd/system/` 未装。
 - 改**用户级**：`~/.config/systemd/user/xj3-standby.service`（524 字节，含 `Environment=XJ3_LAN_CODE=…`，与哨兵同源）。
 - 状态实抓：`is-enabled = disabled`、`is-active = inactive`、`18099 无监听`；该用户 `Linger=yes`（真要开时开机即起）。
 - 完整链路重跑（修 bug 后计数清零验证）：1/5→2/5→3/5→4/5→满 5 次交还，日志原文见回执；整网断补发、反向信号 `POST /pc-online` 返回 `{"ok":true,"verified":true}` 均复验通过。
@@ -680,7 +680,7 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 
 **方向建议（待老板拍板）**：定位「家里所有设备/工具/模型之间的可追责总线」；断联接管做唯一演示口；可追责做成护城河细节而非卖点第一句。
 
-**现场 3 分钟四幕（逐秒写在细节文档）**：`/api/mesh/devices` 现场实抓（orangepi-3b online、L0、caps 4 项 sensor.poll/timer.cron/notify.push/io.gpio、reputation 1.2、stale 38）→ `POST /api/mesh/dispatch`（`mesh_scheduler.py:189` 入队、`:224` 仲裁、状态机 queued→dispatched→done→dead 死信不丢；高危走 `lease_manager.py:355 check_dispatch_right` fail-closed）→ 停三进程 → grep 审计（dispatch_decision / memory / hitl 三类）。
+**现场 3 分钟四幕（逐秒写在细节文档）**：`/api/mesh/devices` 现场实抓（<设备名> online、L0、caps 4 项 sensor.poll/timer.cron/notify.push/io.gpio、reputation 1.2、stale 38）→ `POST /api/mesh/dispatch`（`mesh_scheduler.py:189` 入队、`:224` 仲裁、状态机 queued→dispatched→done→dead 死信不丢；高危走 `lease_manager.py:355 check_dispatch_right` fail-closed）→ 停三进程 → grep 审计（dispatch_decision / memory / hitl 三类）。
 
 **两个硬缺陷（实测，决定这一幕演不了）**
 1. 值班态不干活：`_ops/standby/xj3_standby.py` 52–55 行 `PROBE_INTERVAL=60 / FAIL_SUSPECT=2 / FAIL_CONFIRM=3 / RECOVER_NEED=5` → 最快 **180 秒**进值班；286–290 行原文「本次只记录，不接家电/提醒/QQ」。
@@ -720,7 +720,7 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
   17:06:45 [NOTICE] 提醒已进 QQ 排队：演练：家里煤气该看一眼了（回执：电脑离线，稍后处理）
   ```
   **从第一次探测失败到进值班 = 10 秒**（原为最快 180 秒），3 分钟演示排得下。
-- **生产目录硬拒实测**：把脚本拷进名字为 `XUNandxiaoju3` 的目录后跑 `--fast` → `[FAST] 拒绝启动：路径含生产目录名 XUNandxiaoju3`，**exit=2**。认法是「路径段名严格等于 `XUNandxiaoju3`」或「向上 4 层内有 `xiaoju3.exe` / `_internal`」或「`XJ3_PROD_DIR` 环境变量命中」，**不写死盘符**（换机换盘不误判）。
+- **生产目录硬拒实测**：把脚本拷进名字为 `<用户>andxiaoju3` 的目录后跑 `--fast` → `[FAST] 拒绝启动：路径含生产目录名 <用户>andxiaoju3`，**exit=2**。认法是「路径段名严格等于 `<用户>andxiaoju3`」或「向上 4 层内有 `xiaoju3.exe` / `_internal`」或「`XJ3_PROD_DIR` 环境变量命中」，**不写死盘符**（换机换盘不误判）。
 - **顺手挖到一个真 bug（不修就演示全哑）**：整网判定 `_ping()` 只写了 Linux 的 `-c`/`-W` 参数，在 Windows 上 `ping` 直接返回失败 → 永远判「整网断」→ **一次心跳都不会探测**，日志只会反复刷「整网仍断」。已改成按 `os.name` 分支（Windows 用 `-n`/`-w` 毫秒），修好后同一句探测变 `(True, '网关可达')`。
 - **回归锚** `tests/test_standby_anchor.py`（9 条）：锁常量原值、`--fast` 只压窗口不放宽判据、生产目录认法、提醒真触发且同日不重复、交还摘要带「触发 N 条提醒」且只报一次。**9 passed in 0.53s**。
 
@@ -729,7 +729,7 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 - `tool_registry.py`：`write_file` 加 `"risk_class": "high"`；`control_ha_device` 加 `"level": 3` + `"risk_class": "high"`（注释写着「控制 Lv.3+高危」，字段原先漏了）。**`risk_high_set()` 实抓现为 5 个**：`control_ha_device / desktop_run_skill / restart_service / system_manage / write_file`；`adb_*` 未进。
 - **`tools.py` 一行未动**（`git status` 实抓未修改）；门逻辑仍是「≥Lv.4 或持 `system_manage`」才触发，所以**生产 Lv.3 下家电/写文件的二次确认依旧触发不了**——这点不粉饰。
 - 演示机身份：`_ops/demo/make_demo_identity.py` 生成 `_ops/demo/state/identity.json`，实抓 `current_level = "Lv.4"`，**生产 `identity.json` 零读写**。
-- 派活演示脚本 `_ops/demo/dispatch_demo.py` 实跑：`/api/mesh/devices` 200（orangepi-3b 在线）；`POST /api/mesh/dispatch` 返回**真实 403**：「本机敏感操作需要会话令牌（控制台页面会自动携带）；令牌丢失请重启电脑端重新生成」——门真实生效、脚本没绕权限。**演示时需控制台会话令牌**，这是派活脚本剩余 0.5 天的补齐项。
+- 派活演示脚本 `_ops/demo/dispatch_demo.py` 实跑：`/api/mesh/devices` 200（<设备名> 在线）；`POST /api/mesh/dispatch` 返回**真实 403**：「本机敏感操作需要会话令牌（控制台页面会自动携带）；令牌丢失请重启电脑端重新生成」——门真实生效、脚本没绕权限。**演示时需控制台会话令牌**，这是派活脚本剩余 0.5 天的补齐项。
 
 ### 17 条红测试按新契约重锚（不是削弱）
 契约变更的直接后果：`write_file` / `control_ha_device` 进高危集合后，17 条老测试的「直接成功」预期失效。重锚口径：**「无 confirmed → 必须被拒且执行体未被调用」不许放松**，另加「带 `{"confirmed": True}` → 真执行」的正向断言，安全覆盖只增不减；每条测试顶部写「批193 契约变更（老板 2026-11-27 拍板）」。`test_injection_defense.py:97` 的 `sqlite3.OperationalError: no such table: settings_log` 自愈——以前高危门提前返回导致 TOTP 门从未执行、表没建，现在真跑到、表建了。
@@ -744,8 +744,8 @@ PyInstaller 对编译不了的模块**不中断构建**，照样出包过闸。�
 
 老板令「所有东西全部开工，修完 bug 也是进度」。迁移这套 147 行导出器 + 67 行 `restore.bat` 此前**从未端到端跑过**，这次真跑（`--quick` 预演，不拷 G 级数据，守老板「迁移类活不真拷几个 G」的令），抓出四个都不会自己报错的缺陷：
 
-1. **`REPO` 少算一层**（`export_workbench.py:19`）：文件在 `_ops/migration_workbench/` 下，原代码只退两层 → `REPO = F:\Orangepi_number3\_ops`。后果是第 3/5 步去 `_ops\.scratch\` 找软件清单，**4 个清单文件（winget / pip / git-config / vscode 插件）全部静默跳过**，manifest 看着完整实则少一半——这正是老板最恨的假绿。修成退三层；`ENTRIES` 从 **9 条变 14 条**，`software/*` 五条全现，缺的 `powershell-profile.ps1` 现在**明确标 missing** 而不是消失。
-2. **Hindsight 数据目录写死 C 盘**（`:26` `C:\Users\Xun\.pg0\...`）：换机换盘即失配，也违反「不许写死盘符」。改 `resolve_hindsight_pg0()` 三级兜底（环境变量 `XJ3_HINDSIGHT_PG0` → 家目录 `.pg0/instances/hindsight/data` → 常见盘符探测），都找不到返回空串由调用方标 missing。实测解析成功。
+1. **`REPO` 少算一层**（`export_workbench.py:19`）：文件在 `_ops/migration_workbench/` 下，原代码只退两层 → `REPO = <工程根>\_ops`。后果是第 3/5 步去 `_ops\.scratch\` 找软件清单，**4 个清单文件（winget / pip / git-config / vscode 插件）全部静默跳过**，manifest 看着完整实则少一半——这正是老板最恨的假绿。修成退三层；`ENTRIES` 从 **9 条变 14 条**，`software/*` 五条全现，缺的 `powershell-profile.ps1` 现在**明确标 missing** 而不是消失。
+2. **Hindsight 数据目录写死 C 盘**（`:26` `<用户目录>\.pg0\...`）：换机换盘即失配，也违反「不许写死盘符」。改 `resolve_hindsight_pg0()` 三级兜底（环境变量 `XJ3_HINDSIGHT_PG0` → 家目录 `.pg0/instances/hindsight/data` → 常见盘符探测），都找不到返回空串由调用方标 missing。实测解析成功。
 3. **目录条目没有内容指纹**：原来只有 `files`/`bytes`，条数一样换内容看不出来，与红线「manifest 每条须 SHA256」不符。新增 `dir_rollup()`（按相对路径排序，把「相对路径+文件 sha256」滚成一条总 hash），三个目录条目实测都有指纹：`data/xiaoju3_data 8b5f91c49f92` / `data/hindsight_pg0 f7c8af2b5e6c` / `data/keys_certs 6e9f1e594126`。
 4. **`restore.bat` 第 37 行是条假命令**：`git bundle unpack-head ... 2>nul` —— git 根本没有 `unpack-head` 子命令，而且 `2>nul` 把它自己的失败也吞了，新机上会静默什么都没做还以为还原了。改成 `tar -x -f repo\worktree.tar -C <目标目录>`，并对 `git clone` / `tar` 各挂一条 `if errorlevel 1` 警告，不再静默。
 5. 顺带：`restore.bat` 第 5 步要 `config/mcp.json`，但导出器根本没产出这一件 → 补进 `INCLUDE_PRODUCTION`；大件清单原来自每条各写一次 `models/README.txt`，manifest 里出现**重复 rel** → 合成一条把所有大件列全。

@@ -54,7 +54,7 @@ capabilities 并发压测（100 并发×10 轮=1000 请求）：零错误+P99 <1
    - test_ocr_local 三测试 isfile 门假绿（success 红是同一根因；上批提交归因"mock 上下文管理器"=误诊）——修=真实临时文件走完整链（isfile→open→b64→mock→解析）。
    - 终验 **3280 passed / 0 failed / 13 skipped**（4:32）。注：与昨晚记录 3291 差 11——环境相关差异如实记录，以本机实测为准。
 3. **🔴 P0 红线事故发现**：origin/main=**PUBLIC** 且远程树含 _dev **3716 文件**（e0a3525 于 11-02 重入库——4303 文件 +107 万行的巨型批量 add 连带，此后各批持续提交）。10-27「_dev 永不入库」红线击穿。泄漏面=`.soul_token_tmp`（44B 真令牌，b3 脚本用）+设备拓扑（Tailscale/LAN IP、QQ 号）+napcat 日志+agent_events+协作档；**sk- 形态云 API Key 扫描零命中**（DeepSeek Key 在生产 .env 未入库）。处置选项（前向清洗/历史清洗/转私/令牌轮换）已列 SYNC §C 等队长拍板，未动。
-4. **QQ 半启动核查**：NapCat 17:09 重启后进程在+WebUI 6099 在，**OneBot HTTP 3000 未监听**（被动回复仍断）；NapCat 配置完好未动（onebot11_1706205831.json 3000 enable=true，10-02 旧文件）——疑 QQ 未完成登录（OneBot 服务器登录后才起），等队长看 QQ 窗口。
+4. **QQ 半启动核查**：NapCat 17:09 重启后进程在+WebUI 6099 在，**OneBot HTTP 3000 未监听**（被动回复仍断）；NapCat 配置完好未动（onebot11_<QQ已删除>.json 3000 enable=true，10-02 旧文件）——疑 QQ 未完成登录（OneBot 服务器登录后才起），等队长看 QQ 窗口。
 
 ### 坑（新入）
 - 🔴 `shutil.which("bash")` 在装了 WSL 的 Windows 上命中 System32 WSL bash.exe——对 `F:/...` 盘符路径不可见；跨环境 bash 调用一律 stdin 喂脚本或先做路径翻译。
@@ -133,7 +133,7 @@ Windows 侧 curl 3082=401（localhost 转发通，等 token）→带 token 303�
 ## 一、Super-Agent 止损（队长看透流程悖论）
 - **裁决**：「如果还要自己去 GitHub 发 Issue 拍门，为什么不直接在对话框里让你改代码？」——通知驱动的接单流程与自动化初衷相悖，废弃。单账号通知死结（GitHub 不通知自己）也不再绕。
 - **处置**：WSL 服务挂起不拆（tmux 留 3082 回环无害，`~/start_superagent.sh` 留档备查）；bot 号注册流程作废；未来自动纠错走**实用主义路线**入待办库 #381（定时任务+Ruff/ESLint+通知队长一键同意修复，不引重型 Agent）。
-- **遗产保留**：gh 2.103.3+Xun201 双认证、gh-agent 包装器、deepseek 通道、面板全配——哪天重启这条线，全部资产即插即用。
+- **遗产保留**：gh 2.103.3+<用户>201 双认证、gh-agent 包装器、deepseek 通道、面板全配——哪天重启这条线，全部资产即插即用。
 
 ## 二、M3 尾巴推平：#374 前半（云端一键部署+capabilities 上云）
 ### 侦察
@@ -267,7 +267,7 @@ connection.py 的「DB 权威装载」补丁随 venv 删除而消亡（真因已
 execute_terminal（shell@仓库根+20 条黑名单+输出截断 8000+超时≤300s）/ read_file（路径监狱+行区间+.git/.env/二进制拒读）/ edit_file（content 整写或 old/new 精确唯一替换+**自动 .mcpbak-时间戳 备份**+同上保护）。
 
 ### 四重安全
-①路径监狱 realpath 级限 F:\Orangepi_number3 ②命令黑名单 20 条（含 AGENTS 红线：add -A/强推/filter-repo/触生产目录 XUNandxiaoju3/杀 xiaoju3 进程）③敏感文件保护 ④全操作审计。
+①路径监狱 realpath 级限 <工程根> ②命令黑名单 20 条（含 AGENTS 红线：add -A/强推/filter-repo/触生产目录 <用户>andxiaoju3/杀 xiaoju3 进程）③敏感文件保护 ④全操作审计。
 
 ### 四坑入册
 1. 🔴 **MCP notification（无 id 帧）按规范无响应——客户端读回包=永久阻塞**（首跑 120s 假死真凶）
@@ -276,4 +276,4 @@ execute_terminal（shell@仓库根+20 条黑名单+输出截断 8000+超时≤30
 4. 🔴 heredoc 转义地狱总爆发（`\n`→真换行毁源码/锚失配）——**代码修改一律 Write/Edit 工具，bash 内嵌 python 补丁脚本永久退役**
 
 ### WorkBuddy 接入（队长三格）
-名称 `zcode`｜命令 `C:\Python314\python.exe`｜参数 `-I F:\Orangepi_number3\_dev\mcp\zcode_mcp_server.py`。WorkBuddy 已装（`C:\Users\Xun\.workbuddy\` 实探，MCP 宿主 miora+诊断日志 logs/mcp-apps-diag.log）。E2E 待队长配置后说「用 zcode 检查 git 状态」。
+名称 `zcode`｜命令 `C:\Python314\python.exe`｜参数 `-I <工程根>\_dev\mcp\zcode_mcp_server.py`。WorkBuddy 已装（`<用户目录>\.workbuddy\` 实探，MCP 宿主 miora+诊断日志 logs/mcp-apps-diag.log）。E2E 待队长配置后说「用 zcode 检查 git 状态」。

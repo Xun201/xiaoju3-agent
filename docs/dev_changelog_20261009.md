@@ -78,7 +78,7 @@
 
 ### 交付摘要
 
-- 视频 9 分镜素材定位：F:\Xun\Videos\屏幕录制\（OBS 配置 FilePath 实锤；Git Bash glob 大小写敏感漏 F:\Xun 小写目录的教训）
+- 视频 9 分镜素材定位：F:\<用户>\Videos\屏幕录制\（OBS 配置 FilePath 实锤；Git Bash glob 大小写敏感漏 F:\<用户> 小写目录的教训）
 - 分镜 5 升级视频方案（4'22"+21s 采纳）；分镜 6 定性=镜头7 误标（74s 断网全程，用户目视）
 - 分镜 7 半成品（物理开关✅/拒绝文案误录待补录）；SRT 28 条字幕底稿
 - 剪辑交接包 _dev/aic_video_edit_handoff.md（八节）

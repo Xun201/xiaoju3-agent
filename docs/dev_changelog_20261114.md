@@ -99,18 +99,18 @@
 
 - **Kokoro 正式关门（老板定调，永久关闭议题）**：语音维持 edge-tts 晓晓现状，Kokoro int8 断供兜底方案放弃，不再挂账、不再排期、后续任何批次不得再提。此前『edge-tts 断供兜底设计文档』随之作废存档（文档保留作历史，不实施）。
 - **.scratch 清理（老板令，hard_delete 原生通道不进回收站）**：hard_rmtree/hard_remove 删除 249 项（b136_edge_profile2 Edge 缓存大头+b124/b135/b136/b137 全部 E2E state/探针脚本/截图/DB 桩/tts_samples/ui65_shots 等）；白名单三目录保留：req_lock/ + req_lock_full/（55 wheel，56,368,120B）+ req_lock_pkgs_20261110/。清理后 .scratch 仅剩这三目录，磁盘释放约 128MB。
-- **重新上产（老板批138 明确同意停机）**：最新仓库（批137 思维链 accordion/批135-136 感知/HITL/UI 6.5/批131-133 图标）重打 PC 包 → install_gate 门禁 → /VERYSILENT 覆盖装 F:\XUNandxiaoju3 → 拉起 → install_gate PASS 全机唯一 → /api/status + 生产 PYZ 关键模块验尸。详见下批追记。
+- **重新上产（老板批138 明确同意停机）**：最新仓库（批137 思维链 accordion/批135-136 感知/HITL/UI 6.5/批131-133 图标）重打 PC 包 → install_gate 门禁 → /VERYSILENT 覆盖装 <生产目录> → 拉起 → install_gate PASS 全机唯一 → /api/status + 生产 PYZ 关键模块验尸。详见下批追记。
 
 ### 批138 追记：免费夜班交叉复核证据（2026-11-15 10:5x，zcode-包工头（免费））
 
 老板令「你先干」后，免费线对套餐上产结果做**只读交叉复核**，全部实抓：
 
-- **门禁独立复跑**：install_gate.py --check → [PASS] 已安装版本=v2.5.3.23 全机唯一（唯一活动根 F:\XUNandxiaoju3，隔离区三副本不参与互斥），3 进程（43304/35500/40800，10:50:39 起链）实锚。
+- **门禁独立复跑**：install_gate.py --check → [PASS] 已安装版本=v2.5.3.23 全机唯一（唯一活动根 <生产目录>，隔离区三副本不参与互斥），3 进程（43304/35500/40800，10:50:39 起链）实锚。
 - **/api/status 实抓**（127.0.0.1:5003，PID 40800 监听）：code=200，version=**2.5.3.23**，test_build=false。
 - **生产 PYZ 验尸**：模块总数 6777；关键模块逐个点名——bs4/pandas/lxml/faster_whisper/sounddevice/**IN**；lease_manager 实为 **agent_state.lease_manager 子模块 IN**（顶层名查不到属正常，已修正口径）；proactive/tools/heartbeat/intent_router/plugins.todo_text/plugins.accounting/plugins.ebook_export 全 **IN**。
 - **前端特征码进包验证**：生产 _internal\\console.js 含 renderThinkProgressive(4)/think-seg(4)/_thinkUserExpanded(9)/finalizeThinkCard(2)/appendInlineMd(1)/attach_upload(2)/renderProactiveInto(4)/sense_notes(1)——批137 思维链+批135 感知锚全进包。dragAttachBar/pasteAttachBar/sense_custom_blacklist 三锚零命中属正常：经与仓库 console.js 同形对照，确认是探针脚本变量名/配置键名，非前端代码名（批135 感知配置键实际为 sense_custom_blacklist 存 proactive_meta，前端经 /api/proactive/config 读写，不出现在 console.js）。
 - **包级一致性封签**：生产 _internal/console.js 与仓库 console.js **SHA256 逐字节一致**（dabd50065c26a846…），index.html 同（3e769f6ff2eeb4bc…）——生产=仓库 9ea1b39 实锚。
-- **发现并挂账一处遗留垃圾**：F:\XUNandxiaoju3\\_internal\\_internal\\ 旧安装残留目录（2026-11-04 13:15 时间戳，含旧 console.js 505,511B）——新包未引用此路径，属 onedir 覆盖安装历史残骸；删除须老板发话（涉及生产目录），先挂账不动。
+- **发现并挂账一处遗留垃圾**：<生产目录>\\_internal\\_internal\\ 旧安装残留目录（2026-11-04 13:15 时间戳，含旧 console.js 505,511B）——新包未引用此路径，属 onedir 覆盖安装历史残骸；删除须老板发话（涉及生产目录），先挂账不动。
 - **工作树残留**：build.gradle 改动 + ExampleInstrumentedTest.java 删除为套餐未提交改动，本批不动不提交（同文件单人写纪律，归属套餐后续批处理）。
 
 ## 批139（2026-11-15 11:5x，包工头套餐接替免费线收口）灵魂包人读视图 + 批129 畸形 markup 根治
@@ -125,9 +125,9 @@
 ## 批140（2026-11-15 12:1x，包工头套餐白班）版本号纠正 2.5.3.24 + 旧包清理 + 重打上产
 
 - **版本号纠正（老板指硬伤：批138 全新大包与批108 撞号 2.5.3.23）**：xiaoju3.py L275 XIAOJU3_VERSION 2.5.3.23->2.5.3.24（备份 xiaoju3.py.bak-20261115；全仓 grep 版本串仅此一处落点）。重打包全闸过（包级指纹 v2.5.3.24 = 83674b3），setup 165,680,021B 归位 交付中心/安装包/电脑/正式版/xiaoju3-2.5.3.24-setup.exe。
-- **重上产（批138 授权沿用）**：停 3 进程 -> /VERYSILENT /DIR=F:\XUNandxiaoju3 rc=0 -> 3 进程拉起（15376/26920/26616）-> install_gate --expect 2.5.3.24 [PASS] 全机唯一（卸载记录/快捷方式/自启全指新版本）-> /api/status data.version=**2.5.3.24** 实抓。版本锚测试 27 passed。
+- **重上产（批138 授权沿用）**：停 3 进程 -> /VERYSILENT /DIR=<生产目录> rc=0 -> 3 进程拉起（15376/26920/26616）-> install_gate --expect 2.5.3.24 [PASS] 全机唯一（卸载记录/快捷方式/自启全指新版本）-> /api/status data.version=**2.5.3.24** 实抓。版本锚测试 27 passed。
 - **清理**：hard_rmtree 删 .scratch/req_lock_pkgs_20261110/（旧遗留包）；hard 删批139 探针与截图 38 项；.scratch 现仅剩 req_lock/ + req_lock_full/（55 包白名单）。
-- **_internal_internal 判定（保留并说明）**：全仓/生产无名为 _internal_internal 的实体；实为生产根 F:\XUNandxiaoju3\_internal.bak-20261104-v2rollback（2026-11-04 v2 回滚锚备份目录）——按『无回滚方案的变更不许上生产』纪律判定非废弃残骸，保留；另 numpy 包内 _internal.py 系合法模块文件不可动。附：生产根另有 %SystemDrive% 奇异目录（安装期环境变量展开产物嫌疑），未在本批指令内，仅记录不擅动。
+- **_internal_internal 判定（保留并说明）**：全仓/生产无名为 _internal_internal 的实体；实为生产根 <生产目录>\_internal.bak-20261104-v2rollback（2026-11-04 v2 回滚锚备份目录）——按『无回滚方案的变更不许上生产』纪律判定非废弃残骸，保留；另 numpy 包内 _internal.py 系合法模块文件不可动。附：生产根另有 %SystemDrive% 奇异目录（安装期环境变量展开产物嫌疑），未在本批指令内，仅记录不擅动。
 - **老板挂起项（只记录不催办）**：手机 vc77 装机+HITL 真机端到端、桌面拖拽/粘贴实测——老板最近没空，挂账等待。
 - **未验证**：生产 /api/chat 等业务链路未做运行时探针（门禁+版本+PYZ 构建闸已过，实锚到 install_gate 与 status 层）。
 
@@ -136,8 +136,8 @@
 - **翻车链三段诊断**：①assets/xiaoju3.ico 本体合格（PIL 实抓：16/24/32/48/64/128/256 全尺寸，RGBA 真 Alpha，透明像素占比 26.1%，四角 alpha=0）——不是 ico 的锅；②exe PE 图标合格（ExtractAssociatedIcon 抽取=狐狸，批131 已证）；③真根因=[Icons] 快捷方式未显式指定 IconFilename 时 Windows 走 PE 资源解释+旧图标缓存：批141 首修写 IconFilename={app}\\assets\\xiaoju3.ico 仍翻车——onedir 布局 datas 实落 {app}\\_internal\\assets\\\\，路径不存在=白纸（第二次实抓 IconLocation+ico exists=False 定案）。终修：IconFilename={app}\\_internal\\assets\\xiaoju3.ico; IconIndex: 0 双行。
 - **缓存刷新**：iss [Run] 增 ie4uinit.exe -show（runhidden，静默装也跑）+装后 SHChangeNotify(SHCNE_ASSOCCHANGED)。
 - **视觉自证**：重装后桌面实抓 b141_desktop_crop.png——小橘3号快捷方式=狐狸女孩透明底、无白底方图、快捷方式箭头在位；控制台窗口标题栏狐狸头同证。
-- **%SystemDrive% 盲盒（hard_rmtree 已删）**：目录内容=Windows 图标缓存 db（cversions.2.db+GUID cache）+搜狗输入法 Picface 云缓存——根因=搜狗输入法已知 bug（未展开 %SystemDrive% 路径写到进程 CWD 下），生产实例 CWD=F:\\XUNandxiaoju3 时中招；本项目代码 grep SystemDrive=0 处，非打包产物。搜狗在该 CWD 下运行可能复发，复发再删（已入账）。
-- **重新交付**：2.5.3.24 内容补丁（不升版本号），ISCC /DAppVersion=2.5.3.24 重编 setup 165,660,794B 归位正式版；静默覆盖装 rc=0，3 进程拉起，install_gate --expect 2.5.3.24 [PASS] 全机唯一；桌面 lnk IconLocation=F:\\XUNandxiaoju3\\_internal\\assets\\xiaoju3.ico,0（ico exists=True 实抓）。备份 xiaoju3.iss.bak-20261115。
+- **%SystemDrive% 盲盒（hard_rmtree 已删）**：目录内容=Windows 图标缓存 db（cversions.2.db+GUID cache）+搜狗输入法 Picface 云缓存——根因=搜狗输入法已知 bug（未展开 %SystemDrive% 路径写到进程 CWD 下），生产实例 CWD=F:\\<用户>andxiaoju3 时中招；本项目代码 grep SystemDrive=0 处，非打包产物。搜狗在该 CWD 下运行可能复发，复发再删（已入账）。
+- **重新交付**：2.5.3.24 内容补丁（不升版本号），ISCC /DAppVersion=2.5.3.24 重编 setup 165,660,794B 归位正式版；静默覆盖装 rc=0，3 进程拉起，install_gate --expect 2.5.3.24 [PASS] 全机唯一；桌面 lnk IconLocation=F:\\<用户>andxiaoju3\\_internal\\assets\\xiaoju3.ico,0（ico exists=True 实抓）。备份 xiaoju3.iss.bak-20261115。
 
 ## 批142（2026-11-15 14:2x，包工头套餐白班）实机挂账入册 + 自动热更新侦查（只查不写）
 
@@ -194,7 +194,7 @@
 ## 批150（2026-11-15 19:1x，包工头套餐白班）中继代码入库 + 新包上产 + 收尾清理
 
 - **① 中继代码入库**：_dev/relay/server.py 加白名单（.gitignore+.git/info/exclude 双处，含 /version/latest 端点与路由），commit 6d4545f push 实抓 ca6cda0..6d4545f。L1 断言偶发按老板令暂不纠结，留待下次部署排查 systemd 日志（需 sudo，挂账）。
-- **② 新包上产（老板批准停机）**：瘦身包 165,871,672B 静默覆盖装 F:\\XUNandxiaoju3。插曲：本次安装器解包极慢（首次 15min+ 判「挂起」误杀后重装了一次同内容包），两轮 INSTALL_RC=0；终态 install_gate --expect 2.5.3.24 [PASS] 全机唯一、/api/status data.version=2.5.3.24、3 进程健康拉起。教训入账：Inno 大包解包 10-15min 属正常区间，「零进展 15min」才判挂起，判挂起前先 pgrep 安装器自身而非只看应用进程。
+- **② 新包上产（老板批准停机）**：瘦身包 165,871,672B 静默覆盖装 F:\\<用户>andxiaoju3。插曲：本次安装器解包极慢（首次 15min+ 判「挂起」误杀后重装了一次同内容包），两轮 INSTALL_RC=0；终态 install_gate --expect 2.5.3.24 [PASS] 全机唯一、/api/status data.version=2.5.3.24、3 进程健康拉起。教训入账：Inno 大包解包 10-15min 属正常区间，「零进展 15min」才判挂起，判挂起前先 pgrep 安装器自身而非只看应用进程。
 - **③ 收尾清理**：hard_rmtree .scratch/b149_flow + .scratch/b147_wake；identity.json 污染件确认不存在（批149 补记已撤）；.scratch 无 b1* 残留。
 - **④ 全仓回归**：4138 passed / 41 skipped / 0 failed（见当轮实抓）。生产未入库件：无。
 
@@ -318,7 +318,7 @@
 
 ## 2026-11-17 批164续（香橙派哨兵常驻部署：LAN码固化+systemd）
 - PC 生产 .env L175 XIAOJU3_LAN_AUTH_CODE 原位改 xj3_orange_3b（备份 .bak-20261117-lancode），生产重启后 3 进程 /api/status=2.5.3.26。
-- 板端：哨兵脚本补 X-Auth 头（env XJ3_LAN_CODE 读码，备份 .bak-20261117-lan）；/etc/systemd/system/xj3-sentinel.service 落位（Restart=always/User=orangepi/Environment 带码），enable+start=active。
+- 板端：哨兵脚本补 X-Auth 头（env XJ3_LAN_CODE 读码，备份 .bak-20261117-lan）；/etc/systemd/system/xj3-sentinel.service 落位（Restart=always/User=<设备名>/Environment 带码），enable+start=active。
 - 卡点修正：PC IP 夜间 DHCP 漂移 .25→.190（板端 curl 000 实锚），服务 ExecStart 改指 .190 后重启。
 - 设计如实：哨兵预热满 60 格（60 分钟）才发首跳——不拿半窗硬判（夜班诚实设计）；sense_state 回传终验挂后台延迟任务（约 09:56 首跳后收证）。
 - 风险移交：PC 走 DHCP 仍会再漂，建议老板给 PC 做静态 IP/DHCP 保留（或板端改 mDNS 主机名）。
@@ -326,18 +326,18 @@
 ## 2026-11-17 批165（IP 漂移代码根治：UDP 广播发现，v2.5.3.27）
 - 方案决策：盘点发现 _dev/relay/discovery.py 既有 mDNS 主轨+UDP 暗桩资产；主线上 UDP 广播嗅探轨（纯 stdlib 零新依赖——zeroconf 是新 pip 依赖按批147 纪律不引；mDNS 留 _dev 参考）。
 - PC：新模块 discovery_responder.py（UDP 50035 探针-应答线程，回 ip/port/version 极小 JSON，同 IP 限速 1 次/秒；XIAOJU3_DISCOVERY_ENABLED 可关）；dashboard serve() 启动接线（失败不影响主流程）。锚 3 条（探针应答/噪声忽略/开关）。
-- 板端：哨兵 --pc auto（UDP 广播 <broadcast>/255.255.255.255/198.18.31.0 三目标探针，解析 ip:port，失败每轮心跳前重试自愈；备份 .bak-20261117-mdns）；systemd 服务 ExecStart 改 --pc auto，active。
+- 板端：哨兵 --pc auto（UDP 广播 <broadcast>/255.255.255.255/<内网IP> 三目标探针，解析 ip:port，失败每轮心跳前重试自愈；备份 .bak-20261117-mdns）；systemd 服务 ExecStart 改 --pc auto，active。
 - 升版 2.5.3.26→2.5.3.27（第四位补丁规，不报批）。PC 重打包装上产后哨兵首跳走动态发现（warmup 约 60 分钟，诚实不伪造半窗数据）。
 
 ## 2026-11-17 批165 上产终验
 - v2.5.3.27 部署：静默安装 rc=0，install_gate [PASS]，/api/status=2.5.3.27；发现应答器随包上线。
-- 发现链路三重实抓：本机探针回 127.0.0.1 ✓；PC 广播探针回 198.18.31.0:5003 v2.5.3.27 ✓；板端跨机广播（198.18.31.0:50035）回 198.18.31.0 ✓——防火墙未拦 UDP 50035。
+- 发现链路三重实抓：本机探针回 127.0.0.1 ✓；PC 广播探针回 <内网IP>:5003 v2.5.3.27 ✓；板端跨机广播（<内网IP>:50035）回 <内网IP> ✓——防火墙未拦 UDP 50035。
 - 板端哨兵已切 --pc auto（active），warmup 重计，首跳约 09:57，sense_state 终验挂后台延迟任务。
 - push 实抓 9e4418f..04750f1 main -> main；全仓 4176 passed / 0 failed。
 
 ## 2026-11-17 批165修正（秘书五条：心跳与判定解耦）
 - P1 缺陷（秘书实锚）：哨兵写死「攒满 60 分钟才发首帧」→ 重启即隐形一小时；旧 l0_sentinel/xj3_l0_agent 两 agent 并存且 CLOSE-WAIT 断链 26 分钟。
-- 修正：①心跳与判定解耦——每轮无条件发帧，预热期 sense_state 只标 warming（绝不因半窗离线）；②首帧=启动即刻（≤60s 锚达成：stale 13s 实抓）；③双源收敛——旧两 agent user 级 systemd 单元 disable --now（Removed wants 实锚）+进程清零 NO_OLD_AGENTS，设备号统一 orangepi-3b（与注册表既有条目收敛，假节点消除）；④post_json 加 Connection: close；⑤验收锚：/api/mesh/devices 实抓 online=true stale=13 sense_state warming。
+- 修正：①心跳与判定解耦——每轮无条件发帧，预热期 sense_state 只标 warming（绝不因半窗离线）；②首帧=启动即刻（≤60s 锚达成：stale 13s 实抓）；③双源收敛——旧两 agent user 级 systemd 单元 disable --now（Removed wants 实锚）+进程清零 NO_OLD_AGENTS，设备号统一 <设备名>（与注册表既有条目收敛，假节点消除）；④post_json 加 Connection: close；⑤验收锚：/api/mesh/devices 实抓 online=true stale=13 sense_state warming。
 - 板端备份链：.bak-20261117-lan/.bak-20261117-mdns/.bak-20261117-hbfix。满窗 sense_state（label/probs）终验挂后台延迟任务（约 10:25 窗口满后收证）。
 
 ## 2026-11-17 批169（企业级邻居发现与HA侦查，只出方案不写码）
@@ -352,8 +352,8 @@
 - 定向测试 doc_ingest 33 passed。PC 嵌入 env 翻转（XIAOJU3_OLLAMA_URL→板端）等板端 Ollama /api/version（秘书负责）。
 
 ## 2026-11-17 批166 收口（知识库嵌入切板端，env 翻转+真值验证）
-- 板端 Ollama 0.40.16（Docker --restart unless-stopped，模型 274MB 落 /home/orangepi/xj3-ollama-models）由秘书部署；PC→板 11434 跨机可达。
-- 两侧 .env 加 XIAOJU3_OLLAMA_URL=http://198.18.31.0:11434（均 .bak-20261117-embedurl）。
+- 板端 Ollama 0.40.16（Docker --restart unless-stopped，模型 274MB 落 /home/<用户>/xj3-ollama-models）由秘书部署；PC→板 11434 跨机可达。
+- 两侧 .env 加 XIAOJU3_OLLAMA_URL=http://<内网IP>:11434（均 .bak-20261117-embedurl）。
 - 真值验证：doc_ingest._ollama_embed_batch 打板端实拿 768 维向量（前3值实抓），embed_status=板端/fail=0。
 - 诚实限定（秘书要求）：与 PC 侧历史向量「逐值一致」未验证（验证时 PC Ollama down）——同模型同维度、检索可用，但旧索引如出现维度不符会按现有纪律跳过待重嵌。
 - 生产仍按约 down（等老板打完方舟说一声拉起），env 于下次启动生效。
@@ -365,7 +365,7 @@
 ## 2026-11-17 批170 上产终验 + 真根因
 - v2.5.3.28 上产：install_gate [PASS] 全机唯一，/api/status=2.5.3.28，3 进程健康。
 - 首验抓到真根因：embed_backend 报「未知：doc_ingest_status 无 embed_status 属性」——生产 agent_state/plugins/doc_ingest.py 是运行时目录旧件（21591B），安装器不覆盖 runtime 目录，插件文件根本不随包分发（dist 内无 doc_ingest.py 实锚）。
-- 热修：仓库版（23664B，含 embed_status）备份后拷入生产，重启后 /api/status 实抓 EMBED_BACKEND={state:板端, url:http://198.18.31.0:11434, model:nomic-embed-text, consecutive_fail:0}。
+- 热修：仓库版（23664B，含 embed_status）备份后拷入生产，重启后 /api/status 实抓 EMBED_BACKEND={state:板端, url:http://<内网IP>:11434, model:nomic-embed-text, consecutive_fail:0}。
 - 挂账（下批打包窗口）：xiaoju3.iss/spec 把 agent_state/plugins 仓库托管插件纳入分发（覆盖安装即刷新），防此类「源码有、包里无」三度复发；注意保留用户自改插件的处理策略。
 - 全仓 4177 passed / 0 failed；push 实抓 14a812b..42d7fa9 main -> main。
 
@@ -378,7 +378,7 @@
 ## 2026-11-17 批170续2（脑暴切板端 3b：地址独立 env + UI 慢思考文案，随 2.5.3.29）
 - brainstorm.py 加 XIAOJU3_BRAINSTORM_URL env（发散地址独立指板端，缺省回退 brain.LOCAL_URL——主脑档不被连带搬家）；锚 2 条（env 覆盖打板端地址/缺省回退本机）。
 - console.js 脑暴生成提示文案改「本地慢思考中，约 1~2 分钟（板端发散，零云端消耗）」（秘书实测 3b 热态 66s/冷态 151s，必须预告防误判卡死）。
-- 生产 env 待翻转：BRAINSTORM_MODEL=qwen2.5:3b + XIAOJU3_BRAINSTORM_URL=http://198.18.31.0:11434——需 2.5.3.29 打包窗口（brainstorm.py 在 PYZ），窗口到即收：预热一次→生产端点两轮（端到端耗时+条数≥5+全对题+完整原文）。
+- 生产 env 待翻转：BRAINSTORM_MODEL=qwen2.5:3b + XIAOJU3_BRAINSTORM_URL=http://<内网IP>:11434——需 2.5.3.29 打包窗口（brainstorm.py 在 PYZ），窗口到即收：预热一次→生产端点两轮（端到端耗时+条数≥5+全对题+完整原文）。
 
 ## 2026-11-17 批170续3（2.5.3.29 攒批件实现：插件随包分发 + plugins.local 覆盖策略）
 - xiaoju3.iss [Files] 增两条：agent_state\plugins\*.py 与 qq_lifemate 包随包分发（ignoreversion 覆盖刷新）；插件数据目录（doc_ingest/knowledge.db 等）不在通配范围，运行时数据永不被安装器触碰。
@@ -394,7 +394,7 @@
 
 - 批171 生产实锚追加：RUN2 3b 真串粘连形态（多条以 {"…"},{"…" 连一行）——解析器预处理展开 + _strip_item 剥花括号；锚用生产端点真串断言独立条目零括号（ff6a5b9）。
 - 批171 生产验证补丁：brainstorm timeout 90→300（板端 A55 单轮 66~151s，90s 线让慢轮次必炸 502——生产 502 实锚后放宽，177a1ed）。
-- 生产 env 终态：BRAINSTORM_MODEL=qwen2.5:3b、XIAOJU3_BRAINSTORM_URL=http://198.18.31.0:11434/api/chat（注意：必须带 /api/chat 全端点——brain.LOCAL_URL 语义即全端点，裸主机地址会 POST 到根路径炸 JSON 解析，502「Extra data」实锚）。
+- 生产 env 终态：BRAINSTORM_MODEL=qwen2.5:3b、XIAOJU3_BRAINSTORM_URL=http://<内网IP>:11434/api/chat（注意：必须带 /api/chat 全端点——brain.LOCAL_URL 语义即全端点，裸主机地址会 POST 到根路径炸 JSON 解析，502「Extra data」实锚）。
 - 内容直替三次（同版 2.5.3.29，批141 先例）：177a1ed 超时、ff6a5b9 粘连解析；插件随包分发首次实战即生效（DOC_INGEST_REFRESH=True SHA 一致实抓）。
 - 终验：install_gate [PASS]、/api/status=2.5.3.29、3 进程、embed_backend.source=运行态+last_ok_ts 实值（15:43:54 语义检索真实嵌入）、plugins.local/README 随包落地、doc_ingest.py SHA=仓库版。生产脑暴端点两轮终验：RUN1 5 条（省电主题）/RUN2 9 条（宠物主题），全部独立成条零括号残片、全部对题、条数≥5 达标；端到端 103.8s/131.7s。全仓 4185 passed / 0 failed。push 至 8a465c2。
 

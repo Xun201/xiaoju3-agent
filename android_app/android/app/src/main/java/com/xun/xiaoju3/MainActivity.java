@@ -21,6 +21,14 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TakeoverOverlayPlugin.class);
         // 家电控制：红外发射（格力空调协议），手机自带红外即可发码，不联网
         registerPlugin(IrRemotePlugin.class);
+        // 批202（甲路线）：用户 CA 引导安装（KeyChain 系统安装器）
+        registerPlugin(CertInstallPlugin.class);
+        // 批203（乙′）：本地回环桥＋指纹首次信任
+        registerPlugin(RelayBridgePlugin.class);
+        // 批204（传文件阶段二·电脑→手机）：字节落进手机「下载」目录
+        registerPlugin(FileSaverPlugin.class);
+        // 批204：电脑→手机传文件第二阶段：手机端保存插件
+        registerPlugin(FileSaverPlugin.class);
         super.onCreate(savedInstanceState);
         // 启动即请求运行时权限：相机（扫码配对）+ 麦克风（移动端语音转写，
         // WebView getUserMedia 需宿主持有授权后 onPermissionRequest 才会被放行）

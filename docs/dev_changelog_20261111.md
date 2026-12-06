@@ -204,17 +204,17 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 
 **内容**：批96（M7-A 隐私三级分流+六因子路由）+ 批97/98/98-R1（M7-B 租约认领+身份绑定+PC 在线优先语义收正）+ 批99/99-R1（dispatch/auto_dispatch 接线+S3 重派路径 fail-open 堵死+auto_dispatch 功能回归修复）首次打进生产包。秘书终验签字通过（auto_dispatch e2e 复验 200/parsed_count=1、is_high_risk_cap 双端共用、31 锚单跑绿、全仓独立 4055/0 红）。
 
-**上产链**（批94 固化流程全复用）：build_exe.bat 一键（PY=C://Python314）→ make_build_assets 抓 VERSION=2.5.3.22 → sync_front_version 三源一致 → PyInstaller onedir → **bs4 PYZ 闸 PASS** → Inno 编译 66.5s → xiaoju3-2.5.3.22-setup.exe **136,619,857 B** 归位交付中心验证通过 → 停生产 3 进程（AppMutex 踩坑复用）→ /VERYSILENT /DIR=F:\XUNandxiaoju3 **rc=0/20s** → install_gate --check --expect 2.5.3.22 **[PASS] 全机唯一**（两次）→ 任务计划跨会话拉起 **3 进程** → /api/status **version=2.5.3.22** → 生产 plugins qq_lifemate waker.py/express.py SHA 与仓库逐位一致（6B29EBAA3802/A0B586661C50）。
+**上产链**（批94 固化流程全复用）：build_exe.bat 一键（PY=C://Python314）→ make_build_assets 抓 VERSION=2.5.3.22 → sync_front_version 三源一致 → PyInstaller onedir → **bs4 PYZ 闸 PASS** → Inno 编译 66.5s → xiaoju3-2.5.3.22-setup.exe **136,619,857 B** 归位交付中心验证通过 → 停生产 3 进程（AppMutex 踩坑复用）→ /VERYSILENT /DIR=<生产目录> **rc=0/20s** → install_gate --check --expect 2.5.3.22 **[PASS] 全机唯一**（两次）→ 任务计划跨会话拉起 **3 进程** → /api/status **version=2.5.3.22** → 生产 plugins qq_lifemate waker.py/express.py SHA 与仓库逐位一致（6B29EBAA3802/A0B586661C50）。
 
 **回滚**：上一版包 2.5.3.21 在交付中心/安装包/电脑/正式版；xiaoju3.py 版本位改动唯一（git diff 一行）。
 
 **挂账**：秘书 P2——两条 getsource 行号锚（api_chat_stream/api_events）在 82b5c41 全仓跑出过顺序依赖假红（单跑绿，机制未修），下批改显式标记常量或 getsourcefile 校验形态；2.5.3.22 生产实弹验证（dispatch 三态+auto_dispatch 派活）归秘书。
 
 **2.5.3.22 生产实弹终验（2026-11-12 01:4x，秘书）**：生产环境实打（`/console` 页面令牌走同源合法路径，不打印令牌）——
-① `POST /api/mesh/dispatch` creator 直发（不带 device）→ **200**，真派 `orangepi-3b`；
+① `POST /api/mesh/dispatch` creator 直发（不带 device）→ **200**，真派 `<设备名>`；
 ② 跨端代派（带 device，无租约）→ **403**「无有效租约——跨端代派须先认领」；
 ③ 高危 `system.execute` 跨端 → **403**「确认权只属于持私钥设备」；
-④ `POST /api/mesh/auto_dispatch`「帮我采样看看负载」→ **200 / parsed=1**，真派 `orangepi-3b`（M7-B 功能回归确认修复）；
+④ `POST /api/mesh/auto_dispatch`「帮我采样看看负载」→ **200 / parsed=1**，真派 `<设备名>`（M7-B 功能回归确认修复）；
 ⑤ 生产 exe PYZ 实抓：`agent_state.lease_manager` / `agent_state.mesh_scheduler` / `hitl_token` 全部 **IN**（新机制真进包）。
 另：`/api/status=2.5.3.22`、3 进程、health ok、`install_gate --check --expect 2.5.3.22` **[PASS] 全机唯一**。实弹留下 2-3 条 `sensor.poll` 采样任务（低影响、无用户可见推送）。
 
@@ -260,7 +260,7 @@ DEFAULT_PC_MASTERS 明确标注「测试/部署口径，非生产设备实名」
 - **诚实边界（未验证）**：真·干净虚拟机未做（秘书口径近似：剥 PATH/陌生 cwd/无仓库文件）；装机完成页复选的真机点击待 2.5.3.23 上产后老板验；Hindsight 召回 20/20 命中（改写提问口径）但开关未开，等老板人工复核命中质量。
 - **回滚**：desktop_launcher/xiaoju3_dashboard/xiaoju3.iss/xiaoju3.py .bak-20261112 备份在仓库根；版本位回 2.5.3.22 即回批100 形态。
 
-**批106 复验（2026-11-12 13:0x，秘书）**：①**PASS**——干净环境（PATH 收窄到 System32+Windows，`where python` 为空；cwd=`F:\Temp\clean_probe_20261112`）跑装机版 `xiaoju3.exe --install-check`：exit=0、报告落 `F:\XUNandxiaoju3\xiaoju3_data\install_selfcheck.txt`（mtime 13:04:27→13:04:56）、无窗口拉起（进程 4304 为探测前已存在的生产控制台）；拦截点在 `desktop_launcher.py` L1337-1341，**在 GUI/webview 初始化之前** `sys.exit(install_selfcheck.main())`，设计正确。②**PASS**——`install_selfcheck.bat/.ps1` 已从仓库删除、`xiaoju3.iss` 中 `install_selfcheck` 命中 0、`tests/test_install_selfcheck.py` 含断链锚。③待补充（真 VM 不可得，近似口径已声明）。④**FAIL（开关不得打开）**——独立重放证据文件 3 条：目标记忆在返回列表排第 **13 / 26 / 17**，top1 全部无关；**自报 20 条里 top1 与目标一致 0/20**，却标 `hit=True`。生产注入 `_inject_hindsight_block` 只取前 3 条（brain.py L2206 `[:3]`），故真实注入级命中率抽验 **0/3**，不是 100%。另实锤：Hindsight recall **不遵守 limit**（请求 limit=3 实际返回 45 条），本地 `[:3]` 截断兜住了上下文，但判据必须按 top-3 重算。impact 门槛：Hindsight 记忆 schema 无 impact 字段（我的门槛假设不成立，认错），不作为判定依据。
+**批106 复验（2026-11-12 13:0x，秘书）**：①**PASS**——干净环境（PATH 收窄到 System32+Windows，`where python` 为空；cwd=`F:\Temp\clean_probe_20261112`）跑装机版 `xiaoju3.exe --install-check`：exit=0、报告落 `<生产目录>\xiaoju3_data\install_selfcheck.txt`（mtime 13:04:27→13:04:56）、无窗口拉起（进程 4304 为探测前已存在的生产控制台）；拦截点在 `desktop_launcher.py` L1337-1341，**在 GUI/webview 初始化之前** `sys.exit(install_selfcheck.main())`，设计正确。②**PASS**——`install_selfcheck.bat/.ps1` 已从仓库删除、`xiaoju3.iss` 中 `install_selfcheck` 命中 0、`tests/test_install_selfcheck.py` 含断链锚。③待补充（真 VM 不可得，近似口径已声明）。④**FAIL（开关不得打开）**——独立重放证据文件 3 条：目标记忆在返回列表排第 **13 / 26 / 17**，top1 全部无关；**自报 20 条里 top1 与目标一致 0/20**，却标 `hit=True`。生产注入 `_inject_hindsight_block` 只取前 3 条（brain.py L2206 `[:3]`），故真实注入级命中率抽验 **0/3**，不是 100%。另实锤：Hindsight recall **不遵守 limit**（请求 limit=3 实际返回 45 条），本地 `[:3]` 截断兜住了上下文，但判据必须按 top-3 重算。impact 门槛：Hindsight 记忆 schema 无 impact 字段（我的门槛假设不成立，认错），不作为判定依据。
 
 ## 批106-R2（2026-11-12 13:2x）Hindsight 注入排序修复（semantic 本地重排）
 

@@ -208,7 +208,7 @@ Hindsight recall **不遵守 `limit`**：请求 3 条，实际返回 45/58/68 �
 
 **老板拍板三项**：①语音维持 edge-tts 晓晓，B 方案（本地开源 TTS）放弃——包体积代价过大（模型 2-4GB vs 安装包 165MB），语音非重点；后续重心转主体软件与各系统软件。**永久禁止克隆老板音色——老板隐私红线，任何 AI 不得提议或实施。**②ABCD 四方向全要。③大盘点主题=三大结构文档（架构/功能/UI 重制版 v1，交付中心/汇报资料/）的目标=三大护城河。
 
-**批110 上产实抓**（2026-11-13 01:4x）：2.5.3.23（批108 产物 165,476,963 B）停生产→/VERYSILENT /DIR=F:\XUNandxiaoju3 rc=0/19s→install_gate --check --expect 2.5.3.23 [PASS] 全机唯一→任务计划拉起 3 进程（PID 26560/26692/36188）→/api/status version=2.5.3.23→生产 PYZ 实抓八符号：akshare=MISSING/stock_assistant=MISSING（批108 挂起双 MISSING 达标）+faster_whisper/sounddevice/pandas/lxml/bs4/agent_state.lease_manager 全 IN。事件库 deploy 条目同录。
+**批110 上产实抓**（2026-11-13 01:4x）：2.5.3.23（批108 产物 165,476,963 B）停生产→/VERYSILENT /DIR=<生产目录> rc=0/19s→install_gate --check --expect 2.5.3.23 [PASS] 全机唯一→任务计划拉起 3 进程（PID 26560/26692/36188）→/api/status version=2.5.3.23→生产 PYZ 实抓八符号：akshare=MISSING/stock_assistant=MISSING（批108 挂起双 MISSING 达标）+faster_whisper/sounddevice/pandas/lxml/bs4/agent_state.lease_manager 全 IN。事件库 deploy 条目同录。
 
 ## 批110 续 · ABCD 大盘点完成（2026-11-13 01:5x，zcode-包工头（免费））
 

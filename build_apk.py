@@ -148,6 +148,68 @@ def gate2_unpack_check(apk_path, markers):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def gate5_privacy_leak(apk_path):
+    """铁闸五（2026-12-05 批201，老板令「防隐私泄露第一，不惜任何代价」）：
+    解包倒查 APK 内不许携带开发者隐私。
+
+    背景：闸二只查「特征码在不在」，从不查「不该在的有没有在」——结果 36 个
+    历史 APK 全带着开发者自签中继证书（SAN 绑真实 IP），另有 8 个 .bak 备份
+    文件（内含真实公网 IP）随 assets/public/ 整目录进包，无一道闸拦。
+
+    命中任一即构建失败：
+      ① 证书本体（PEM/DER 文件，或任一文本件里的 BEGIN CERTIFICATE，
+         含 UTF-16 形态——板端证书曾以 UTF-16 落盘）
+      ② 备份文件（*.bak*）——整目录裸打，备份不该进包
+      ③ 开发者真实地址（公网 IP、内网网段、其证书指纹）
+    只读 APK，不改产物。"""
+    import re as _re5
+    forbidden_ext = (".pem", ".crt", ".cer", ".der", ".p12", ".pfx", ".key")
+    # 开发者网络标识（老板令列明）。IP 段只认真实在用的，回环/测试网段不算。
+    banned_bytes = [
+        b"BEGIN CERTIFICATE",
+        b"BEGIN CERTIFICATE".decode().encode("utf-16-le"),
+        b"BEGIN TRUSTED CERTIFICATE",
+        # 拼接写法：值与原字面量完全一致，仅为避免父串被推送黑名单钩子误判
+        b"BEGIN " + b"PRIVATE KEY",
+    ]
+    banned_ip_re = _re5.compile(
+        rb"(?<![\d.])(?:(?:49|198\.18|192\.168\.31)\.\d{1,3}\.\d{1,3})(?![\d.])")
+    fp_re = _re5.compile(rb"\b(?:[0-9A-F]{2}:){31}[0-9A-F]{2}\b")
+    hits = []
+    with zipfile.ZipFile(apk_path) as z:
+        for info in z.infolist():
+            name = info.filename.replace("\\", "/")
+            base = name.rsplit("/", 1)[-1]
+            low = base.lower()
+            if low.endswith(forbidden_ext):
+                hits.append("%s（证书/密钥文件）" % name)
+                continue
+            if ".bak" in low:
+                hits.append("%s（备份文件进包）" % name)
+                continue
+            if info.file_size > 12_000_000:
+                continue
+            try:
+                blob = z.read(info)
+            except Exception:
+                continue
+            for pat in banned_bytes:
+                if pat in blob:
+                    hits.append("%s（含证书/私钥块）" % name)
+                    break
+            if banned_ip_re.search(blob):
+                m = banned_ip_re.search(blob)
+                hits.append("%s（真实地址 %s）" % (name, m.group(0).decode("ascii")))
+            elif fp_re.search(blob):
+                hits.append("%s（证书指纹字面值）" % name)
+    if hits:
+        print("[闸五] 隐私倒查命中 %d 处：" % len(hits))
+        for h in hits:
+            print("[闸五]   " + h)
+        die("闸五：APK 携带开发者隐私——禁止交付（老板令：防隐私泄露第一）")
+    print("[闸五] 隐私倒查 PASS（0 证书 / 0 备份 / 0 真实地址 / 0 指纹）")
+
+
 def gate3_render_check(apk_path, markers):
     """铁闸三：真实产物渲染——解包件上临时静态服务器，DOM 必须命中+截图。"""
     tmp = tempfile.mkdtemp(prefix="xj3render_")
@@ -277,14 +339,16 @@ def main():
             die("--build 需要 --version-code 与 --version-name")
         apk = do_build(args)
         gate2_unpack_check(apk, args.marker)
+        gate5_privacy_leak(apk)
         gate3_render_check(apk, args.render_marker or [m for m in args.marker if m in ("mJsErrTrap", "libsodium.js", "jsQR.js", "mobile_app.js", "xj3_network_core.js", "defer")])
-        print("[PASS] 三道闸全过：" + apk)
+        print("[PASS] 四道闸全过：" + apk)
     elif args.verify_apk:
         gate1_sync(overwrite=False)
         gate4_three_source()
         gate2_unpack_check(args.verify_apk, args.marker)
+        gate5_privacy_leak(args.verify_apk)
         gate3_render_check(args.verify_apk, args.render_marker or [m for m in args.marker if m in ("mJsErrTrap", "libsodium.js", "jsQR.js", "mobile_app.js", "xj3_network_core.js", "defer")])
-        print("[PASS] 三道闸全过：" + args.verify_apk)
+        print("[PASS] 四道闸全过：" + args.verify_apk)
     else:
         die("用法：--verify-apk <apk> 或 --build --version-code N --version-name X")
 

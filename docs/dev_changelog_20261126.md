@@ -163,7 +163,7 @@
 
 `XJ3-Memory-Sync` 实际执行的是：
 ```
-C:\Python314\python.exe F:\XUNandxiaoju3\_ops\memory_sync.py --source xiaoju3-project --target xiaoju3-total --apply --allow-lossy
+C:\Python314\python.exe <生产目录>\_ops\memory_sync.py --source xiaoju3-project --target xiaoju3-total --apply --allow-lossy
 ```
 **指向老脚本 `memory_sync.py`（内存守卫 0 处），不是新写的 `memory_sync_auto.py`（守卫 8 处）。** 即明早 03:40 守卫根本没接上，判据③无法验证。
 

@@ -3,7 +3,7 @@
 ## 一、凌晨：批 3-b 主门全通（#319 多端灵魂链路打通里程碑）
 
 - **23:14 窗口**：b3_deploy.py（Tailscale 路径）撞上——六文件重传+**docker build 完成**（镜像 xiaoju3-soul-core:1 落成）；docker run 报容器名冲突=**LAN 状态机已先行 run 起容器**（双循环撞车但结果正确）
-- **主门三连实抓**：Pi 审计行 ('Xun-tx5','recv','accepted',6) / 落盘六件（identity/long_term/persona_pref/relationship/soul.db/user_location）/幂等二次 idempotent skipped 6 件——**笔记本灵魂完整写到 Pi 核心**（Tailscale 21ms 通道+令牌鉴权+sha256+staging 原子落盘）
+- **主门三连实抓**：Pi 审计行 ('<设备名>','recv','accepted',6) / 落盘六件（identity/long_term/persona_pref/relationship/soul.db/user_location）/幂等二次 idempotent skipped 6 件——**笔记本灵魂完整写到 Pi 核心**（Tailscale 21ms 通道+令牌鉴权+sha256+staging 原子落盘）
 - **坑库 #36**：多路循环各自读令牌快照→双侧不一致 401（LAN 状态机 17:45 读旧值 j6g4 vs .env 新值 7UuO）——修法=令牌单点生成+广播，跨进程匹配凭据两侧同批更新；以容器为准同步 .env 修复
 - **双路 9100 全 OPEN**（Tailscale+局域网口都通——与"LAN 口防火墙拒"旧记录不符，待 #340 固网时一并核）
 

@@ -1,6 +1,6 @@
 # 开发者日志 2026-10-31
 
-> 按提交逐条快照。生产部署：exe 0f2e1d8c（F:\XUNandxiaoju3，回滚锚 xiaoju3.exe.bak-20261031-da1 + _internal.bak-da1）。
+> 按提交逐条快照。生产部署：exe 0f2e1d8c（<生产目录>，回滚锚 xiaoju3.exe.bak-20261031-da1 + _internal.bak-da1）。
 
 ## 1. 总纲三文档审计 v2（等队长审阅期完成，本日队长拍板通过）
 
@@ -26,7 +26,7 @@
 ## 4. MA1 移动端骨架（工作流交付，随本批部署）
 
 - mobile.html/css/js（独立入口）+ index.html head 一行路由；真浏览器 412×915 **12/12 验收全过**（1 轮修复回归）；三张截图交付队长；桌面 DOM/console.js 零改动。
-- 手机浏览器测试：http://198.18.4.0:5003/console 自动跳转 mobile.html（**已随本批在生产可用**）。
+- 手机浏览器测试：http://<内网IP>:5003/console 自动跳转 mobile.html（**已随本批在生产可用**）。
 
 ## 5. 顺修回归与坑库
 
@@ -155,8 +155,8 @@
 - **决策背景**：中继 RS2 公网阶段需云载体；三方商讨（秘书 A/B/C 方案 vs 包工头技术评估）定案腾讯轻量 4核4G/3M/109 元/年（上海）；队长安全原则=密码绝不走聊天，全程 SSH 公钥路线。
 - **部署过程**：本地生成 ed25519 部署密钥对（_dev/relay/cloud/deploy_ed25519，chmod 600 git 外）→ 队长经 OrcaTerm 写入 ubuntu authorized_keys → ZCode 免密接管执行 6 步（00 系统更新+pip/venv→01 UFW 仅 22/8443→02 deploy 用户→03 自签 TLS→systemd 备妥→04 加固）。插曲：控制台"密钥绑定"未落盘（publickey 拒绝，-vvv 日志定位本地无罪）→改网页终端手写公钥解决；04 脚本首传遗漏一次（scp 清单漏带），补传执行。
 - **安全口径**：deploy 用户刻意无 sudo（纯服务账户最小权限，运维走 ubuntu 免密 sudo 线）；root 密码登录彻底禁用（PermitRootLogin prohibit-password + PasswordAuthentication no，加固后双用户复验登录 OK）；systemd 单元带 NoNewPrivileges/ProtectSystem 沙盒（服务未启动——server.py TLS 接线属 M1-f，本机全绿后上线，不抢跑）。
-- **服务器**：198.18.6.73（Ubuntu 22.04.5）。
-- **🔐 证书指纹（客户端公钥校验锚）**：sha256 FD:1A:B7:69:57:05:AF:EA:FA:C0:D8:16:E4:AE:F7:B8:CA:A1:51:ED:DD:EC:77:B0:CA:CA:A4:72:EA:92:3D:6D（notAfter 2036-10-28，SAN=IP 直连免备案）。
+- **服务器**：<内网IP>（Ubuntu 22.04.5）。
+- **🔐 证书指纹（客户端公钥校验锚）**：sha256 <指纹已删除>:69:57:05:AF:EA:FA:C0:D8:16:E4:AE:F7:B8:CA:A1:51:ED:DD:EC:77:B0:CA:CA:A4:72:EA:92:3D:6D（notAfter 2036-10-28，SAN=IP 直连免备案）。
 - 队长验收：云端部署审查通过（2026-10-31 深夜）。
 
 ## 深夜七段：M1 本机收官——RS2 加密数据面全线贯通（队长验收标准：哨兵零命中+篡改真红）
@@ -167,13 +167,13 @@
 - **JS 选型定案：libsodium-wrappers-sumo@0.8.4**（noble 无 sealed box API=手工组密码学违零自研定稿；PyNaCl 同源栈）；跨语言互操作 11/11 双向 PASS（js-spike 实测含测试向量报告 docs/js_crypto_spike_20261031）。
 - **事故与修复**：工作流尾段 artifact.file 因运行 workspace=cloud/ 子目录拒外路径+catch 内二次未包 try 连环炸（工程与验收无损，reports 存证）——AmendWorkflow 全缓存重放修尾收官；教训=CreateWorkflow 注意 cwd=workspace 根+artifact 路径须在 workspace 内。
 - **交付**：桌面「小橘M1加密E2E_20261031」（截图+合并日志）；截图卡片随工作流发布。
-- **下一步 M1-f**：server.py TLS 接线（ssl_context）→部署 198.18.6.73:8443→公网双端联测→tcpdump 明文零命中。
+- **下一步 M1-f**：server.py TLS 接线（ssl_context）→部署 <内网IP>:8443→公网双端联测→tcpdump 明文零命中。
 
 ## 深夜八段：M1-f 上云联测结项——跨公网加密隧道贯通（M1 全阶段正式结项）
 
 - **决策链**：队长放行 8443（腾讯控制台防火墙=UFW 之外第二堵墙，实锤"UFW 放行≠公网可达"）；放行时 22 规则被误覆盖→SSH 断（服务无恙），队长补规则恢复。
 - **部署**：server.py TLS 接线（--tls/--cert/--key+ssl_context）+client_mock --cafile（自签信任锚，check_hostname=False=IP 直连口径）；本地 TLS 冒烟先行（wss 握手+注册 ACK）；云端 venv+aiohttp+pynacl+secret.key 双侧同源；systemd ExecStart 带 TLS 拉起 0.0.0.0:8443。两坑：auth.py 依赖 nacl 漏装；证书 root 属主 600 deploy 读不了（chown 修）。
-- **联测铁证（四件套）**：①双端 SECURE-E2E-OK×2（wss://198.18.6.73:8443）②43233B 大载荷穿公网分片重组双端 SHA256 一致（0065a35d…708b5，与本地跑同哈希=链路无损）③**云端 journalctl 哨兵 XJ3-E2E-SENTINEL 零命中**+auth=token-ok×2+盲转发 relay_data 6 帧（服务器只见 80B b64 密封盒与 b64 密文头）④**tcpdump pcap（185 包/149KB）双哨兵零命中**（SENTINEL+SHA 串皆 0）——TLS+E2E 双层全密文实证。
+- **联测铁证（四件套）**：①双端 SECURE-E2E-OK×2（wss://<内网IP>:8443）②43233B 大载荷穿公网分片重组双端 SHA256 一致（0065a35d…708b5，与本地跑同哈希=链路无损）③**云端 journalctl 哨兵 XJ3-E2E-SENTINEL 零命中**+auth=token-ok×2+盲转发 relay_data 6 帧（服务器只见 80B b64 密封盒与 b64 密文头）④**tcpdump pcap（185 包/149KB）双哨兵零命中**（SENTINEL+SHA 串皆 0）——TLS+E2E 双层全密文实证。
 - **桌面交付**：「小橘M1上云铁证_20261031」（pcap+journal+双轮双端日志×4）。
 - **M1 全阶段结项**：a 鉴权/b KEM-DEM/c 盲中继/d 本机 E2E/e JS 选型（libsodium-wrappers-sumo）/f 云真环境——六片全绿。下一步 M2 双端真实接线（PC 隧道客户端+mobile BASE 挂点）。
 

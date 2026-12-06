@@ -58,7 +58,7 @@
 4. 🔴 bat timeout 跨平台语法（Windows /t vs Linux -t）= 疯狂刷屏死循环
 
 ### 部署状态
-- 云端 198.18.6.73:8443 — active + CORS + /pair + 限流
+- 云端 <内网IP>:8443 — active + CORS + /pair + 限流
 - PC 生产 — 最新 exe 部署 + tunnel ESTABLISHED + Python watchdog
 - 交付中心 — v1.2.0 保底 + v1.2.1.6 最新
 - 明早一键启动 — _dev/morning_boot.bat
@@ -85,7 +85,7 @@
 - 隧道生命周期⊆生产生命周期是正确架构：生产死了隧道无意义（5003 没人应答）。
 
 ### 落地
-1. 生产 `F:\XUNandxiaoju3\xiaoju3_data\.env` 追加 TUNNEL 七键（备份 .bak-20261102-tunnelauto；identity 指仓库既有文件保 fp=478985f0-ROTATED 连续性）
+1. 生产 `<生产目录>\xiaoju3_data\.env` 追加 TUNNEL 七键（备份 .bak-20261102-tunnelauto；identity 指仓库既有文件保 fp=478985f0-ROTATED 连续性）
 2. mobile_app.js 五刀：loadHistory 等密钥早退（info）+catch 区分隧道未就绪（warn 不 error）+三处横幅统一「正在等待电脑下发密钥…」
 3. 版本锚活锚化：vc21 死值锚（两处）在 vc22→27 期间全程漏更→改「只升不降>=21+四级格式」活锚
 4. test_disabled_by_default 隔离修正：钉 _PROD_ENV 到临时路径（生产机开 ENABLED 后 .env 兜底捞回 popped 键的污染实锤）
@@ -412,4 +412,4 @@ waker.py start() 线程启动代码整体注释——不是 env 开关是物理�
 express.py send_cq 新增 proactive 参数：主动推送（waker/社交串门）冷却 30 分钟，被动回复（主人消息触发的回复）冷却 60 秒。
 
 ### 部署
-插件已手动 cp 到 F:/XUNandxiaoju3/agent_state/plugins/（waker.py 3 处拔管标记+express.py 熔断闸）+生产重启 health 200。136 测试全绿。
+插件已手动 cp 到 F:/<用户>andxiaoju3/agent_state/plugins/（waker.py 3 处拔管标记+express.py 熔断闸）+生产重启 health 200。136 测试全绿。

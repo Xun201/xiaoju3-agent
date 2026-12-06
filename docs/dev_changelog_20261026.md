@@ -118,4 +118,4 @@ hf-mirror.com 当日连接超时（baidu/github/modelscope 全通=单点故障�
 ### 没验证/挂账
 - 23:04:58 一次"发送后零注入"未能还原（当时 items 意外为空；此后三条链受控+端到端全部复现成功，判定一次性事件，如实挂账）。
 - 队长真机终验：传书语义问答边界+纯净闲聊边界（本轮交付正为此铺路）。
-- 回滚：`index.html.bak-20261026-sendbtn` / `console.js.bak-20261026-sendbtn` / `xiaoju3_dashboard.py.bak-20261026-attach` / `agent_state/plugins/doc_ingest.py.bak-20261026-docmgr`；生产旧 exe=F:\XUNandxiaoju3\xiaoju3.exe.oldA2。
+- 回滚：`index.html.bak-20261026-sendbtn` / `console.js.bak-20261026-sendbtn` / `xiaoju3_dashboard.py.bak-20261026-attach` / `agent_state/plugins/doc_ingest.py.bak-20261026-docmgr`；生产旧 exe=<生产目录>\xiaoju3.exe.oldA2。

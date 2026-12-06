@@ -9,7 +9,7 @@
 |---|---|
 | 香橙派 | Orange Pi 3B（其他型号同理），已刷系统（Ubuntu/Debian 皆可），能与 PC 同局域网 |
 | PC | 小橘3号 v2.4.9+ 已运行（5003 端口在线） |
-| 找到 PC 的局域网 IP | PC 控制台「设备页」或 `ipconfig` 看 IPv4（如 `198.18.1.0`） |
+| 找到 PC 的局域网 IP | PC 控制台「设备页」或 `ipconfig` 看 IPv4（如 `192.168.1.100`） |
 
 ## 第一步：把 agent 拷到香橙派
 
@@ -26,13 +26,13 @@ scp F:\Orangepi_number3\mesh\l0_agent.py 用户名@香橙派IP:~/
 在**香橙派**上：
 
 ```bash
-python3 ~/l0_agent.py --pc http://198.18.1.0:5003 --device orangepi-3b
+python3 ~/l0_agent.py --pc http://192.168.1.100:5003 --device orangepi-3b
 ```
 
 看到这两行就是成功了：
 
 ```
-[L0] 启动：pc=http://198.18.1.0:5003 device=orangepi-3b caps=['sensor.poll', 'timer.cron', 'notify.push', 'io.gpio'] autonomy=local_automaton
+[L0] 启动：pc=http://192.168.1.100:5003 device=orangepi-3b caps=['sensor.poll', 'timer.cron', 'notify.push', 'io.gpio'] autonomy=local_automaton
 [L0] 注册成功 caps_hash=xxxxxxxxxxxx
 [L0] 心跳 OK
 ```
@@ -58,7 +58,7 @@ Description=XiaoJu3 L0 Mesh Agent
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 /home/你的用户名/l0_agent.py --pc http://198.18.1.0:5003 --device orangepi-3b
+ExecStart=/usr/bin/python3 /home/你的用户名/l0_agent.py --pc http://192.168.1.100:5003 --device orangepi-3b
 Restart=always
 RestartSec=10
 

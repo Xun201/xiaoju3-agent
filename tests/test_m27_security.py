@@ -358,7 +358,7 @@ class M27TodoLwwTests(unittest.TestCase):
 class M27AuthMatrixLanTests(unittest.TestCase):
     """LAN 访客（无凭证直连）× 四端点：与回环/中继同口径——不放宽。"""
 
-    LAN = {"REMOTE_ADDR": "198.18.1.0"}
+    LAN = {"REMOTE_ADDR": "192.0.2.10"}
 
     def setUp(self):
         self.client = dashboard.app.test_client()
@@ -472,7 +472,7 @@ class M27PlaintextCredentialClosedTests(unittest.TestCase):
     .env.example 公开样例）→ level=creator 越权。根治=LAN 分支不再消费
     任何明文身份头；合法 creator-over-LAN 只认四头 HMAC 签名通道。"""
 
-    LAN = {"REMOTE_ADDR": "198.18.1.0"}
+    LAN = {"REMOTE_ADDR": "192.0.2.10"}
 
     def setUp(self):
         self.client = dashboard.app.test_client()

@@ -8,8 +8,8 @@
 - **① 真凶**：云端链在 `_cloud_runner` **新线程**里调 `console_cloud_chat`，`threading.local` 读不到 guard 线程注入的身份 → 一律降级访客。修法：guard 写请求级快照 `set_request_snapshot`、runner 读快照后 `set_current_identity`。
 - **② 真凶**：流式链不走 `_build_messages`，走 `_inject_location_context`；身份段只加在前一条链上。修法：在两条链共用的位置注入函数同点注入（带去重、插在时间块之后——先认时再认人）。
 - **③ 全仓 5 红**：身份段多出 1 个 system 块 → 锚定 `out[1]` / `msgs[3:]` / `system 数 == 3` 的断言集体漂移；另有 identity 测试残留快照污染。修法：`tests/test_identity.py` tearDown 清线程身份+快照；`tests/test_brain.py` 5 处断言改按内容定位 / 宽容下界 / 精准语义（SYSTEM_PROMPT 唯一、user 唯一），不锚定下标。
-- **老板措辞令**：「当前对话者是最高权限，请称呼为用户XUN」不对 → 改为 **LV4**：最高权限等级名可配置，但**开发者唯一、叫 XUN 的有且只有一个**。creator 段→「LV4（最高权限，开发者本人），请称呼为"用户XUN"——这个称呼有且只有一个，专属于当前身份」；访客段→「非 LV4，严禁使用"用户XUN"」。
-- **验收**：真机回环问「我是谁」→「主人是用户XUN呀，最高权限那位～」（source=☁️云端、正文命中）；全仓 3619 passed / 18 skipped / 183 subtests passed / **0 failed**（5m17s）；`install_gate.py --check` [PASS] 已安装 v2.5.2 且全机唯一；三包版本 2.5.2 / vc67 对齐。
+- **老板措辞令**：「当前对话者是最高权限，请称呼为用户<用户>」不对 → 改为 **LV4**：最高权限等级名可配置，但**开发者唯一、叫 <用户> 的有且只有一个**。creator 段→「LV4（最高权限，开发者本人），请称呼为"用户<用户>"——这个称呼有且只有一个，专属于当前身份」；访客段→「非 LV4，严禁使用"用户<用户>"」。
+- **验收**：真机回环问「我是谁」→「主人是用户<用户>呀，最高权限那位～」（source=☁️云端、正文命中）；全仓 3619 passed / 18 skipped / 183 subtests passed / **0 failed**（5m17s）；`install_gate.py --check` [PASS] 已安装 v2.5.2 且全机唯一；三包版本 2.5.2 / vc67 对齐。
 - 呈报件：`交付中心/汇报资料/v2.5.2真机验收清单_身份铁血脱钩与LV4闭环_20261107.md`；回收站构建垃圾 2982 项真删。
 - **挂账（下批当场修掉）**：`_SNAPSHOT` 是模块级单值 dict，并发多请求理论可能串号。
 
@@ -54,7 +54,7 @@
 ### 五、怎么验证（证据）
 
 - 定向：`tests/test_identity.py` **11 passed**（原 7 + 新 4 并发）；组合 `identity + LocationAskTests + SmartAskRoutingTests` **33 passed / 4 subtests passed**；锚演进后定向 **13 passed**。
-- **端到端并发实证**：Flask test_client 两线程同时打 `/api/chat/stream`，Barrier 强制两路云端链同一瞬间执行 → PC 回环拿到「LV4…用户XUN」creator 段、手机伪造凭证拿到「非 LV4…严禁」访客段，`{'creator': 1, 'guest': 1}`，**零串号**。
+- **端到端并发实证**：Flask test_client 两线程同时打 `/api/chat/stream`，Barrier 强制两路云端链同一瞬间执行 → PC 回环拿到「LV4…用户<用户>」creator 段、手机伪造凭证拿到「非 LV4…严禁」访客段，`{'creator': 1, 'guest': 1}`，**零串号**。
 - **全仓终验**：**3623 passed / 18 skipped / 183 subtests passed / 0 failed**（3m30s，基线 3619 + 新增 4 并发用例，只增不减）。
 - **构建产物实抓（不拿"构建成功"当证据）**：用 `CArchiveReader`/`ZlibArchiveReader` 按 TOC 偏移解压 PYZ 字节码 → `agent_state.identity_manager` 含 `run_in_identity_context` / `capture_identity_context` / `ContextVar`，**旧 `set_request_snapshot` 与 `_SNAPSHOT` 均无**；`xiaoju3_dashboard` 含 `run_in_identity_context`、无旧快照；`brain` 含身份段。
 - 版本门禁：`install_gate.py --check` → [PASS] 已安装 v2.5.2 且全机唯一（运行中 3 进程）；最终包 SHA256 `b8f0e6b189180e31626ce0789f05f691f2f48dd05f61d9716c27b28521f4a8a3`（10:54，136,191,117 字节），旧构建 `0411bccd…`。
@@ -78,18 +78,18 @@
 - 封板提交 **`a9f2425`**（`fix(批47c): 身份并发隔离——ContextVar 取代全局 _SNAPSHOT，v2.5.2 封板`），6 文件 / +260 −38；上一批收官提交 `2f619c2`
 - 全仓 **3623 passed / 18 skipped / 183 subtests passed / 0 failed**
 - 门禁 **[PASS]** 已安装版本 = v2.5.2 且全机唯一；11:2x 已按授权停机覆盖安装并重新拉起 3 进程（复核仍 `[PASS]`）
-- 最终构建 `b8f0e6b189180e31626ce0789f05f691f2f48dd05f61d9716c27b28521f4a8a3` 已归位 `交付中心/安装包/电脑/正式版/xiaoju3-2.5.2-setup.exe`，并已装入 `F:\XUNandxiaoju3`
+- 最终构建 `b8f0e6b189180e31626ce0789f05f691f2f48dd05f61d9716c27b28521f4a8a3` 已归位 `交付中心/安装包/电脑/正式版/xiaoju3-2.5.2-setup.exe`，并已装入 `<生产目录>`
 - 后台任务全部收口，静默待命（不再自动执行任何任务）
 
 ### 九、最终覆盖安装（2026-11-07 11:2x，队长授权 · 零代码改动）
 
-队长控制台验收确认「用户XUN」LV4 生效，QQ 渠道按令免真机验收，随后下达「强行关停生产窗口 → 静默覆盖安装 → 门禁 → 重新拉起 → 更新交接单 → 静默待命」指令。本轮**没有改任何代码**，只做运维与文档收口。
+队长控制台验收确认「用户<用户>」LV4 生效，QQ 渠道按令免真机验收，随后下达「强行关停生产窗口 → 静默覆盖安装 → 门禁 → 重新拉起 → 更新交接单 → 静默待命」指令。本轮**没有改任何代码**，只做运维与文档收口。
 
 | 步骤 | 实证 |
 |---|---|
 | ① 停机 | 覆盖前门禁 `[PASS]` / `运行中 3 个` → `taskkill /F /IM xiaoju3.exe /T` → 复查归零 |
-| ② 覆盖安装 | `xiaoju3-2.5.2-setup.exe /SILENT /DIR=F:\XUNandxiaoju3` → rc=0，生产 exe 37,515,824 字节 |
-| ③ 门禁 | `[PASS] 已安装版本 = v2.5.2 且全机唯一`；自启 / 两处快捷方式 / 卸载记录全指向 `F:\XUNandxiaoju3\xiaoju3.exe` |
+| ② 覆盖安装 | `xiaoju3-2.5.2-setup.exe /SILENT /DIR=<生产目录>` → rc=0，生产 exe 37,515,824 字节 |
+| ③ 门禁 | `[PASS] 已安装版本 = v2.5.2 且全机唯一`；自启 / 两处快捷方式 / 卸载记录全指向 `<生产目录>\xiaoju3.exe` |
 | ④ 重启 | 生产 3 进程存活，`127.0.0.1:5003` 12 秒可达；再跑门禁 `[PASS]` / `运行中 3 个`；**会话内启动会被沙箱随命令结束回收**（Popen / Start-Process / explorer 均试过，跨调用复核归零），最终由 `Register-ScheduledTask` + `Start-ScheduledTask` 经任务计划服务启动才跨会话存活，临时任务定义随后注销、进程保留 |
 | ⑤ 同源实证 | 生产 exe 与 `dist\xiaoju3\xiaoju3.exe` **SHA256 完全一致 `16d5b544db3eda94…`**；PYZ 实抓 `run_in_identity_context` / `capture_identity_context` / `ContextVar` 全在、旧 `set_request_snapshot` / `_SNAPSHOT` 全无 |
 
@@ -179,13 +179,13 @@
 | 步骤 | 实证 |
 |---|---|
 | ① 停机前 | 待装包 SHA `329f1bf75b9ff7bb6e…` 核对一致；门禁仍 `[FAIL]`（2.5.2→2.5.3 预期态）；**生产进程当时已 0 个**，`taskkill /F /IM xiaoju3.exe /T` 幂等 rc=128（无匹配进程） |
-| ② 回滚锚 | `F:\XUNandxiaoju3\xiaoju3.exe.bak-pre-2.5.3`（v2.5.2 原 exe，37,515,824 B，`16d5b544…`） |
-| ③ 静默覆盖 | `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=F:\XUNandxiaoju3` → **rc=0**，耗时 52.9s |
+| ② 回滚锚 | `<生产目录>\xiaoju3.exe.bak-pre-2.5.3`（v2.5.2 原 exe，37,515,824 B，`16d5b544…`） |
+| ③ 静默覆盖 | `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<生产目录>` → **rc=0**，耗时 52.9s |
 | ④ 门禁 | `[PASS] 已安装版本 = v2.5.3 且全机唯一`（exit 0）；卸载记录 / HKCU Run / 两处快捷方式全部指向唯一路径，隔离区旧版只监控不参与互斥 |
 | ⑤ 二进制同源 | 生产 exe 与构建源 `dist\xiaoju3\xiaoju3.exe` **SHA256 同为 `7ea1f560859333be5f16e2b965d0506d16fe1d61a684472ef2d9249e952d1f9e`**（37,522,734 B） |
 | ⑥ 包内代码 | 从**生产 exe** 抽 `PYZ.pyz`（6,105 模块），按 TOC 偏移**手动 zlib 解压**绕开 `marshal.loads` 版本差异 → 三模块 M4 常量全命中，**「生产 exe 确含 M4 全链代码 = True」**；临时 PYZ 已清理 |
 | ⑦ 重新拉起 | `Register-ScheduledTask` + `Start-ScheduledTask`（Interactive / Limited、无 trigger）→ **跨会话复核 3 进程 / SessionId 1 / 5003 True**；`Unregister-ScheduledTask` 后 `TASK_LEFT=False` 且进程不受影响；拉起后门禁复跑仍 `[PASS] 运行中 3 个` |
-| ⑧ 现网盘点 | `/api/identity/status` → `creator / ID-000001 / 用户XUN / identity_contract:2 / via:loopback`；`/api/mesh/devices` → **`orangepi-3b` 在线**、四项能力；`/api/mesh/tasks` → 历史 `notify.push` 有 `dispatch → done` |
+| ⑧ 现网盘点 | `/api/identity/status` → `creator / ID-000001 / 用户<用户> / identity_contract:2 / via:loopback`；`/api/mesh/devices` → **`<设备名>` 在线**、四项能力；`/api/mesh/tasks` → 历史 `notify.push` 有 `dispatch → done` |
 
 **cap 口径订正（工程底账同步改）**：`dispatchMeshTask` 取 `caps[0]`，只有设备**完全无 caps** 才兜底 `'shell'`；当前香橙派在线且带四项能力 → 实际派发 `cap='sensor.poll'`，在 `MESH_CAP_ALLOWLIST` 六键之内，历史任务也跑到过 `done`，**不是「必然 queued」**。此前底账把兜底路径写成了常态，已订正。
 
@@ -199,7 +199,7 @@
 
 > 【真实发生时间】2026-11-07 18:0x ｜【补写时间】2026-11-07 18:3x（秘书工单④-4 指令补录，双时间戳）
 
-**背景**：批49++ 双线救火中线二——修复香橙派声誉分。生产注册表 `F:/XUNandxiaoju3/agent_state/device_mesh.json` 中 `orangepi-3b` 条目有两个语义完全不同的字段：`trust`（per-cap **dict**，如 `{"sensor.poll": "self", ...}`，能力信任分级）与 `reputation`（**float**，调度声誉分）。
+**背景**：批49++ 双线救火中线二——修复香橙派声誉分。生产注册表 `F:/<用户>andxiaoju3/agent_state/device_mesh.json` 中 `<设备名>` 条目有两个语义完全不同的字段：`trust`（per-cap **dict**，如 `{"sensor.poll": "self", ...}`，能力信任分级）与 `reputation`（**float**，调度声誉分）。
 
 **根因**：修复声誉时未核对键的类型语义，把 `trust` 误当成声誉字段覆盖为 `1.0`（float）。`mesh_registry.capability_view` 第 193 行消费点 `(e.get("trust") or {}).get(c)`：float `1.0` 为**真值**，`or {}` 兜底不生效，对 float 调 `.get()` → `AttributeError` → `/api/mesh/devices` **500**。同类消费点共 2 处（caps_effective 判定 + caps_pending_verify 收集）。
 

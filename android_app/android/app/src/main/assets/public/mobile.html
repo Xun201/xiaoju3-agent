@@ -49,13 +49,23 @@
     --radius-bubble: 12px;         /* 气泡 12px（UI 文档 §八） */
     --radius-card: 12px;           /* 卡片 12px */
     --radius-btn: 10px;            /* 按钮 10px */
+    --radius-inner: calc(var(--radius-card) - 6px);
+                                   /* UI 同心圆角=外层圆角-内边距（嵌套 chip/
+                                      代码块；2026-11-05 补齐，对齐桌面端先例） */
     --page-margin: 16px;           /* 页面边距 16px */
 }
 
 * { box-sizing: border-box; }
+/* 🍎 苹果式连续圆角（2026-11-05 老板令，预研报告方案 A）：同桌面端，
+   Android System WebView ≥139 原生支持；低版本自动忽略回落圆弧。 */
+*, *::before, *::after { corner-shape: squircle; }
 [hidden] { display: none !important; }
 
 html, body { height: 100%; }
+    /* 批197c：横幅（#mConnBanner/#mRelayBanner）在文档流内占位，原来 .app 固定
+     * 100dvh 会把输入栏顶出屏外（老板真机截图底部裁切即此因）。改成三段纵向
+     * 分配：横幅按内容高度，主区吃剩余，输入栏永远在视口内。 */
+    body { display: flex; flex-direction: column; overflow: hidden; }
 
 body {
     margin: 0;
@@ -75,8 +85,8 @@ button:disabled { cursor: default; }
 
 /* ==================== 三段布局（UI 文档 §二） ==================== */
 .app {
-    height: 100vh;
-    height: 100dvh;                /* resizes-content 下键盘弹出随布局视口收缩 */
+    flex: 1 1 auto;                /* 批197c：吃父容器剩余高度（不再固定 100dvh） */
+    min-height: 0;                 /* flex 子项允许收缩，键盘弹出时随视口缩 */
     display: flex;
     flex-direction: column;
 }
@@ -125,7 +135,8 @@ button:disabled { cursor: default; }
     border-radius: 50%;
 }
 .conn-dot--ok   { background: var(--ok);   box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18); }
-.conn-dot--warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18); }
+.conn-dot--warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+.conn-dot--off  { background: #9ca3af; box-shadow: none; cursor: pointer; } }
 
 /* ---------- 失联橙横幅（默认 hidden；MA3 探活触发，恢复自动消失） ---------- */
 .conn-banner {
@@ -362,8 +373,8 @@ button:disabled { cursor: default; }
 .composer-row {
     display: flex;
     align-items: flex-end;
-    gap: 8px;
-    padding: 8px 12px;
+    gap: 6px;
+    padding: 8px 10px;
 }
 .composer-input {
     flex: 1;
@@ -384,8 +395,9 @@ button:disabled { cursor: default; }
 
 .round-btn {
     flex: none;
-    width: 48px;                   /* 语音/发送钮 48px（UI 文档 §五） */
-    height: 48px;
+    position: relative;
+    width: 40px;                   /* 常驻钮 40px（原 48px：5 钮挤没输入框，批200） */
+    height: 40px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -394,9 +406,43 @@ button:disabled { cursor: default; }
     background: transparent;
     color: var(--text-2);
 }
+/* 触控热区撑到 44px（视觉 40px）：不占布局，只扩可点范围 */
+.round-btn::before {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+}
 .round-btn:active { transform: scale(0.97); }
-.round-btn--primary { background: var(--primary); color: #fff; }
-.round-btn--primary:disabled { background: #d1d5db; color: #fff; }   /* 空内容灰态 */
+.round-btn--primary { background: #2563eb; color: #fff; }   /* 与电脑端 .send-btn 同蓝（index.html:1796） */
+.round-btn--primary:disabled { opacity: 0.4; cursor: not-allowed; }   /* 空内容置灰，同电脑端 index.html:1801 */
+
+/* 「＋」弹出菜单（批200）：附件/传文件/剪贴板三个低频钮收进来 */
+.plus-menu {
+    position: fixed;
+    left: 10px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 58px);
+    z-index: 80;
+    min-width: 208px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--bg-drawer);
+    box-shadow: 0 8px 24px rgba(31, 41, 55, 0.18);
+}
+.plus-menu[hidden] { display: none; }
+.plus-menu .round-btn {
+    width: 100%;
+    height: 44px;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 12px;
+    border-radius: var(--radius-btn);
+    color: var(--text-1);
+    font-size: 15px;
+    text-align: left;
+}
+.plus-menu .round-btn:active { background: var(--fill); }
 
 /* ==================== modal drawer（UI 文档 §四） ==================== */
 .drawer-scrim {
@@ -599,6 +645,7 @@ button:disabled { cursor: default; }
 }
 .todo-row--done .todo-dot { background: var(--primary); }
 .todo-text { flex: 1; font-size: 14px; color: var(--text-1); line-height: 1.4; }
+.todo-dep-mark { color: #9ca3af; font-size: 11px; margin-left: 6px; flex-shrink: 0; }
 .todo-pri {
     flex: 0 0 auto;
     font-size: 11px;
@@ -1010,6 +1057,11 @@ body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: 
     <div id="mConnBanner" class="conn-banner" role="alert" hidden>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         <span>连接断开，正在重连…</span>
+        <!-- 批204e②：重连/断连时横幅自带「立即重连」——不用再进设置找（老板令） -->
+        <button id="mReconnectNow" type="button" hidden
+                style="margin-left:auto;flex:none;border:0;background:rgba(0,0,0,.16);
+                       color:inherit;border-radius:999px;padding:3px 12px;
+                       font-size:12px;cursor:pointer;">立即重连</button>
     </div>
 
     <!-- M2 中继状态横幅（独立于连接横幅：只管加密隧道状态——降级/等待电脑端/
@@ -1115,20 +1167,47 @@ body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: 
                         font-size:13px;cursor:pointer;min-height:44px;"
                  hidden>📦 离线模式：有 N 条消息待发送（点击查看）</div>
             <div class="composer-row">
-                <textarea id="mInput" class="composer-input" rows="1" placeholder="输入消息…" aria-label="消息输入框"></textarea>
-                <button id="mAttachBtn" class="round-btn" type="button" aria-label="添加附件" title="添加附件（随下一条消息发送）" data-needs-server>
-                    <!-- feather paperclip -->
-                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                <!-- 批200：极简单行栏。常驻只留「＋」「麦克风」「发送」三钮（原 5 钮
+                     48px 把输入框挤到只剩 3 个字）；附件/传文件/剪贴板收进「＋」菜单，
+                     三个钮的 id 与原绑定（bindAttach/bindDrop/bindClip）不变。 -->
+                <button id="mPlusBtn" class="round-btn" type="button" aria-label="更多" aria-expanded="false" title="附件 / 传文件 / 粘到电脑">
+                    <!-- feather plus -->
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                 </button>
-                <input id="mAttachFile" type="file" hidden
-                       accept=".txt,.md,.pdf,.docx,.xlsx,.py,.js,.json">
+                <textarea id="mInput" class="composer-input" rows="1" placeholder="输入消息…" aria-label="消息输入框"></textarea>
                 <button id="mMicBtn" class="round-btn" type="button" aria-label="语音输入" title="语音输入（点开始/再点停止转写）" data-needs-server>
                     <!-- feather mic -->
                     <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                 </button>
+                <!-- 发送键与电脑端同形态：圆形 + 向上箭头（照 index.html:2469），尺寸 40px（触屏） -->
                 <button id="mSendBtn" class="round-btn round-btn--primary" type="button" aria-label="发送" title="发送" disabled>
-                    <!-- feather send -->
-                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+                </button>
+            </div>
+            <!-- 「＋」菜单：三项低频操作。按钮 id 未变，JS 绑定照旧 -->
+            <div id="mPlusMenu" class="plus-menu" role="menu" aria-label="更多操作" hidden>
+                <button id="mAttachBtn" class="round-btn" type="button" role="menuitem" aria-label="添加附件" title="添加附件（随下一条消息发送）" data-needs-server>
+                    <!-- feather paperclip -->
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    <span>添加附件</span>
+                </button>
+                <input id="mAttachFile" type="file" hidden
+                       accept=".txt,.md,.pdf,.docx,.xlsx,.py,.js,.json">
+                <button id="mDropBtn" class="round-btn" type="button" role="menuitem" aria-label="传文件到电脑" title="传文件到电脑收件箱（D:\XJ3_收件箱）" data-needs-server>
+                    <!-- feather upload -->
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    <span>传文件到电脑</span>
+                </button>
+                <input id="mDropFile" type="file" hidden>
+                <button id="mClipBtn" class="round-btn" type="button" role="menuitem" aria-label="粘到电脑" title="把输入框文字粘到电脑剪贴板（电脑 Ctrl+V 即得）">
+                    <!-- feather clipboard -->
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+                    <span>粘到电脑剪贴板</span>
+                </button>
+                <button id="mPcFilesBtn" class="round-btn" type="button" role="menuitem" aria-label="电脑文件" title="看电脑收件箱的文件，点保存存进手机下载目录" data-needs-server>
+                    <!-- feather download（同 console.js ICON_SVGS.download 形态） -->
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span>电脑文件</span>
                 </button>
             </div>
         </footer>
@@ -1141,7 +1220,12 @@ body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: 
          串行逐文件→保证 libsodium 先于 mobile_app→失败红字上屏 -->
     <script>
     (function () {
-        var CHAIN = ['libsodium.js', 'jsQR.js', 'xj3_network_core.js', 'mobile_app.js'];
+        /* 批204e②：加载链重排——xj3_network_core(7KB) 与 mobile_app(274KB)
+         * 先行=界面秒级活起来；libsodium(1.3MB 解析最重) 与 jsQR(扫码才用)
+         * 后台继续加载。sodium 未就绪期间 relayInit 自会等待（见
+         * __XJ3_BOOT_PENDING_SODIUM 等待环），不永久停用中继。 */
+        var CHAIN = ['xj3_network_core.js', 'mobile_app.js', 'libsodium.js', 'jsQR.js'];
+        window.__XJ3_BOOT_PENDING_SODIUM = true;   /* relayInit 等待环的信号旗 */
         var idx = 0;
         function fail(msg) {
             var h1 = document.createElement('h1');
@@ -1153,13 +1237,18 @@ body[data-caps-cloud='off'] [data-needs-cloud] { opacity: 0.45; pointer-events: 
         }
         function loadNext() {
             if (idx >= CHAIN.length) {
-                /* 全链就绪 → 触发 mobile_app.js 的 IIFE 已自动执行 */
+                window.__XJ3_BOOT_PENDING_SODIUM = false;   /* sodium 已就位 */
                 return;
             }
             var fname = CHAIN[idx];
             var s = document.createElement('script');
             s.src = fname;
-            s.onload = function () { idx++; loadNext(); };
+            s.onload = function () {
+                if (fname === 'libsodium.js') {
+                    window.__XJ3_BOOT_PENDING_SODIUM = false;   /* 等待环可提前放行 */
+                }
+                idx++; loadNext();
+            };
             s.onerror = function () {
                 fail('脚本加载失败: ' + fname + '（Capacitor 本地服务器可能未正确服务该文件）');
             };

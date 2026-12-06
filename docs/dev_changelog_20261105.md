@@ -101,7 +101,7 @@
 ### 落地前的两条查证纠偏（查证前置 + 独立判断，不盲从）
 
 1. **`prompts.py:105` 才是幽灵工具的真正源头**：系统提示词【多工具并发】段手写硬编码了 8 个工具名（含 4 幽灵），模型正是照着它才幻觉调用。只删 `brain._PARALLEL_OK_TOOLS` 不改提示词 = 治标不治本。→ 按「同根 bug 一起修」联动收敛为 4 个真工具，并新增防漂移锚 `test_whitelist_matches_prompt_and_registry`，把「白名单 ↔ 提示词清单 ↔ 登记表 `tools.TOOL_WHITELIST`」三者锁死，从通用层面杜绝复发（呼应 P0-3「改 env 模板必查双向锚」教训）。
-2. **`HINDSIGHT_DATA_DIR` 值不能改，只修注释**：查证 `F:/Hindsight/venv/Lib/site-packages/hindsight_api` 整包（含 `config.py`）对 `HINDSIGHT_DATA_DIR` **零引用**——该 set 根本不生效；`F:\Hindsight\data` 实为空目录；真实数据由 pg0 嵌入式 Postgres 管理在 `C:\Users\Xun\.pg0\instances\hindsight\data`（实抓有 `PG_VERSION`/`base`/`global`）。若按字面「改成真实路径」把值指向 PG 裸数据目录，将来服务端一旦开始读它就有写坏 PG 文件的风险。→ 保留 set 值仅供向后兼容，在 `start.bat` 就地补注如实写明真实路径与「勿改指向」，`SETUP_REPORT.md` 同步加勘误。
+2. **`HINDSIGHT_DATA_DIR` 值不能改，只修注释**：查证 `F:/Hindsight/venv/Lib/site-packages/hindsight_api` 整包（含 `config.py`）对 `HINDSIGHT_DATA_DIR` **零引用**——该 set 根本不生效；`F:\Hindsight\data` 实为空目录；真实数据由 pg0 嵌入式 Postgres 管理在 `<用户目录>\.pg0\instances\hindsight\data`（实抓有 `PG_VERSION`/`base`/`global`）。若按字面「改成真实路径」把值指向 PG 裸数据目录，将来服务端一旦开始读它就有写坏 PG 文件的风险。→ 保留 set 值仅供向后兼容，在 `start.bat` 就地补注如实写明真实路径与「勿改指向」，`SETUP_REPORT.md` 同步加勘误。
 
 ### 删白名单牵动的测试假红（一次修完，不留尾巴）
 
@@ -119,7 +119,7 @@
 | `F:/Hindsight/start.bat`（仓库外） | 头部数据路径注释改对（CRLF 无 BOM 纯 ASCII 保持：44/44 CRLF、0 非 ASCII、0 BOM） |
 | `F:/Hindsight/SETUP_REPORT.md`（仓库外） | 加 2026-11-05 勘误段（说明该 env 不生效 + 真实 pg0 路径） |
 | HKCU Run 键（仓库外·注册表） | `Hindsight = cmd /c F:\Hindsight\start.bat`，**自动写入成功并回读持久化**（无需老板手动点） |
-| `F:/XUNandxiaoju3/agent_state/todos.db` | 新增 **#382 (P2 pending/dev)**：4 个幽灵工具补实现后再入白名单的备忘，note 749 字写明背景/拍板/四条落地条件/完成标准 |
+| `F:/<用户>andxiaoju3/agent_state/todos.db` | 新增 **#382 (P2 pending/dev)**：4 个幽灵工具补实现后再入白名单的备忘，note 749 字写明背景/拍板/四条落地条件/完成标准 |
 
 备份（改前 `.bak-20261105-s2close`）：仓库内 5 文件 + 仓库外 2 文件 + 待办库 1 份；`start.bat` 另留 `.bak-20261105-readonly`（批 7 只读改造前）。
 
@@ -144,7 +144,7 @@
 |---|---|
 | 恢复 8 个白名单（不推荐） | `brain.py.bak-20261105-s2close` + `prompts.py.bak-20261105-s2close` 还原，并同步还原 3 个测试文件的 `.bak` |
 | 撤销 Run 键自启 | PowerShell：`Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Hindsight'` |
-| 撤销待办 #382 | `F:/XUNandxiaoju3/agent_state/todos.db.bak-20261105-s2close` 还原整库（或用 `delete from todos where id=382`） |
+| 撤销待办 #382 | `F:/<用户>andxiaoju3/agent_state/todos.db.bak-20261105-s2close` 还原整库（或用 `delete from todos where id=382`） |
 | 撤销注释勘误 | `F:/Hindsight/start.bat.bak-20261105-s2close` / `SETUP_REPORT.md.bak-20261105-s2close` |
 | S2 全部回滚 | 见批 7 战报第十节（关 RAG 开关 / 停 Hindsight / `on_recall` 不传即逐字节旧行为） |
 
@@ -256,13 +256,13 @@ STATE / SYNC / TASK_BUS 同步留痕；等授权后配置 provider + 连通性�
 ### 10.3 本机只读盘点（门禁实测 FAIL，禁止开测）
 | 实例 | PE 版本资源实读 | 活动指向 |
 |---|---|---|
-| `F:\XUNandxiaoju3\xiaoju3.exe` | **2.3.0.0**（3 进程在跑） | 2 条 HKCU Run、3 个快捷方式、运行中进程 |
+| `<生产目录>\xiaoju3.exe` | **2.3.0.0**（3 进程在跑） | 2 条 HKCU Run、3 个快捷方式、运行中进程 |
 | `F:\测试\小橘3号\xiaoju3.exe` | **1.0.4.0**（旧安装残留） | 卸载记录「小橘3号 版本 1.0.3」 |
 | `dist/xiaoju3/xiaoju3.exe` | 2.3.3.0 | 构建产物（未安装） |
 
-两个版本实体并存 = 违反互斥。另：`F:\XUNandxiaoju3` 含数据共 3.2GB（只备 37MB exe）；
+两个版本实体并存 = 违反互斥。另：`<生产目录>` 含数据共 3.2GB（只备 37MB exe）；
 `xiaoju3.iss` 有 `CloseApplications=yes` 且 `DefaultDirName={localappdata}\Programs\小橘3号`，
-直接双击会装成第二份 → 静默安装**必须显式 `/DIR="F:\XUNandxiaoju3"`**。
+直接双击会装成第二份 → 静默安装**必须显式 `/DIR="<生产目录>"`**。
 
 ### 10.4 落地物
 - **新增 `install_gate.py`（项目根，入库）**：`--check` 只读盘点（纯标准库 `struct` 读 PE
@@ -309,21 +309,21 @@ STATE / SYNC / TASK_BUS 同步留痕；等授权后配置 provider + 连通性�
 | 步 | 动作 | 结果 |
 |---|---|---|
 | 0 | 备份 `F:\归档\收敛前备份_20261105_1906\` | 生产 exe（sha256 `b4f7e445e358906c…`）、HKCU Run 全量、卸载记录、3 个快捷方式（前缀防同名覆盖）、进程快照、改前 `gate_before.txt`(FAIL) |
-| 1 | 停旧进程 | 3 个 `F:\XUNandxiaoju3\xiaoju3.exe` 全停，残留 0，5003 监听 0 |
-| 2 | 静默安装 | `/DIR=F:\XUNandxiaoju3` 显式指定，`returncode 0` / 51.7s；`2.3.0.0 → 2.3.3.0`；四个数据目录保留；默认目录**无第二份 exe** |
+| 1 | 停旧进程 | 3 个 `<生产目录>\xiaoju3.exe` 全停，残留 0，5003 监听 0 |
+| 2 | 静默安装 | `/DIR=<生产目录>` 显式指定，`returncode 0` / 51.7s；`2.3.0.0 → 2.3.3.0`；四个数据目录保留；默认目录**无第二份 exe** |
 | 3 | 归档旧版 | `F:\测试\小橘3号`(v1.0.4.0) **move** 到 `F:\归档\小橘3号旧版\小橘3号-v1.0.4\`，未删除 |
 | 4 | 收敛自启/快捷方式 | 删 `Xiaoju3Backend`（改前已备份），保留官方 `Xiaoju3`；多余桌面「（正式版）」快捷方式移入备份 `retired_shortcuts\` |
 | 5 | 复验 | `python install_gate.py --check` → **`[PASS]` / `exit 0`** |
 
 ### 11.3 首装失败排错（值得复用的坑）
-第一次传 `/DIR="F:\XUNandxiaoju3"`：Python `subprocess` 不经 shell，引号被 Windows 命令行转义成字面 `\"`，
-Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件夹名称不能包含 `"`」、返回码 **3**、4.5 秒退出。
-路径无空格时**去掉引号** `/DIR=F:\XUNandxiaoju3` 即标准写法，指定目录效力相同，重跑成功。
+第一次传 `/DIR="<生产目录>"`：Python `subprocess` 不经 shell，引号被 Windows 命令行转义成字面 `\"`，
+Inno 日志 `Setup command line: ... /DIR=\"<生产目录>\"` → 报「文件夹名称不能包含 `"`」、返回码 **3**、4.5 秒退出。
+路径无空格时**去掉引号** `/DIR=<生产目录>` 即标准写法，指定目录效力相同，重跑成功。
 结论：Windows 静默安装经 Python 直传参数时，`/DIR=` 后不要加引号；安装日志 `/LOG=` 是排错第一现场。
 
 ### 11.4 收敛终态与证据
-- 唯一活动实例 `F:\XUNandxiaoju3\xiaoju3.exe` = **2.3.3.0**；PowerShell 独立通道 `FileVersion=2.3.3 ProductVersion=2.3.3`；
-  卸载记录自动更新为「小橘3号 版本 2.3.3 / F:\XUNandxiaoju3\」；HKCU Run 只剩 `Xiaoju3`；
+- 唯一活动实例 `<生产目录>\xiaoju3.exe` = **2.3.3.0**；PowerShell 独立通道 `FileVersion=2.3.3 ProductVersion=2.3.3`；
+  卸载记录自动更新为「小橘3号 版本 2.3.3 / <生产目录>\」；HKCU Run 只剩 `Xiaoju3`；
   桌面/开始菜单各 1 个快捷方式指向唯一 root；运行中 `xiaoju3.exe` 0 个、5003 无监听（装完不自动启动）。
 - 归档隔离副本 v1.0.4 **无自启/快捷方式/卸载记录指向、不可被拉起**，按批准口径「移入归档、不删除」。
 - 证据：`交付中心/汇报资料/v2.3.3环境收敛门禁PASS证据_20261105.md`（脚本自动采集：
@@ -342,7 +342,7 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 **触发**：老板在**已装好的 v2.3.3 正式版**上测真机清单第 1 条，复现「托盘图标消失、5003 后端死透、控制台主窗不关、左侧 CPU/内存/待办全『连接中...』」的植物人状态（19:20:44 截图 + DeepSeek 分享链接）。老板点名四问并要求查日志、出补丁、立刻重打包 v2.3.4 供复测。
 
 ### 12.1 只读侦察（全程不碰生产窗口、不杀进程）
-- 三份本次实时日志 `F:\XUNandxiaoju3\xiaoju3_data\{desktop,launcher,dashboard}_live_20261105_1920*.log`；
+- 三份本次实时日志 `<生产目录>\xiaoju3_data\{desktop,launcher,dashboard}_live_20261105_1920*.log`；
 - 进程盘点：仅剩 1 个 `xiaoju3.exe`（PID 33000，19:20:02，无参数=desktop 主窗）；5003 监听 **0**；WebView2 子进程 **12 个**；
 - 上网查 pywebview 线程模型（WinForms `destroy_window` 走 `Control.Invoke` 同步封送；Windows 平台有关窗死锁已知问题）；
 - 读 DeepSeek 分享（秘书侧推理：通知/读文件断链，建议放弃软通信直接强杀）。
@@ -351,7 +351,7 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 | # | 病根 | 证据 |
 |---|---|---|
 | ① | **关窗函数恒空转**：`_request_window_close(state)` 取 `state.get("window")`，而监督线程拿到的 `backend_state` 在 `main()` 里只有 `{"proc": ...}`，**全仓从未**给 `state["window"]` 赋过值 → `win is None` 直接跳过；异常还被 `except Exception: pass` 静默吞掉 | desktop_launcher.py:223 旧版 / 992 行；`grep ["window"] 赋值` 零命中 |
-| ② | **flag 路径漂移**：dashboard 落 `xiaoju3.AGENT_STATE_DIR`=`F:\XUNandxiaoju3\agent_state\.desktop_quit_requested`；desktop 端按 `__file__`（frozen=`_internal`）拼成 `_internal\agent_state\...`，该目录**不存在**，生产 `.env` 也未设 `AGENT_STATE_DIR` → POST 成功但 flag 永不被消费 | dashboard 日志末行 `POST /api/desktop/quit 202`；残留 flag 内容 `2026-11-05 19:20:33` 至今 19B 未删；`_internal/agent_state` MISSING |
+| ② | **flag 路径漂移**：dashboard 落 `xiaoju3.AGENT_STATE_DIR`=`<生产目录>\agent_state\.desktop_quit_requested`；desktop 端按 `__file__`（frozen=`_internal`）拼成 `_internal\agent_state\...`，该目录**不存在**，生产 `.env` 也未设 `AGENT_STATE_DIR` → POST 成功但 flag 永不被消费 | dashboard 日志末行 `POST /api/desktop/quit 202`；残留 flag 内容 `2026-11-05 19:20:33` 至今 19B 未删；`_internal/agent_state` MISSING |
 | ③ | **两个字典不同源**：监督线程写 `backend_state["quitting"]`，`main()` finally 读 `quit_state` → 即便窗关了也走不到 `full_exit` 清理链 | desktop_launcher.py:1015 / 1138 |
 
 **时间线**：19:20:33 托盘退出 → POST 202 落 flag（错目录）→ launcher `shutdown` 杀 5003/NapCat 并撤托盘 → desktop 监督线程检测 `proc.poll()` 死亡 + `_launcher_process_dead()` → 打印「launcher 已终止——不再复活后端，全退」→ 空转 `return` → 主循环不退 → finally 不跑 → 12 个 WebView2 全留。
@@ -382,7 +382,7 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 ### 12.5 环境收敛（按「测前必装 + 版本互斥」铁律）
 - 前置备份 `F:\归档\收敛前备份_20261105_v234\`：生产 exe（2.3.3.0 / 37,446,470 B / sha256 `0648569c…`）、HKCU Run、卸载记录、快捷方式、植物人进程快照、改前门禁输出（**FAIL**：期望 2.3.4 / 实装 2.3.3 / 安装包当时未生成）。
 - 停植物人进程 PID 33000 → `xiaoju3.exe` 残留 **0**、5003 监听 **0**、该 PID 名下孤儿 WebView2 **0**；系统另有 6 个 WebView2 属其它应用，**未动**。
-- 静默安装 `/DIR=F:\XUNandxiaoju3`（不带引号，沿用批 11 已验证写法）：`returncode 0` / **56.1s**，`2.3.3.0 → 2.3.4.0`，四个数据目录全保留，默认目录**无第二份 exe**；安装器自动把卸载记录更新为「小橘3号 版本 2.3.4 / F:\XUNandxiaoju3\」。
+- 静默安装 `/DIR=<生产目录>`（不带引号，沿用批 11 已验证写法）：`returncode 0` / **56.1s**，`2.3.3.0 → 2.3.4.0`，四个数据目录全保留，默认目录**无第二份 exe**；安装器自动把卸载记录更新为「小橘3号 版本 2.3.4 / <生产目录>\」。
 - 收敛复核（幂等）：旧 v1.0.4 仍在归档且无活动指向；`Xiaoju3Backend` 未复活；安装器未重建多余快捷方式；HKCU Run 仅 `Xiaoju3`。
 - **`python install_gate.py --check` → `[PASS] 已安装版本 = v2.3.4 且全机唯一 → 可以请老板开测` / exit 0**；唯一活动实例 `v2.3.4.0`、自启/快捷方式/卸载记录全指唯一 root、运行中 `xiaoju3.exe` 0 个。证据 `交付中心/汇报资料/v2.3.4环境收敛门禁PASS证据_20261105.md`（门禁原始输出 + 改前 FAIL 对照 + 安装日志 + 19:20 三份 Bug 现场日志 + 全机 PE 版本盘点 + 三包清单 + 回滚路径）。
 
@@ -403,7 +403,7 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 老板令「继续」后的收尾交接复核，未触碰任何源码 / 构建产物 / 生产环境。
 
 ### 13.1 交接前六项只读复核（全绿）
-- `python install_gate.py --check` → `[PASS] 已安装版本 = v2.3.4 且全机唯一` / `GATE_EXIT:0`；唯一实例 `F:\XUNandxiaoju3\xiaoju3.exe`，HKCU Run / 双快捷方式 / 卸载记录全指同一 root，运行中 `xiaoju3.exe` **0 个**，待测 setup 存在。
+- `python install_gate.py --check` → `[PASS] 已安装版本 = v2.3.4 且全机唯一` / `GATE_EXIT:0`；唯一实例 `<生产目录>\xiaoju3.exe`，HKCU Run / 双快捷方式 / 卸载记录全指同一 root，运行中 `xiaoju3.exe` **0 个**，待测 setup 存在。
 - PowerShell 独立通道（不复用门禁的 PE 解析）：`FileVersion=2.3.4 ProductVersion=2.3.4`。
 - 三包齐全且与批 12 数据一致：正式 `136,133,430 B` / 测试 `184,607,931 B` / APK `4,847,690 B`。
 - 版本链三处实抓：`xiaoju3.py XIAOJU3_VERSION=2.3.4`、`mobile_app.js APP_VERSION='Mobile v2.3.4'`、`build.gradle versionCode 49 / versionName "2.3.4"`。
@@ -413,7 +413,7 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 ### 13.2 消歧义（本批唯一实质改动，纯文档）
 - **发现**：`交付中心/汇报资料/v2.3.3真机验收清单_20261105.md` 正文早在批 12 已刷成《v2.3.4 真机验收清单》，**文件名仍带 2.3.3**；更严重的是末尾「不合格怎么回滚」整段停留在 v2.3.2 时代（`xiaoju3-2.3.2-setup.exe` / `47 比 48 低` / `*.bak-20261105-v233` / `58e46dd`），老板照做会装错包。踩「版本号必须清晰对齐、严禁版本歧义」红线。
 - **改名**：→ `交付中心/汇报资料/v2.3.4真机验收清单_20261105.md`（交付中心不入库，`mv` 即可）。
-- **回滚段重写（按真实可用锚）**：PC 用 `xiaoju3-2.3.3-setup.exe` + `/DIR=F:\XUNandxiaoju3`（**不带引号**，否则 Inno 返回码 3）或备份 `F:\归档\收敛前备份_20261105_v234\xiaoju3.exe.v2.3.3`；手机 `xiaoju3-phone-v2.3.3.apk`（vc48 < 当前 49，须先卸载 v2.3.4）；代码 `git revert b0c57bb` / 回 `3505fc9` + 重建三包。**明确警示**：退回 v2.3.3 会把植物人 Bug 带回来，只作救急、不作「战败续测」；门禁默认期望读 `xiaoju3.py`（2.3.4），只回退运行层会**正确判 FAIL**，确需改用 `--check --expect 2.3.3` 并同步回退源码版本链。
+- **回滚段重写（按真实可用锚）**：PC 用 `xiaoju3-2.3.3-setup.exe` + `/DIR=<生产目录>`（**不带引号**，否则 Inno 返回码 3）或备份 `F:\归档\收敛前备份_20261105_v234\xiaoju3.exe.v2.3.3`；手机 `xiaoju3-phone-v2.3.3.apk`（vc48 < 当前 49，须先卸载 v2.3.4）；代码 `git revert b0c57bb` / 回 `3505fc9` + 重建三包。**明确警示**：退回 v2.3.3 会把植物人 Bug 带回来，只作救急、不作「战败续测」；门禁默认期望读 `xiaoju3.py`（2.3.4），只回退运行层会**正确判 FAIL**，确需改用 `--check --expect 2.3.3` 并同步回退源码版本链。
 - **第 0 条加交接复核回执**：门禁 PASS / PE 2.3.4 / 运行 0 进程 / Hindsight healthy / 远端 `b0c57bb` → 「现在可以开测」。
 - **引用勘误 5 处**（第一次 Grep 因 ripgrep 遵守 ignore 规则漏掉隐藏目录与 `_dev/`，改用全仓 `grep -rn --exclude-dir=.git` 补齐）：§9.4 本日志、`_dev/STATE.md`、`_dev/SYNC_DEEPSEEK.md`、`交付中心/汇报资料/v2.3.3发版收官战报_三包与挂账_20261105.md`、`.workbuddy/memory/2026-11-05.md`；历史叙述保留「原名 v2.3.3…」注记，不篡改当时事实。全仓 `v2.3.3真机验收清单` 裸路径**清零**。
 
@@ -449,7 +449,7 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 - 新增 `tests/test_sweep_hardening_20261105.py` **20 个离线锚**（门禁隔离区双向语义 / gradle errors / 三源 SHA 与注释 / 快照路径·venv 兜底·节流·接线·spec 收录）。
 - 全仓零排除终验：**3563 passed / 18 skipped / 183 subtests / 0 failed / EXIT=0**（295.34s，较 3543 基线恰 **+20**，数量吻合；3 warnings 为既有噪音）。
 - 改后门禁复核 `[PASS]`，生产 `xiaoju3.exe` **0 个**，Hindsight healthy；验收未动生产环境。
-- **重要边界：源码领先于已装包**。本批 `xiaoju3_dashboard.py` / `test_build_tools.py` / `xiaoju3.spec` / `mobile_app.js` 三源均未重打包（老板「先别重打包」令、本批未发版）；当前 `F:\XUNandxiaoju3\xiaoju3.exe` 仍是 v2.3.4 原包，功能未受影响，改动**下次发版才进 exe**。不进包的 `install_gate.py` / `build_apk.py` 即刻生效。
+- **重要边界：源码领先于已装包**。本批 `xiaoju3_dashboard.py` / `test_build_tools.py` / `xiaoju3.spec` / `mobile_app.js` 三源均未重打包（老板「先别重打包」令、本批未发版）；当前 `<生产目录>\xiaoju3.exe` 仍是 v2.3.4 原包，功能未受影响，改动**下次发版才进 exe**。不进包的 `install_gate.py` / `build_apk.py` 即刻生效。
 - 交付 `交付中心/汇报资料/v2.3.4后台自动化验收报告_20261105.md`（逐项结果 + 5 项人工清单 + 边界挂账）。
 - 仍待老板拍板：打包体积策略（py314 全量 130MB vs 精简 41MB）。本批已清：归档扫描 / gradle 解码噪音 / 前端历史注释 / 快照钩子接线。
 
@@ -536,7 +536,7 @@ Inno 日志 `Setup command line: ... /DIR=\"F:\XUNandxiaoju3\"` → 报「文件
 
 - **版本升位四件**：xiaoju3.py 2.3.5 / sync_front_version Mobile v2.3.5（三源）/ build.gradle vc50+2.3.5 / VERSIONS.md 表+变更记录。
 - **三包**：正式 setup.exe **41,130,964B**（py314 精简链生效：136MB→41MB，BOOT 挂账的体积策略随批落地）；测试 zip 50,541,373B（exe SHA 与正式版逐字节同）；APK 4,848,248B·vc50·三道闸 PASS（入口 SHA/解包特征码/headless 渲染截图）。**PYZ 八域包实抓全在**（发版前终检）。
-- **门禁与收敛**：install_gate --check 首查 [FAIL]（已装 2.3.4 违反互斥）→ /SILENT /DIR=F:/XUNandxiaoju3 覆盖安装（退出码 0）→ 复查 **[PASS] 已安装=v2.3.5 且全机唯一**（卸载记录 2.3.5/活动指向唯一/生产进程 0/隔离区 3 副本豁免）。真机测试前置铁律完整走完：打包归位→门禁→收敛→才请测。
+- **门禁与收敛**：install_gate --check 首查 [FAIL]（已装 2.3.4 违反互斥）→ /SILENT /DIR=F:/<用户>andxiaoju3 覆盖安装（退出码 0）→ 复查 **[PASS] 已安装=v2.3.5 且全机唯一**（卸载记录 2.3.5/活动指向唯一/生产进程 0/隔离区 3 副本豁免）。真机测试前置铁律完整走完：打包归位→门禁→收敛→才请测。
 - **验收清单**：交付中心/汇报资料/v2.3.5真机验收清单_20261105.md（重点：①圆角目检 ②web_search 工具调用证明积木化无损 ③文件工具抽查 ④移动端 vc50 ⑤托盘回归）。
 - 小坑：build_apk.py 无参会 GATE-FATAL 提示用法——正确形态 --build --version-code 50 --version-name 2.3.5。
 

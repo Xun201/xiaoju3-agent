@@ -79,17 +79,17 @@
   回滚后 `db_acquire_ms=0.7`、再测 20 问仍 20/20；单实例，无并存。
 
 **③ 手机端中继搬板（进行中）**
-- 实证约束：APK 把中继自签证书写进信任锚（`res/xml/network_security_config.xml` + `@raw/relay_cert`，
-  CN=198.18.6.73，2036 年到期），换服务器地址必须重打包。
+- 实证约束：APK 把中继自签证书写进信任锚（`res/xml/network_security_config.xml` + `@raw/<信任锚文件>`，
+  CN=<内网IP>，2036 年到期），换服务器地址必须重打包。
 - 板端已完成：镜像 `xj3-relay:1`（python:3.11-slim + aiohttp 3.14.5 + pynacl 1.6.2，与云端文件 md5 同源）；
-  新自签证书 `CN=xiaoju3-relay`（SAN=IP:198.18.31.0,IP:198.18.6.73）；容器 `xj3-relay` 以 8443 对局域网开放；
+  新自签证书 `CN=xiaoju3-relay`（SAN=IP:<内网IP>,IP:<内网IP>）；容器 `xj3-relay` 以 8443 对局域网开放；
   反向隧道常驻 `systemctl --user xj3-relay-tunnel`（Restart=always，board linger=yes），云端 `127.0.0.1:18543`
   实测能拿到板端 `/health`。
-- 手机端改动：`mobile_app.js` 增板端回退（`xj3_relay_lan_url`，缺省 `wss://198.18.31.0:8443`；仅当云端一次都没
+- 手机端改动：`mobile_app.js` 增板端回退（`xj3_relay_lan_url`，缺省 `wss://<内网IP>:8443`；仅当云端一次都没
   连上时试一次、成功沿用、失败回原降级路径，`opened` 标志区分"从没连上"与"连上后掉线"）；
-  `network_security_config.xml` 增 `@raw/relay_cert_lan`（旧证书保留，云端入口不受影响）。
+  `network_security_config.xml` 增 `@raw/<信任锚文件>_lan`（旧证书保留，云端入口不受影响）。
 - 出包：`xiaoju3-phone-v1.0.1.8.apk`（5,185,606B，SHA256 `641699d1…4ae4c0b9`），`[PASS] 三道闸全过`，
-  特征码 `xj3_relay_lan_url` 命中 1；包内实抓 `res/raw/relay_cert.pem` + `res/raw/relay_cert_lan.pem` 两张都在。
+  特征码 `xj3_relay_lan_url` 命中 1；包内实抓 `res/raw/<信任锚文件>` + `res/raw/<信任锚文件>` 两张都在。
 - 定向测试：`test_mobile_relay / netfix / m21_gate / m27_ui / paircode / caps_strip` = **95 passed / 4 skipped**。
 - 踩坑：把 `network_security_config.xml.bak-*` 备份放进了 `res/xml/`，gradle `mergeDebugResources` 直接报
   "file name must end with .xml" 构建失败；已移到 `_ops/apk_backups_20261119/`。
@@ -206,9 +206,9 @@ console.js `getStoredTheme` 保留 orange、`applyTheme` 支持 skin 层（data-
 4. tests/test_dashboard.py 容器 ID 双向锚：`ui-pref-theme` 由 console.js 运行时
    createElement 后赋 id，加入 dynamic_ids。
 5. tests/test_pet_menu_frontend.py 关于卡锚：断言从过时的 "Apache License 2.0"
-   改为现行「保留所有权利 + 设计与开发 XUN」。
+   改为现行「保留所有权利 + 设计与开发 <用户>」。
 6. tests/test_compute_pool.py：`XIAOJU3_BRAINSTORM_URL` 在真实 .env 里已指板端
-   （http://198.18.31.0:11434），旧锚不隔离 env → 假红；改为清空 env 测回退 +
+   （http://<内网IP>:11434），旧锚不隔离 env → 假红；改为清空 env 测回退 +
    新增 env 优先分支锚，两条都锁。
 7. bash 类 5 条（WSL 服务不可用导致 `bash -n` 必挂）由 workBoddy-包工头修：
    新增 `_bash_available()` 探测，探测失败才 skip，真语法错仍判红（两分支负向验证）。
@@ -253,29 +253,29 @@ brain.py.bak-20261119-hsbase、xiaoju3.py.bak-20261119-hsenv。
 【切换后立刻出的坑（已修）】电脑端连不上，日志刷屏：
 `ClientConnectorCertificateError ... CERTIFICATE_VERIFY_FAILED: self-signed certificate`。
 根因：脚本把 TLS 终结搬到了板端，但板端中继启动参数是
-`--cert /app/certs/relay_cert_lan.pem`——出示的是**另一张局域网自签证书**
+`--cert /app/certs/<信任锚文件>`——出示的是**另一张局域网自签证书**
 （CN=xiaoju3-relay，指纹 SHA256 `74:E7:7F:5E…`），而电脑端只信任云那张
-（CN=198.18.6.73，SHA256 `FD:1A:B7:69…`）。板端其实**本来就有**这张受信任的
-`relay_cert.pem`（与云端同一张，指纹一致、私钥配对，已用 modulus 实抓比对）。
+（CN=<内网IP>，SHA256 `<指纹已删除>:69…`）。板端其实**本来就有**这张受信任的
+`<信任锚文件>`（与云端同一张，指纹一致、私钥配对，已用 modulus 实抓比对）。
 
-【修法（可逆，已做）】板上 `cp -a` 备份 → 把 `relay_cert_lan.pem/key_lan.pem`
-换成受信任那张 `relay_cert.pem/relay_key.pem` 的内容（不动容器启动参数）→
+【修法（可逆，已做）】板上 `cp -a` 备份 → 把 `<信任锚文件>/key_lan.pem`
+换成受信任那张 `<信任锚文件>/relay_key.pem` 的内容（不动容器启动参数）→
 `docker restart xj3-relay`。电脑端下一轮重试即连上。
 
 【实抓验收】
-- 板端 `https://198.18.31.0:8443/health` → `{"ok":true,"service":"rs1-relay","accounts":1,"devices":1}`
-- 云端 `https://198.18.6.73:8443/health` → 同上（云只做透明转发，TLS 在板端终结）
+- 板端 `https://<内网IP>:8443/health` → `{"ok":true,"service":"rs1-relay","accounts":1,"devices":1}`
+- 云端 `https://<内网IP>:8443/health` → 同上（云只做透明转发，TLS 在板端终结）
 - 板端 `docker logs xj3-relay` → 每 5s `心跳PING -> PC/PC-XIAOJU`、`PONG rtt≈64ms`
-- 指纹争议澄清：workBoddy 报的 `BC:05:4B:C4…` 与秘书报的 `FD:1A:B7:69…`
+- 指纹争议澄清：workBoddy 报的 `BC:05:4B:C4…` 与秘书报的 `<指纹已删除>:69…`
   **是同一张证书**——他取 SHA1、我取 SHA256（两种指纹均已实抓打印）。
 
 【回滚点】
-- 板上证书：`/home/orangepi/xj3-relay/certs/relay_cert_lan.pem.bak-20261119orangerestore`
+- 板上证书：`/home/<用户>/xj3-relay/certs/<信任锚文件>.bak-20261119orangerestore`
   （及 `relay_key_lan.pem.bak-…`）→ 拷回 + `docker restart xj3-relay`。
 - 云端：`sudo sh /tmp/rollback_relay.sh` 退回旧中继。
 
 【未验证/局限】手机端 v1.0.1.8 真机未验（须老板手机在外网实测一条消息）；
-板端局域网直连 `https://198.18.31.0:8443` 现在浏览器会报证书不认（证书 SAN 只含
+板端局域网直连 `https://<内网IP>:8443` 现在浏览器会报证书不认（证书 SAN 只含
 公网 IP），属预期，仅影响诊断用 `curl -k`。
 
 【回滚锚】docs/dev_changelog_20261119.md.bak-20261119-switchboard。
@@ -284,7 +284,7 @@ brain.py.bak-20261119-hsbase、xiaoju3.py.bak-20261119-hsenv。
 - 卸载常驻本地模型：Ollama 正规通道 keep_alive=0（deepseek-r1:1.5b + qwen2.5:1.5b，可逆），动手前实抓确认 llama-server PID 25192/32736 父进程同源、路径 D:\\Programs\\Ollama，全机 dnplayer/Ld9Box 进程 0；卸后 /api/ps 空、llama-server 进程 0，可用内存 3615→4830MB。
 - 版本递增 2.5.3.29→2.5.3.30（第四位补丁规），备份 xiaoju3.py.bak-20261119-v2530。
 - build_exe.bat 构建（首跑 bash 转义吞命令假跑，pwsh 重跑成功）；产物 xiaoju3-2.5.3.30-setup.exe 179681596 字节，SHA256 C3B623621E2FC3736D292D92AE1ACD3E01285459933C15EDD91514DE0631FC33，已交付 交付中心/安装包/电脑/正式版/。
-- 验包闸 check_pyz_bs4 PASS（PYZ 模块 6787，bs4 在）；install_gate --check 装前 FAIL（预期，旧 2.5.3.29 在跑）→ 停旧三进程 → 静默安装 /DIR=F:\\XUNandxiaoju3（exit 0）→ 装后 [PASS] 已装=2.5.3.30 全机唯一。
+- 验包闸 check_pyz_bs4 PASS（PYZ 模块 6787，bs4 在）；install_gate --check 装前 FAIL（预期，旧 2.5.3.29 在跑）→ 停旧三进程 → 静默安装 /DIR=F:\\<用户>andxiaoju3（exit 0）→ 装后 [PASS] 已装=2.5.3.30 全机唯一。
 - 三进程拉起（21:42:10/14/17），实抓 /api/status version=2.5.3.30；/api/duty/today HTTP 200（今日 counts 全 0，summary「今天小橘：安静待命，没打扰你」）。
 - 未验证：面板前端 DOM/人眼效果归老板点「今日履职」验收；构建 job 退出码 1 但 [OK] build done 且产物完整实抓，疑为 bat 末段返回码，已用产物+双闸实抓覆盖判定。
 

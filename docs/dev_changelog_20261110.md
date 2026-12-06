@@ -151,7 +151,7 @@
   2.5.3.12 在包；③F5 前端特征 xj3_page_state_v1 在 dist console.js 且
   SHA 同源 6292722b2095。探针留档 .scratch/pyz_probe_v3.py。
 - **安装序**（老板授权重启生产）：备份旧 exe（102B5F7B127B9EEF）→ 全停
-  （0 残留）→ /VERYSILENT /DIR=F:/XUNandxiaoju3 rc=0 → install_gate
+  （0 残留）→ /VERYSILENT /DIR=F:/<用户>andxiaoju3 rc=0 → install_gate
   [PASS] 全机唯一 → HKCU Run 唯一指向 → 重启 3 进程（5:54:22-29 父链）
   → 5003 health ok → 门禁 PASS 复核。
 - **commit/push**：专利筛查通过（无方法/系统/流程级新点，记录
@@ -215,8 +215,8 @@
   全指向 F:/Orangepi_number3/_dev/relay/...），新机器装包后三件套必然失效=外接显卡。
 - **侦察事实**：①iss [Files] 只装三件（dist/.env.example/QUICKSTART），三件套零随包；
   ②desktop_launcher.py 零 tunnel 引用（启动链=xiaoju3_dashboard.py:4420 延迟 import
-  tunnel_client.start_background）；③生产 F:/XUNandxiaoju3/xiaoju3_data/relay 目录
-  不存在——「打包时从生产复制」前提不成立；④relay_cert.pem=纯公钥证书（BEGIN
+  tunnel_client.start_background）；③生产 F:/<用户>andxiaoju3/xiaoju3_data/relay 目录
+  不存在——「打包时从生产复制」前提不成立；④<信任锚文件>=纯公钥证书（BEGIN
   CERTIFICATE）随包无风险；identity 生成逻辑 relay_crypto.load_or_create_identity
   已存在且幂等（tunnel_client.py 首启自动调用）。
 - **🔴 触发任务书⑥停止条件**：secret.key=云中继 master_secret（64hex，配对
@@ -224,7 +224,7 @@
   设备 token 接管注册通道——按令立即停下，改走「cert 随包 + identity 首启自动
   生成 + secret 专用安全渠道待老板拍板」。
 - **落地改动**：
-  1. xiaoju3.iss：[Files] 加 relay_cert.pem → {app}\\xiaoju3_data\\relay 随包行 +
+  1. xiaoju3.iss：[Files] 加 <信任锚文件> → {app}\\xiaoju3_data\\relay 随包行 +
      头部铁律注释更新三件套去向（edit 工具剥 BOM 实锤后字节级补回，B3 锚防回归）；
   2. tunnel_client.py：新增 resolve_master_secret_path / resolve_cafile_path
      三级解析（显式配置=唯一事实源，缺失报错绝不静默换文件 > 随包 xiaoju3_data/
@@ -309,7 +309,8 @@
 
 - **拍板**：三文档重制版 v1 获老板全票通过（代码停工解除），M5 第一刀=退避白名单+三层预算（架构 3.4a/3.6/8.2①），audit-auth 编队领 t8 施工。
 - **①事件分类表（架构 3.4a 实现约束落地）**：ntfy_push.py 新增 EVENT_CLASSES 四类映射——care（闲聊/关怀/重复确认，✅可退避）/reminder（轻提醒，✅）/alert（熔断/失败/安全告警，❌永不退避）/receipt（老板交办回执，❌必达）；判定只读 class 不读内容；未登记事件=care（防「全标高优」退化）；body 新增 class 字段随体下发。t9 已追加的 hitl_confirm/hitl_timeout 按 M5-2 口径归 alert（不占预算）。
-- **②响应率自适应退避（waker.py）**：esponse_rate()（近 5 次推送回应率，meta wake_resp_log 滚动窗落账，账本损坏 fail-open=1.0）+ daptive_backoff_hours()（<20% ×2、<50% ×1.5、≥50% ×1）；既有 1d→2d→4d 指数链保留作 96h 封顶；should_wake 新增 db 可选参数，db=None 时旧语义逐字节一致（既有锚零回退）。
+- **②响应率自适应退避（waker.py）**：
+esponse_rate()（近 5 次推送回应率，meta wake_resp_log 滚动窗落账，账本损坏 fail-open=1.0）+ daptive_backoff_hours()（<20% ×2、<50% ×1.5、≥50% ×1）；既有 1d→2d→4d 指数链保留作 96h 封顶；should_wake 新增 db 可选参数，db=None 时旧语义逐字节一致（既有锚零回退）。
 - **③学习静默窗（waker.py）**：learned_quiet_window()——todos.created_at 本地小时直方图找连续低活跃区间，活跃首末各外扩 2h；样本 <3 天/库损坏/全天活跃=回落固定 23-8（绝不瞎学）；in_learned_quiet_hour 消费学习窗。
 - **④专注期禁推（proactive.py）**：user_busy 占位升级真判定——控制台 history_console.json 近 FOCUS_WINDOW_MIN=15 分钟活跃=禁推；文件缺失 fail-open=False。
 - **⑤三层预算+人话回执（ntfy_push.py）**：日预算 240（<250 ntfy.sh 免费限额留 10 缓冲）+小时预算 30+队列 32；alert/receipt 不占预算（必达红线）；care/reminder 耗尽→审计 

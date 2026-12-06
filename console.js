@@ -2857,7 +2857,7 @@ var qrcode = function() {
         summary.style.cssText = 'cursor:pointer;';
         const input = document.createElement('input');
         input.type = 'text';
-        input.placeholder = 'http://198.18.31.0:5003';
+        input.placeholder = 'http://192.168.1.100:5003';
         input.style.cssText = 'width:100%;box-sizing:border-box;margin-top:8px;'
             + 'padding:10px 14px;border:1px solid #d1d5db;border-radius:10px;'
             + 'font-size:14px;color:#1f2937;';
@@ -3541,7 +3541,7 @@ var qrcode = function() {
         // #351 一期（2026-10-25）：侧栏紧凑视图——非编辑模式跨组只显示
         // 未完成前 5 条（P0 置顶天然成立：组序即优先级序），超出收进
         // "还有 X 项"尾行，防把左栏撑爆；编辑模式全量（改档需看全）。
-        const pendingTotal = items.filter(t => t.status !== 'done').length;
+                    const pendingTotal = items.filter(t => t.status !== 'done' && t.status !== 'abandoned').length;
         // 灾难②修（2026-10-30 队长实锤'P1 展不开'）：紧凑配额跨组共享——
         // P0 吃光 5 条后，点开 P1 时 take=slice(0,0)=空=视觉无变化。
         // 修=collapsedGroups 非空（用户已点过任一分组）即退出紧凑视图，
@@ -3561,14 +3561,17 @@ var qrcode = function() {
             // 紧凑视图：本组只取未完成条目按剩余配额截取
             let groupRows = group;
             if (compact) {
-                const pendingRows = group.filter(t => t.status !== 'done');
+                const pendingRows = group.filter(t => t.status !== 'done' && t.status !== 'abandoned');
                 const take = pendingRows.slice(0, Math.max(0, compactQuota));
                 compactHidden += pendingRows.length - take.length;
                 compactQuota -= take.length;
                 groupRows = take;
             }
+            const abandonBtn = (todoEditing && t.status === 'pending')
+                ? `<button class="todo-abandon" data-id="${t.id}" title="放弃：标记不再做（不删数据，可撤销恢复）">放弃</button>`
+                : '';
             html += groupRows.map(t => {
-                const doneCls = t.status === 'done' ? ' done' : '';
+                const doneCls = (t.status === 'done' || t.status === 'abandoned') ? ' done' : '';
                 const checked = t.status === 'done' ? ' checked' : '';
                 // 尾巴 F 改（用户精确要求）：锁定时 pills 完全不渲染（隐藏而非灰显）
             // 尾巴 C 扩展（用户拍板）：优先级下拉选择器——编辑态原生 select
@@ -3612,6 +3615,9 @@ var qrcode = function() {
             const agedBadge = (t.effective_priority && t.effective_priority !== t.priority)
                 ? `<span class="todo-aged" title="时间老化：${t.priority} → ${t.effective_priority}">↑已升</span> `
                 : '';
+            const abandonedBadge = t.status === 'abandoned'
+                ? `<span class="todo-aged" title="放弃≠删除，可用「撤销上次改动」恢复">已放弃</span> `
+                : '';
             const todoTime = (t.created_at || '').slice(11, 16);   // HH:MM
             // 2026-11-29 老板真机令③：主行 title 悬停看全文 + ▸/▾ 展开切换；
             // 收起态维持单行省略，元信息（时间/优先级/删除）不换行不压缩
@@ -3619,13 +3625,13 @@ var qrcode = function() {
             const textArrow = textExpanded ? '▾' : '▸';
             return `<li class="todo-item${doneCls}" data-id="${t.id}">` +
                     `<input type="checkbox" class="todo-check"${checked} title="勾选=完成，取消=恢复">` +
-                    `${pinBtn}${agedBadge}<span class="todo-text${textExpanded ? ' todo-text-expanded' : ''}" title="${escapeHtml(t.content)}">${escapeHtml(t.content)}</span>` +
-                    (todoNextView && t.deps_total > 0
-                        ? `<span style="color:#9ca3af;font-size:11px;margin-left:4px;">${t.deps_blocked > 0 ? '等 ' + t.deps_blocked + ' 项' : (t.deps_done + '/' + t.deps_total)}</span>`
+                    `${pinBtn}${agedBadge}${abandonedBadge}<span class="todo-text${textExpanded ? ' todo-text-expanded' : ''}" title="${escapeHtml(t.content)}">${escapeHtml(t.content)}</span>` +
+                    (t.deps_total > 0
+                        ? `<span style="color:#9ca3af;font-size:11px;margin-left:4px;">${t.deps_blocked > 0 ? '等 ' + t.deps_blocked + ' 项' : (t.step_no ? ('第 ' + t.step_no + ' / ' + (t.steps_total || '?') + ' 步') : (t.deps_done + '/' + t.deps_total))}</span>`
                         : '') +
                     `<span class="todo-text-toggle" data-id="${t.id}" title="展开/收起全文">${textArrow}</span>` +
                     (todoTime ? `<span class="todo-time">${todoTime}</span>` : '') +
-                    `${prControl}${delBtn}</li>` + noteHtml;
+                    `${prControl}${abandonBtn}${delBtn}</li>` + noteHtml;
             }).join('');
         }
         // 紧凑视图尾行：被收起的未完成条目计数（点击 ⚙️ 进编辑模式查看全部）
@@ -3640,6 +3646,33 @@ var qrcode = function() {
         gearEl.addEventListener('click', function () {
             todoEditing = !todoEditing;
             loadTodos();   // 重渲染使 pill 锁定/解锁立即生效
+        });
+    }
+        // 批203：撤销上次改动（二次确认 → undo/last；放弃/完成/依赖等均可撤）
+        if (!document.getElementById('todos-undo-btn')) {
+            gearEl.insertAdjacentHTML('beforebegin',
+                '<button id="todos-undo-btn" title="撤销最近一批待办改动（放弃/完成/依赖等）" '
+                + 'style="display:inline-flex;align-items:center;margin-right:6px;padding:4px 8px;'
+                + 'border:none;background:transparent;color:#6b7280;cursor:pointer;font-size:12px;">↶ 撤销</button>');
+        }
+    const todosUndoBtn = document.getElementById('todos-undo-btn');
+    if (todosUndoBtn) {
+        todosUndoBtn.addEventListener('click', function () {
+            showConfirm('撤销上次待办改动',
+                '撤销最近一批待办改动（放弃/完成/依赖变更等），恢复到改动前。',
+                function () {
+                    fetch('/api/todos/undo/last', { method: 'POST' })
+                        .then(r => r.json())
+                        .then(j => {
+                            if (j && j.code === 200) {
+                                showToast('已撤销 ' + ((j.data && j.data.undone) || '') + ' 项改动');
+                            } else {
+                                showToast((j && j.error) || '没有可撤销的改动', true);
+                            }
+                            loadTodos();
+                        })
+                        .catch(() => showToast('撤销请求失败', true));
+                }, { confirmText: '撤销' });
         });
     }
 
@@ -3706,6 +3739,27 @@ var qrcode = function() {
                     body: JSON.stringify({ note: box.value })
                 }).then(() => loadTodos())
                   .catch(err => console.error('保存待办说明失败', err));
+            }
+            // 批203：放弃（与删除分开；abandon 可被「撤销上次改动」恢复）
+            const abandonBtn2 = ev.target.closest('button.todo-abandon');
+            if (abandonBtn2) {
+                const tid = parseInt(abandonBtn2.dataset.id, 10);
+                showConfirm('放弃这条待办',
+                    '放弃＝标记不再做（不删数据），可用「撤销上次改动」恢复。',
+                    function () {
+                        fetch(`/api/todos/${tid}/abandon`, { method: 'POST' })
+                            .then(r => r.json())
+                            .then(j => {
+                                if (j && j.code === 200) {
+                                    showToast('已放弃');
+                                } else {
+                                    showToast((j && j.error) || '放弃失败', true);
+                                }
+                                loadTodos();
+                            })
+                            .catch(() => showToast('放弃请求失败', true));
+                    }, { confirmText: '放弃' });
+                return;
             }
             // #238：删除单条待办（仅已完成项有入口；确认弹窗二次确认 → DELETE 硬删）
             const delBtn = ev.target.closest('button.todo-del');
@@ -7394,6 +7448,191 @@ _smartScroll();
         if (aboutRow) settingsListEl.appendChild(aboutRow);
         appendSettingsTip(errMsg);
     }
+    // ==================== 我的云中继服务器（批204：一键部署到用户自己的服务器） ====================
+    // 点「部署中继」→ 后台线程跑 relay_deploy（SSH）→ 前端轮询九步人话进度。
+    // 密码只用这一次：内存传给部署线程，不写配置、不落盘、不进日志。
+    function loadRelayCloudCard() {
+        if (!settingsPaneEl || document.getElementById('relay-cloud-card')) { return; }
+        const card = document.createElement('div');
+        card.id = 'relay-cloud-card';
+        card.style.cssText = 'background:var(--color-card,#fff);'
+            + 'border:1px solid var(--color-border,#e0e4ec);border-radius:12px;'
+            + 'padding:14px 16px;margin:10px 0;';
+        const title = document.createElement('div');
+        title.style.cssText = 'font-weight:700;font-size:14px;margin-bottom:4px;';
+        title.textContent = '我的云中继服务器（出门路线 · 自己买的服务器）';
+        const hint = document.createElement('div');
+        hint.style.cssText = 'font-size:12px;color:#9ca3af;margin-bottom:10px;line-height:1.6;';
+        hint.textContent = '填一台 Ubuntu 服务器（只支持 Ubuntu/Debian 系），点「部署中继」'
+            + '就自动装好连接站并开机自启。密码只用这一次，不保存。'
+            + '另外记得在云厂商控制台的「安全组/防火墙」放行服务端口。';
+        card.appendChild(title);
+        card.appendChild(hint);
+
+        function mkRow(labelText, inputEl) {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;';
+            const lab = document.createElement('span');
+            lab.style.cssText = 'flex:0 0 96px;font-size:13px;color:#374151;text-align:right;';
+            lab.textContent = labelText;
+            row.appendChild(lab);
+            row.appendChild(inputEl);
+            return row;
+        }
+        function mkInput(value, placeholder, type) {
+            const inp = document.createElement('input');
+            inp.type = type || 'text';
+            inp.value = value || '';
+            inp.placeholder = placeholder || '';
+            inp.style.cssText = 'flex:1;min-width:0;padding:6px 10px;font-size:13px;'
+                + 'border:1px solid var(--color-border,#e0e4ec);border-radius:8px;';
+            return inp;
+        }
+        const hostInp = mkInput('', 'IP 或域名，如 1.2.3.4');
+        const userInp = mkInput('ubuntu', 'SSH 用户名（默认 ubuntu）');
+        const sshPortInp = mkInput('22', 'SSH 端口');
+        const svcPortInp = mkInput('8443', '服务端口');
+        const pwdInp = mkInput('', '登录密码（与密钥二选一）', 'password');
+        const keyInp = mkInput('', '或密钥文件路径（可选）');
+        card.appendChild(mkRow('服务器地址', hostInp));
+        card.appendChild(mkRow('SSH 用户名', userInp));
+        card.appendChild(mkRow('SSH 端口', sshPortInp));
+        card.appendChild(mkRow('服务端口', svcPortInp));
+        card.appendChild(mkRow('登录密码', pwdInp));
+        card.appendChild(mkRow('密钥文件', keyInp));
+
+        const deployBtn = document.createElement('button');
+        deployBtn.type = 'button';
+        deployBtn.className = 'header-btn';
+        deployBtn.style.cssText = 'margin-top:6px;';
+        deployBtn.textContent = '部署中继';
+        card.appendChild(deployBtn);
+
+        const stepsBox = document.createElement('div');
+        stepsBox.style.cssText = 'display:none;margin-top:10px;font-size:13px;line-height:1.9;';
+        card.appendChild(stepsBox);
+        const pairBox = document.createElement('div');
+        pairBox.style.cssText = 'display:none;margin-top:10px;';
+        card.appendChild(pairBox);
+
+        let deployJobId = null;
+        function rcSetBusy(busy) {
+            deployBtn.disabled = busy;
+            deployBtn.style.opacity = busy ? '.6' : '1';
+            deployBtn.textContent = busy ? '部署中…' : '部署中继';
+        }
+        function rcRenderSteps(steps) {
+            stepsBox.style.display = 'block';
+            stepsBox.innerHTML = '';
+            steps.forEach(function (s) {
+                const row = document.createElement('div');
+                let mark = '·', color = '#9ca3af';
+                if (s.state === 'done') { mark = '✓'; color = '#16a34a'; }
+                else if (s.state === 'run') { mark = '…'; color = '#2563eb'; }
+                else if (s.state === 'fail') { mark = '✗'; color = '#dc2626'; }
+                row.style.color = color;
+                row.textContent = mark + ' ' + s.name + (s.detail ? (' — ' + s.detail) : '');
+                stepsBox.appendChild(row);
+            });
+        }
+        function rcPoll(jobId, host, port) {
+            fetch('/api/relay_cloud/deploy/status?job_id=' + encodeURIComponent(jobId))
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (!j || j.code !== 200) { throw new Error((j && j.error) || '查询失败'); }
+                    const d = j.data;
+                    rcRenderSteps(d.steps);
+                    if (!d.done) { setTimeout(function () { rcPoll(jobId, host, port); }, 1500); return; }
+                    rcSetBusy(false);
+                    if (d.ok) {
+                        const okLine = document.createElement('div');
+                        okLine.style.cssText = 'font-size:13px;color:#16a34a;margin-top:6px;';
+                        okLine.textContent = '已部署：' + d.address + '（已连通）';
+                        const pairBtn = document.createElement('button');
+                        pairBtn.type = 'button';
+                        pairBtn.className = 'header-btn';
+                        pairBtn.style.cssText = 'margin-top:6px;';
+                        pairBtn.textContent = '生成配对码';
+                        pairBtn.addEventListener('click', function () {
+                            pairBtn.disabled = true;
+                            fetch('/api/relay_cloud/pairing', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ host: host, server_port: port })
+                            }).then(function (r) { return r.json(); })
+                                .then(function (pj) {
+                                    pairBtn.disabled = false;
+                                    if (!pj || pj.code !== 200) {
+                                        throw new Error((pj && pj.error) || '生成失败');
+                                    }
+                                    pairBox.style.display = 'block';
+                                    pairBox.textContent = '';
+                                    const qr = document.createElement('div');
+                                    qr.style.cssText = 'margin:10px auto 0;width:280px;';
+                                    pairBox.appendChild(qr);
+                                    renderPairQr(JSON.stringify(pj.data), qr, 4);
+                                    const tip = document.createElement('div');
+                                    tip.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:6px;';
+                                    tip.textContent = '手机小橘「扫码连接」对准上面的码；'
+                                        + '第一次连点一次「信任」。电脑端把中继地址改成 '
+                                        + d.address + ' 并重连后即可互发。';
+                                    pairBox.appendChild(tip);
+                                })
+                                .catch(function (e2) {
+                                    pairBtn.disabled = false;
+                                    pairBox.style.display = 'block';
+                                    pairBox.textContent = '配对码生成失败：' + (e2 && e2.message ? e2.message : '');
+                                });
+                        });
+                        card.appendChild(pairBtn);
+                    } else {
+                        const errLine = document.createElement('div');
+                        errLine.style.cssText = 'font-size:13px;color:#dc2626;margin-top:6px;'
+                            + 'word-break:break-all;';
+                        errLine.textContent = d.error || '部署失败';
+                        stepsBox.appendChild(errLine);
+                    }
+                })
+                .catch(function (e) {
+                    rcSetBusy(false);
+                    stepsBox.style.display = 'block';
+                    stepsBox.textContent = '进度查询失败：' + (e && e.message ? e.message : '');
+                });
+        }
+        deployBtn.addEventListener('click', function () {
+            if (deployBtn.disabled) { return; }
+            const host = hostInp.value.trim();
+            const sshPort = parseInt(sshPortInp.value, 10) || 22;
+            const svcPort = parseInt(svcPortInp.value, 10) || 8443;
+            const pwd = pwdInp.value;
+            const keyPath = keyInp.value.trim();
+            if (!host) { stepsBox.style.display = 'block'; stepsBox.textContent = '先填服务器地址'; return; }
+            if (!pwd && !keyPath) { stepsBox.style.display = 'block'; stepsBox.textContent = '密码与密钥文件填一个'; return; }
+            rcSetBusy(true);
+            stepsBox.style.display = 'block';
+            stepsBox.textContent = '正在发起部署…';
+            pairBox.style.display = 'none';
+            fetch('/api/relay_cloud/deploy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ host: host, username: userInp.value.trim() || 'ubuntu',
+                                       password: pwd, key_path: keyPath,
+                                       server_port: svcPort, ssh_port: sshPort })
+            }).then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (!j || j.code !== 200) { throw new Error((j && j.error) || '发起失败'); }
+                    deployJobId = j.data.job_id;
+                    pwdInp.value = '';   // 用完即清（不落任何地方）
+                    rcPoll(deployJobId, host, svcPort);
+                })
+                .catch(function (e) {
+                    rcSetBusy(false);
+                    stepsBox.textContent = '发起失败：' + (e && e.message ? e.message : '');
+                });
+        });
+        settingsPaneEl.appendChild(card);
+    }
+
     function loadSettings() {
         if (!settingsListEl) return;
         const seq = ++settingsFetchSeq;   // 竞态守卫（与终端页同口径）：慢响应丢弃
@@ -7421,6 +7660,7 @@ _smartScroll();
                 settingsFallbackRebuild('设置读取失败: ' + err.message);
             });
         loadPersonaCard();   // 人格卡（#271 批 4）：独立容器，与 settings-list 成败互不牵连
+        loadRelayCloudCard();   // 批204：我的云中继服务器卡（独立自包含，同模式）
     }
 
     // ==================== 人格卡（#271 批 4，2026-10-15） ====================
@@ -9310,6 +9550,86 @@ _smartScroll();
         doneBtn.className = 'xj3-modal-btn xj3-modal-btn-secondary';
         doneBtn.style.cssText += 'margin-top:14px;';
         doneBtn.textContent = '完成';
+        // ── 卡片③：在家直连（批204：电脑自己当连接站——一键起中继+二维码，
+        //    用户零操作；机箱原则=进程内线程，不要求用户跑脚本） ──
+        const lanDivider = document.createElement('div');
+        lanDivider.style.cssText = 'height:1px;background:#e5e7eb;'
+            + 'margin:18px 0 4px;';
+        const lanLabel = makePairSectionLabel('在家直连（电脑自己当中继，不用云）');
+        const lanBtn = document.createElement('button');
+        lanBtn.type = 'button';
+        lanBtn.style.cssText = 'display:inline-flex;align-items:center;gap:6px;'
+            + 'margin-top:6px;border:1px solid #2563eb;background:#2563eb;'
+            + 'border-radius:8px;padding:6px 16px;font-size:13px;'
+            + 'color:#fff;cursor:pointer;';
+        lanBtn.textContent = '开始手机连接（电脑当中继）';
+        const lanStopBtn = document.createElement('button');
+        lanStopBtn.type = 'button';
+        lanStopBtn.style.cssText = 'display:none;margin-top:8px;'
+            + 'border:1px solid #e5e7eb;background:#f9fafb;border-radius:8px;'
+            + 'padding:4px 12px;font-size:12px;color:#374151;cursor:pointer;';
+        lanStopBtn.textContent = '停止在家直连（恢复云中继）';
+        const lanBox = document.createElement('div');
+        lanBox.style.cssText = 'display:none;margin:14px auto 0;width:320px;';
+        const lanDesc = document.createElement('div');
+        lanDesc.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:8px;'
+            + 'line-height:1.6;';
+        function lanSetBusy(busy) {
+            lanBtn.disabled = busy;
+            lanBtn.style.opacity = busy ? '.6' : '1';
+        }
+        lanBtn.addEventListener('click', function () {
+            if (lanBtn.disabled) { return; }
+            lanSetBusy(true);
+            lanBtn.textContent = '正在启动…';
+            lanDesc.textContent = '';
+            fetch('/api/lan_relay/start', { method: 'POST' })
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (!j || j.code !== 200 || !j.data) {
+                        throw new Error((j && j.error) || '端点返回异常');
+                    }
+                    const d = j.data;
+                    const payload = {
+                        v: d.v, type: d.type, url: d.url, account: d.account,
+                        device_id: d.device_id, token: d.token,
+                        ttl_token: d.ttl_token, ttl_exp: d.ttl_exp,
+                        identity_id: d.identity_id, identity_sig: d.identity_sig,
+                        identity_exp: d.identity_exp, fp: d.fp
+                    };
+                    lanBox.textContent = '';
+                    lanBox.style.display = 'block';
+                    renderPairQr(JSON.stringify(payload), lanBox, 4);
+                    lanDesc.textContent = '已开始等待手机连接（' + d.lan_ip
+                        + ':' + d.port + '）。手机打开小橘 → 扫上面的码 → '
+                        + '弹「信任这台中继？」点一次「信任」。'
+                        + (d.tunnel_redirected ? '' : '（电脑端桥接恢复稍慢，不影响手机连接）');
+                    lanBtn.style.display = 'none';
+                    lanStopBtn.style.display = 'inline-flex';
+                })
+                .catch(function (e) {
+                    lanBox.style.display = 'none';
+                    lanDesc.textContent = '启动失败：' + (e && e.message ? e.message : '网络错误')
+                        + '。若与防火墙放行有关，重装小橘时在弹出的管理员确认框点「是」即可自动放行。';
+                    lanBtn.textContent = '开始手机连接（电脑当中继）';
+                    lanSetBusy(false);
+                });
+        });
+        lanStopBtn.addEventListener('click', function () {
+            lanStopBtn.disabled = true;
+            fetch('/api/lan_relay/stop', { method: 'POST' })
+                .then(function (r) { return r.json(); })
+                .catch(function () { return null; })
+                .then(function () {
+                    lanStopBtn.disabled = false;
+                    lanStopBtn.style.display = 'none';
+                    lanBtn.style.display = 'inline-flex';
+                    lanBtn.textContent = '开始手机连接（电脑当中继）';
+                    lanBox.style.display = 'none';
+                    lanBox.textContent = '';
+                    lanDesc.textContent = '已停止，电脑端已恢复云中继。';
+                });
+        });
         // M2.4: 自动刷新定时器随弹窗关闭必须清（防后台继续打 /api/relay/pairing）
         let relayRefreshTimer = null;
         function closePairModal() {
@@ -9328,12 +9648,33 @@ _smartScroll();
         card.appendChild(relayCodeWrap);
         card.appendChild(relayBox);
         card.appendChild(relayDesc);
+        card.appendChild(lanDivider);
+        card.appendChild(lanLabel);
+        card.appendChild(lanBtn);
+        card.appendChild(lanStopBtn);
+        card.appendChild(lanBox);
+        card.appendChild(lanDesc);
         card.appendChild(doneBtn);
         overlay.appendChild(card);
         overlay.addEventListener('click', function (e) {
             if (e.target === overlay) closePairModal();
         });
         document.body.appendChild(overlay);
+        // 卡片③回填：已在跑的在家直连（重开弹窗时恢复停止钮；二维码载荷随
+        // 会话签发，重开须「停止→开始」重新出码——如实提示，不假装还在）
+        fetch('/api/lan_relay/status').then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (j && j.code === 200 && j.data && j.data.running) {
+                    lanBtn.style.display = 'none';
+                    lanStopBtn.style.display = 'inline-flex';
+                    lanBox.style.display = 'block';
+                    lanBox.textContent = '中继运行中（' + (j.data.lan_ip || '')
+                        + ':' + (j.data.port || '') + '）——本弹窗不重复出码，'
+                        + '需重新扫码请点下方「停止」再「开始」。';
+                    lanDesc.textContent = '手机端已配过的连接不受影响，仍然可用。';
+                }
+            })
+            .catch(function () { /* 状态读取失败不打扰（首次启动本就没有） */ });
 
         // ① 局域网直连码：/api/pairing/info → xiaoju3://connect?ips=..&port=..
         fetch('/api/pairing/info')

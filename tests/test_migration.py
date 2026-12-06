@@ -697,10 +697,10 @@ class PeerWatchWiringTests(unittest.TestCase):
     def test_peer_url_alone_enables_watch(self):
         """PEER_DEVICE_URL 单独配置即启用（无需 XIAOJU3_WATCH）。"""
         with mock.patch.dict(os.environ,
-                             {"PEER_DEVICE_URL": "http://198.18.1.0:5003",
+                             {"PEER_DEVICE_URL": "http://192.0.2.10:5003",
                               "XIAOJU3_PEERS": "", "XIAOJU3_WATCH": ""},
                              clear=False):
-            self.assertEqual(self.main._peer_urls(), ["http://198.18.1.0:5003"])
+            self.assertEqual(self.main._peer_urls(), ["http://192.0.2.10:5003"])
 
     def test_peer_urls_union_dedup(self):
         """双入口并集去重保序：PEER_DEVICE_URL + XIAOJU3_PEERS（WATCH=1）。"""
@@ -743,7 +743,7 @@ class PeerWatchWiringTests(unittest.TestCase):
         """配置 PEER_DEVICE_URL → PeerWatch(对端+离线回调) 守护线程启动。"""
         import contextlib
         import io
-        env = {"PEER_DEVICE_URL": "http://198.18.1.0:5003",
+        env = {"PEER_DEVICE_URL": "http://192.0.2.10:5003",
                "XIAOJU3_PEERS": "", "XIAOJU3_WATCH": ""}
         with mock.patch.dict(os.environ, env, clear=False), \
                 mock.patch.object(self.main, "start_heartbeat"), \
@@ -754,7 +754,7 @@ class PeerWatchWiringTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as buf:
             self.main.start_background_services()
         mwatch.assert_called_once_with(
-            peers=["http://198.18.1.0:5003"],
+            peers=["http://192.0.2.10:5003"],
             on_peer_down=self.main._on_peer_down,
             on_peer_recover=self.main._on_peer_recover)   # #319 批 2-c 恢复重排
         kwargs = mthreading.Thread.call_args.kwargs
@@ -763,7 +763,7 @@ class PeerWatchWiringTests(unittest.TestCase):
         self.assertIs(kwargs["target"], mwatch.return_value.watch_loop)  # 绑定 watch_loop
         mthreading.Thread.return_value.start.assert_called_once()
         self.assertIn("[守望] 多设备互相守望已启动", buf.getvalue())
-        self.assertIn("http://198.18.1.0:5003", buf.getvalue())
+        self.assertIn("http://192.0.2.10:5003", buf.getvalue())
 
     def test_on_peer_down_log_format(self):
         """掉线日志口径：🚨 [守望] 对端 xxx 离线。"""
@@ -771,8 +771,8 @@ class PeerWatchWiringTests(unittest.TestCase):
         import io
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            self.main._on_peer_down("http://198.18.1.0:5003")
-        self.assertIn("🚨 [守望] 对端 http://198.18.1.0:5003 离线", buf.getvalue())
+            self.main._on_peer_down("http://192.0.2.10:5003")
+        self.assertIn("🚨 [守望] 对端 http://192.0.2.10:5003 离线", buf.getvalue())
 
     def test_wired_callback_fires_on_unreachable_peer(self):
         """端到端（mock 网络）：可达不触发回调；连续失联达阈值 → 接线回调打离线日志。"""
