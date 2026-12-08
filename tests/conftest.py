@@ -344,3 +344,20 @@ def _forbid_real_ollama_launch(request, monkeypatch):
 
     monkeypatch.setattr(_lml, "_start_ollama", _blocked)
     yield
+
+# ---------------------------------------------------------------------------
+# 10. 意识包签名私钥测试隔离（2026-12-08 哈希链批次配套）
+#     soul_pack._load_or_create_signing_key 缺省落 agent_state（生产数据目录）
+#     ——测试一跑导出就会在生产目录生成 soul_pack_signing.key。本夹具把签名
+#     私钥路径钉到各用例自己的 tmp_path，生产目录零碰。
+# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _soul_pack_signing_key_isolation(tmp_path, monkeypatch):
+    try:
+        import soul_pack as _sp
+    except Exception:
+        yield
+        return
+    monkeypatch.setattr(_sp, "_signing_key_path",
+                        lambda p=None: str(tmp_path / "soul_pack_signing.key"))
+    yield
