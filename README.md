@@ -3,8 +3,7 @@
 **住在家用设备里的私人 AI 管家**——一个带人格的桌面智能体：能聊天、记事、控制智能家居、接管安卓手机，所有数据留在你自己家里。
 
 ![license](https://img.shields.io/badge/license-Proprietary-red)
-![python](https://img.shields.io/badge/python-3.8%2B-blue)
-![tests](https://img.shields.io/badge/tests-passing-green)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-lightgrey)
 
 ---
@@ -143,6 +142,27 @@ python xiaoju3_launcher.py  # 统一启动器：首次启动按引导页填 API 
 
 > 「已实现·未接线」「规划中」两节里的能力不在此表——那些还没到可验阶段。
 
+## 已知问题
+
+> 实抓口径维护，修掉就删行。这些都是自己如实记录的，不是猜测。
+
+| 现象 | 状态 |
+|---|---|
+| LV3 的「动态密码」当前是静态认证码的过渡实现 | 待升级为真动态验证 |
+| 5003 网页控制台暂无登录鉴权（仅本地使用场景） | 鉴权在「规划中」安全项里 |
+| 智能家居实控目前只在一台空调（红外面板）上验证过，其它品牌未验证 | 逐台验证中，欢迎反馈 |
+| 记忆整理默认手动触发，自动整理未开启 | 等真实使用验证后再开 |
+| README 能力总览口径截至 2026-12-03，其后两批改动（中继持久化、签名哈希链）尚未回填本页 | 以 docs/devlog/ 与提交历史为准 |
+
+## 提反馈（欢迎 issue，不接受代码修改）
+
+- **问题 / 想法都欢迎开 issue**：[问题反馈](https://github.com/Xun201/xiaoju3-agent/issues/new?template=问题反馈.yml)
+  · [功能建议](https://github.com/Xun201/xiaoju3-agent/issues/new?template=功能建议.yml)
+- 提交前请先看 [QUICKSTART.md](./QUICKSTART.md) 与 [docs/manual/更新日志.md](./docs/manual/更新日志.md)；
+  搜索过现有 issue（含已关闭）再提，能快很多。
+- 本仓库为专有许可：**不接受 Pull Request**（会被关闭）；
+  含明显 AI 生成特征文本的报告可能被忽略或直接关闭。
+
 ## 备份机制
 
 每次完成一个开发版本，AI 助手会在收尾前自动执行 `bash backup.sh "<功能简述>"` 做一次版本备份；也可随时手动调用：
@@ -197,7 +217,7 @@ NapCat 是常驻服务：小橘3号退出后它继续在后台运行，下次启
 | 存储 | 16GB TF 卡（含系统） |
 | 依赖 | playwright 1.48.0、Flask 3.0.3、requests 2.32.3、psutil 7.2.2（见 `requirements-py38.txt`，不含 flask-cors） |
 
-- 可选扩展（需自备硬件，开发者自用配置）：香橙派安装步骤与注意事项详见 **[docs/DEPLOY_ARM64.md](./docs/DEPLOY_ARM64.md)**。
+- 可选扩展（需自备硬件，开发者自用配置）：香橙派安装步骤与注意事项详见 **[docs/manual/DEPLOY_ARM64.md](./docs/manual/DEPLOY_ARM64.md)**。
 
 ### 硬件自适应配置（DEVICE_TIER）
 

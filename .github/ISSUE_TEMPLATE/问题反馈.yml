@@ -1,0 +1,34 @@
+name: 问题反馈（中文）
+description: 装不上、连不上、报错、行为不对
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: selfcheck
+    attributes:
+      label: 提交前请先勾选；未按说明提交的报告可能被直接关闭
+      options:
+        - label: 我用的是最新 Release（或最近主干代码），并重启过一次再试
+        - label: 我搜索过现有 issue（含已关闭的），没有找到同样的问题
+        - label: 我的标题写清了现象，不是「报错了」「用不了」这类泛称
+        - label: 我了解本仓库为专有许可，不接受代码修改（Pull Request 会被关闭），问题请走 issue
+        - label: 我知晓包含明显 AI 生成特征文本的报告可能被忽略或直接关闭
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么？（你做了哪一步、预期是什么、实际看到了什么）
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: 版本与环境（版本号 / Windows 还是手机端 / Python 版本）
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图（logs/ 下最新文件的相关行即可，勿贴密钥）
+  - type: textarea
+    id: extra
+    attributes:
+      label: 还有别的吗？
