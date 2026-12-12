@@ -5,9 +5,9 @@
 「清空记忆」按钮（两次确认走 main_window._clear_memory）。零 WebView。"""
 import threading
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QMenu, QPushButton, QVBoxLayout, QWidget)
 
 import data_sources as ds
 
@@ -36,11 +36,21 @@ class MemoryDockWidget(QWidget):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
 
+        # 0.0.8（老板真机验收实锤）：删除入口常驻顶部（不滚动就可见）；
+        # 列表每行行尾带「删」小按钮；右键菜单兜底。三个入口同一条确认链路。
+        srow = QHBoxLayout()
         self.status = QLabel("读取中…")
         self.status.setWordWrap(True)
-        lay.addWidget(self.status)
+        srow.addWidget(self.status, 1)
+        self.del_btn = QPushButton("删除选中")
+        self.del_btn.clicked.connect(self._on_delete)
+        self.del_btn.setToolTip("先在列表里点选一条，再点这里；走高危确认卡，删前自动备份")
+        srow.addWidget(self.del_btn)
+        lay.addLayout(srow)
 
         self.listw = QListWidget()
+        self.listw.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.listw.customContextMenuRequested.connect(self._row_menu)
         lay.addWidget(self.listw, 1)
 
         brow = QHBoxLayout()
@@ -50,10 +60,6 @@ class MemoryDockWidget(QWidget):
         self.clear_btn = QPushButton("清空记忆")
         self.clear_btn.clicked.connect(self._on_clear)
         brow.addWidget(self.clear_btn)
-        self.del_btn = QPushButton("删除选中")
-        self.del_btn.clicked.connect(self._on_delete)
-        self.del_btn.setToolTip("先在列表里点选一条，再点这里；走高危确认卡，删前自动备份")
-        brow.addWidget(self.del_btn)
         lay.addLayout(brow)
 
         self.end_label = QLabel("")
@@ -119,9 +125,22 @@ class MemoryDockWidget(QWidget):
             return
         for it in self._items:
             meta = it["ts_str"] + (" · " + it["tags"] if it["tags"] else "")
-            lbl = QListWidgetItem("· %s\n   %s" % (it["text"][:80], meta))
-            lbl.setData(Qt.UserRole, it)   # 整条数据（含 id）挂在行上，删除时取用
-            self.listw.addItem(lbl)
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(8, 4, 4, 4)
+            lbl = QLabel("· %s\n   %s" % (it["text"][:80], meta))
+            lbl.setWordWrap(True)
+            rl.addWidget(lbl, 1)
+            btn = QPushButton("删")
+            btn.setFixedWidth(36)
+            btn.setToolTip("删除这条记忆（走高危确认卡，删前自动备份）")
+            btn.clicked.connect(lambda _checked=False, item=it: self._delete_row(item))
+            rl.addWidget(btn)
+            item = QListWidgetItem()
+            item.setData(Qt.UserRole, it)   # 整条数据（含 id）挂在行上，删除时取用
+            item.setSizeHint(QSize(0, 64))
+            self.listw.addItem(item)
+            self.listw.setItemWidget(item, row)
         tail = ("到头了，共 %d 条" % len(self._items)) if self._complete \
             else "已显示 %d 条——点「加载更多」继续翻" % len(self._items)
         self.end_label.show()
@@ -141,10 +160,26 @@ class MemoryDockWidget(QWidget):
         if it is None:
             self.status.setText("先在列表里点选一条记忆，再点「删除选中」。")
             return
+        self._delete_row(it)
+
+    def _delete_row(self, it):
+        """行尾「删」按钮 / 右键菜单 / 顶部按钮共用同一删除入口（同一确认链路）。"""
+        if it is None:
+            self.status.setText("这条记忆缺少定位信息，暂时无法删除——未执行。")
+            return
         if self._delete_cb:
             self._delete_cb(it)
         else:
             self.status.setText("删除功能未接线（内部错误）——未执行。")
+
+    def _row_menu(self, pos):
+        it = self.listw.itemAt(pos)
+        if it is None:
+            return
+        menu = QMenu(self)
+        act = menu.addAction("删除这条记忆")
+        act.triggered.connect(lambda: self._delete_row(it.data(Qt.UserRole)))
+        menu.exec(self.listw.viewport().mapToGlobal(pos))
 
     def _on_clear(self):
         if self._clear_cb:

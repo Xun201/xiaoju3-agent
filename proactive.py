@@ -24,6 +24,7 @@ _dev/plan_271c_phase0.md（拍板：存储=A 独立 proactive.db；tick=60s 随�
 import os
 import re
 import sqlite3
+import sys
 from datetime import datetime, timedelta
 
 # ---- 参数（全部集中此处，无散落魔法数）----
@@ -75,6 +76,9 @@ DB_ENV = "XIAOJU3_PROACTIVE_DB_PATH"
 STANDING_ORDERS_FILE = "standing_orders.md"
 SO_REQUIRED_SECTIONS = ("可以自己干", "必须先问", "什么时候不打扰", "什么算例外")
 SO_FALLBACK_HINT = "规则没读懂，先按最保守的来：凡事先问你"
+# 0.0.9 三档法条（v2）：`SO-编号 | 档位 | 动作 | 条件(可空)`
+_SO_RULE_RE = re.compile(
+    r"^(SO-[A-Za-z0-9]+)\s*\|\s*(允许|必问|禁止)\s*\|\s*([^|]+?)(?:\s*\|\s*(.*?))?\s*$")
 
 _SO_CACHE = {"mtime": None, "parsed": None, "valid": False}
 
@@ -90,15 +94,41 @@ def proactive_enabled():
     return str(os.environ.get(ENABLE_ENV, "0")).strip().lower() in ("1", "true", "on")
 
 
-def _standing_orders_path():
-    """standing_orders.md 路径（xiaoju3.AGENT_STATE_DIR 锚，frozen 铁律）。"""
+def _standing_orders_candidates():
+    """standing_orders.md 候选路径（按优先级排列）。
+    0.0.8 修复（老板真机验收）：frozen 交付包从安装目录启动时，相对路径
+    「agent_state/standing_orders.md」会解析到 exe 同目录而找不到文件——
+    现在按「AGENT_STATE_DIR → 包内(_MEIPASS) → exe 同目录 → exe 上一级 →
+    仓库根 → 当前目录」逐个探测。"""
+    paths = []
     try:
         from xiaoju3 import AGENT_STATE_DIR as state_dir
         if state_dir:
-            return os.path.join(state_dir, STANDING_ORDERS_FILE)
+            paths.append(os.path.join(state_dir, STANDING_ORDERS_FILE))
     except Exception:
         pass
-    return os.path.join("agent_state", STANDING_ORDERS_FILE)
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            paths.append(os.path.join(meipass, "agent_state", STANDING_ORDERS_FILE))
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        paths.append(os.path.join(exe_dir, "agent_state", STANDING_ORDERS_FILE))
+        paths.append(os.path.join(os.path.dirname(exe_dir), "agent_state",
+                                  STANDING_ORDERS_FILE))
+    paths.append(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "agent_state", STANDING_ORDERS_FILE))
+    paths.append(os.path.join("agent_state", STANDING_ORDERS_FILE))
+    return paths
+
+
+def _standing_orders_path():
+    """standing_orders.md 路径：候选按序取第一个真实存在的；
+    都不存在时回第一个候选（降级提示要写清找过哪里）。"""
+    cands = _standing_orders_candidates()
+    for p in cands:
+        if os.path.isfile(p):
+            return p
+    return cands[0]
 
 
 def load_standing_orders(force_reload=False):
@@ -136,13 +166,19 @@ def _parse_standing_orders():
     """解析四段结构（唯一解析口；任何异常都走保守回落）。
     批112 UI 6.5：每条目记录原文行号（lines 字段，"看原文"回传用）。"""
     out = {"valid": False, "sections": {}, "lines": {},
-           "reason": SO_FALLBACK_HINT}
+           "reason": SO_FALLBACK_HINT, "rules": [], "tiers": {},
+           "format": "v1"}
     try:
         p = _standing_orders_path()
         if not os.path.isfile(p):
+            out["reason"] = ("%s（找过：%s）"
+                             % (SO_FALLBACK_HINT, "；".join(_standing_orders_candidates())))
             return out   # 缺席=兜底默认值语义（架构 L100），保守回落
         with open(p, encoding="utf-8") as f:
             text = f.read()
+        if any(re.match(r"^SO-[A-Za-z0-9]+\s*\|", ln)
+               for ln in text.splitlines()):
+            return _parse_standing_orders_v2(text, out)   # 0.0.9 三档法条
         sections = {}
         item_lines = {}
         current = None
@@ -171,9 +207,95 @@ def _parse_standing_orders():
         out["sections"] = sections
         out["lines"] = item_lines
         out["reason"] = ""
+        out["tiers"] = {"允许": len(sections.get("可以自己干", [])),
+                        "必问": len(sections.get("必须先问", [])),
+                        "禁止": 0}
         return out
     except Exception:
         return out   # 解析异常=保守回落（fail-safe 红线）
+
+
+def _parse_standing_orders_v2(text, out):
+    """v2 三档法条解析（0.0.9）：每行 `SO-编号 | 档位 | 动作 | 条件(可空)`。
+    # 开头为注释；档位非法的行按保守处理记为「必问」；一条都没有=文件无效。
+    输出在 out 上补 rules/tiers/format，sections 保持空（老消费口不误读）。"""
+    rules = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = _SO_RULE_RE.match(s)
+        if not m:
+            continue
+        tier = m.group(2)
+        if tier not in ("允许", "必问", "禁止"):
+            tier = "必问"   # 未知档位按保守处理（元规 10 方向）
+        rules.append({"id": m.group(1), "tier": tier,
+                      "action": m.group(3).strip(),
+                      "condition": (m.group(4) or "").strip(),
+                      "line": lineno})
+    if not rules:
+        out["reason"] = SO_FALLBACK_HINT + "（v2 文件里没有可用法条）"
+        return out
+    tiers = {"允许": 0, "必问": 0, "禁止": 0}
+    for r in rules:
+        tiers[r["tier"]] += 1
+    out.update({"valid": True, "rules": rules, "tiers": tiers,
+                "format": "v2", "reason": "", "sections": {}, "lines": {}})
+    return out
+
+
+def standing_orders_match(item_text):
+    """动作 → 法条匹配（0.0.9）。返回 (rule_or_section, tier)；
+    没命中任何法条 → (None, None)＝元规 10「默认必问」。
+    v2 用法条档位；v1 用老四段映射（必须先问→必问、可以自己干→允许）。"""
+    so = load_standing_orders()
+    if not so["valid"]:
+        return None, None
+    item = str(item_text or "")
+    if so.get("format") == "v2":
+        for r in so["rules"]:
+            if _so_rule_hits(r["action"], item):
+                return r, r["tier"]
+        return None, None
+    if any(_so_rule_hits(rule, item)
+           for rule in so["sections"].get("必须先问", [])):
+        return {"section": "必须先问"}, "必问"
+    if any(_so_rule_hits(rule, item)
+           for rule in so["sections"].get("可以自己干", [])):
+        return {"section": "可以自己干"}, "允许"
+    return None, None
+
+
+def set_rule_tier(rule_id, new_tier):
+    """v2 法条改档位（0.0.9 三档开关）。禁止类锁死：把禁止改成别的档、
+    或把别的档改成禁止都拒绝（元规 9：禁止类须老板手动改文件）。
+    改完立即失效缓存（老板下一次判定即生效，不要求重启）。
+    返回 (ok, 人话消息)。"""
+    if new_tier not in ("允许", "必问", "禁止"):
+        return False, "未知档位：%s" % new_tier
+    p = _standing_orders_path()
+    if not os.path.isfile(p):
+        return False, "法条文件不存在：%s" % p
+    with open(p, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    hit = False
+    for i, ln in enumerate(lines):
+        m = _SO_RULE_RE.match(ln.strip())
+        if m and m.group(1) == rule_id:
+            cur = m.group(2)
+            if cur == "禁止" or new_tier == "禁止":
+                return False, "禁止类法条须老板手动改文件（元规 9），界面不改"
+            parts = [seg.strip() for seg in ln.split("|")]
+            parts[1] = new_tier
+            lines[i] = " | ".join(parts)
+            hit = True
+    if not hit:
+        return False, "没找到法条 %s" % rule_id
+    with open(p, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    _SO_CACHE.update({"mtime": None, "parsed": None, "valid": False})
+    return True, "%s → %s" % (rule_id, new_tier)
 
 
 def _so_rule_hits(rule, item):
@@ -192,25 +314,31 @@ def _so_rule_hits(rule, item):
 
 
 def standing_orders_allow(item_text):
-    """「可以自己干」段判定（批111）：条目文本命中段内任一动作关键词
-    即免审批。文件无效/段缺失 → False（保守回落，凡事先问）。
-    批112 矛盾兜底：同一工具同时命中「必须先问」时以先问优先——
-    allow 一票不抵 require_ask 一票（老板安全方向单一裁决）。"""
+    """允许档判定（批111 原语义保留）。v2：命中法条且档位=允许 → True；
+    命中必问/禁止或没命中 → False。v1：可以自己干段命中且不触必问 → True。"""
     if standing_orders_require_ask(item_text):
         return False
     so = load_standing_orders()
     if not so["valid"]:
         return False
+    if so.get("format") == "v2":
+        _, tier = standing_orders_match(item_text)
+        return tier == "允许"
     return any(_so_rule_hits(rule, item_text)
                for rule in so["sections"].get("可以自己干", []))
 
 
 def standing_orders_require_ask(item_text):
-    """「必须先问」段判定（HITL 门禁消费口，架构 L109 实现落点）：
-    命中任一动作关键词=需老板确认。文件无效 → True（保守回落：凡事先问）。"""
+    """「必须先问」判定（HITL 门禁消费口，架构 L109 实现落点）。
+    v2（0.0.9）：命中法条档位为必问/禁止 → True；没命中任何法条 → True
+    （元规 10：默认必问，不许自己判允许）。v1：必须先问段命中 → True；
+    文件无效 → True（保守回落：凡事先问）。"""
     so = load_standing_orders()
     if not so["valid"]:
         return True
+    if so.get("format") == "v2":
+        _, tier = standing_orders_match(item_text)
+        return tier is None or tier in ("必问", "禁止")
     return any(_so_rule_hits(rule, item_text)
                for rule in so["sections"].get("必须先问", []))
 
@@ -765,6 +893,53 @@ def notify_owner(text, kind="sense", dedupe_key=None, now=None):
         return {"sent": False, "why": f"exception:{type(e).__name__}"}
 
 
+# ---------------------------------------------------------------- 疲劳提醒（规则版，2026-12-10 老板拍板）
+
+FATIGUE_REMIND_AFTER_MIN = 180   # 连续活跃满 3 小时 → 提醒歇 10 分钟（老板拍板数值）
+FATIGUE_IDLE_RESET_MIN = 10      # 连续 10 分钟无键鼠活动 = 中断，计时重置
+_fatigue_state = {"active_since": None}   # 进程内存态：进程重启即重置（如实口径）
+
+
+def fatigue_watch_check(now=None):
+    """疲劳提醒·规则版（老板 2026-12-10 拍板：不猜累不累，只数时间）。
+
+    连续活跃（期间无 ≥FATIGUE_IDLE_RESET_MIN 分钟键鼠闲置）满
+    FATIGUE_REMIND_AFTER_MIN 分钟 → 经 notify_owner（care 桶＋10 分钟
+    dedupe）提醒歇 10 分钟，随后重置计时，绝不重复弹。深夜静默窗
+    （in_quiet_hours，老板 2026-11-19 令）内不发送但计时继续，窗结束
+    再发。由 proactive_tick 每轮调用；测试注入的假时钟（now 距墙钟
+    >5 分钟）直接跳过，不动状态不推送。"""
+    now = now or datetime.now()
+    try:
+        if abs((now - datetime.now()).total_seconds()) > 300:
+            return {"skip": "synthetic_clock"}   # 假时钟保护（防测试真推送）
+    except Exception:
+        return None
+    idle_s = _get_idle_seconds_real()
+    if idle_s is None:
+        return {"skip": "no_idle_source"}   # 取不到键鼠闲置：本轮不判
+    if idle_s >= FATIGUE_IDLE_RESET_MIN * 60:
+        # 中断：已休息够 10 分钟，清掉计时（下次活跃时重新数，不弹不发）
+        if _fatigue_state["active_since"] is not None:
+            _fatigue_state["active_since"] = None
+        return {"reset": True}
+    if _fatigue_state["active_since"] is None:
+        _fatigue_state["active_since"] = now   # 首轮基线：从「现在活跃」起算
+        return {"baseline": True}
+    continuous_min = (now - _fatigue_state["active_since"]).total_seconds() / 60.0
+    if continuous_min < FATIGUE_REMIND_AFTER_MIN:
+        return {"continuous_min": round(continuous_min, 1)}
+    if in_quiet_hours(now):
+        return {"suppress": "quiet_hours",
+                "continuous_min": round(continuous_min, 1)}
+    _append_log("fatigue_remind", "fire",
+                "continuous=%dmin" % int(continuous_min), now)
+    r = notify_owner("连续用电脑仨小时了，起来倒杯水走两步，歇十分钟再回来。",
+                     kind="sense", dedupe_key="fatigue_break", now=now)
+    _fatigue_state["active_since"] = now   # 触发后重置计时：绝不重复弹
+    return {"reminded": bool(r.get("sent")), "why": r.get("why")}
+
+
 def add_sense_note(note, now=None):
     """记一条「小橘察觉」结论（展示层③）：只收结论文案，绝收进程名/
     窗口标题——带进程名的调用在源头拦截。超限裁最旧。"""
@@ -785,7 +960,11 @@ def add_sense_note(note, now=None):
     _append_log("sense_note", "note", text[:120], now)
     # 哇塞第一枪（2026-11-28 老板批复）：察觉文案不再只躺内存/日志——经唯一
     # 出口 notify_owner 推主人（每日上限与去重都在出口内做，此处不许绕过）。
-    notify_owner(text[:120], kind="sense")
+    # 2026-12-10 接线（老板拍板「接」）：改走例外升级②攒批——30 分钟内同类
+    # 合并成一条、深夜静默窗内只攒不发；攒批发送时仍经 notify_owner
+    # （kind=sense 语义、care 桶、去重全保留在出口处，没有绕过）。
+    from agent_state import escalation_tiers as _et
+    _et.submit({"kind": "sense_note", "text": text[:120]}, now=now)
 
 
 def get_sense_notes(limit=10):
@@ -1010,6 +1189,15 @@ def proactive_tick(now=None):
     now = now or datetime.now()
     if not proactive_enabled():
         return None   # 开关关：早退，不建库不写日志（§6 生命线）
+    try:
+        fatigue_watch_check(now)   # 疲劳提醒规则版（2026-12-10 拍板）：任何异常不拖累主链
+    except Exception:
+        pass
+    try:
+        from agent_state import escalation_tiers as _et
+        _et.flush(now)   # 例外升级②攒批出口（2026-12-10 拍板）：到点合并一条摘要，失败不拖累主链
+    except Exception:
+        pass
     st = _load_state(now)
     tension = _decay(st["tension"], st["last_fire_at"], now)
     events_list = _collect_events(now)

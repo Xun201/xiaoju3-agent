@@ -42,7 +42,7 @@ try:
     CACHE_PATH = os.path.join(_USER_DATA_DIR, "ui_cache.json")
 except Exception:
     pass   # 用户目录不可写时回退程序目录（极端环境保命，正常路径走不到）
-APP_VERSION = "0.0.7 · Qt 原生"   # 2026-12-11 老板定版本口径：Qt 电脑原生版全新产物，从 0.0.1 起（界面不再出现 2.5.x）；0.0.7 = 自主边界入口（复用 proactive 唯一解析口）＋高危卡三态样式
+APP_VERSION = "0.0.9 · Qt 原生"   # 2026-12-12：0.0.9 = 三档法条界面（SO-编号/档位/动作/条件）＋内置默认规则包标注＋改档审计；版本号与包内功能真实对应
 
 # 色值逐字抄 index.html CSS 变量（基线文档：界面一致性基线_20261210.md）
 # 另含 hint / danger 两键（StatePane 空态/出错态用，随主题切换——workBoddy
@@ -240,6 +240,7 @@ class MainWindow(QMainWindow):
         零新依赖、不经任何服务；xiaoju3.py 为导入零副作用设计）。"""
         import os as _os
         import sys as _sys
+        import so_defaults as _sd
         from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout
         if not getattr(_sys, "frozen", False):
             # 开发态：proactive.py/xiaoju3.py 在仓库根，补进 sys.path（幂等）
@@ -290,6 +291,35 @@ class MainWindow(QMainWindow):
                     r.setWordWrap(True)
                     r.setStyleSheet("color:#b3261e;")
                     lay.addWidget(r)
+            elif d.get("format") == "v2":
+                # 0.0.9 三档法条界面：可操作开关 + 统计 + 内置包诚实标注
+                ok = QLabel("以下为当前生效的自主边界法条（三档：允许 / 必问 / 禁止）。"
+                            "点「允许／必问」立即生效并写审计；禁止类锁死，"
+                            "须老板手动改文件（元规 9）。")
+                ok.setWordWrap(True)
+                lay.addWidget(ok)
+                tiers = d.get("tiers") or {}
+                self._so_stats_label = QLabel(
+                    "允许 %d 件 ｜ 必问 %d 件 ｜ 禁止 %d 件"
+                    % (tiers.get("允许", 0), tiers.get("必问", 0),
+                       tiers.get("禁止", 0)))
+                self._so_stats_label.setStyleSheet(
+                    "font-weight:700; font-size:15px;")
+                lay.addWidget(self._so_stats_label)
+                for r in d.get("rules") or []:
+                    lay.addWidget(self._so_rule_row(r))
+                bd = _sd.builtin_summary()
+                pack = QLabel("内置默认规则包：命令级 %d 档 %d 条已启用（%s）"
+                              % (bd["档数"], bd["条数"], bd["来源"]))
+                pack.setWordWrap(True)
+                pack.setStyleSheet("color:#6b7280; font-size:12px;")
+                lay.addWidget(pack)
+                meta = QLabel("元规则 9：老板当场口头令可放行「必问」，压不过禁止类；"
+                              "元规则 10：未列入法条的动作一律必问"
+                              "（无对应法条，按保守处理）。")
+                meta.setWordWrap(True)
+                meta.setStyleSheet("color:#6b7280; font-size:12px;")
+                lay.addWidget(meta)
             else:
                 ok = QLabel("以下为当前生效的自主边界（规则是老板写的整句）——超出"
                             "「必须先问」范围的小橘才自己动手。")
@@ -304,10 +334,11 @@ class MainWindow(QMainWindow):
                     row = QLabel("· " + it)
                     row.setWordWrap(True)
                     lay.addWidget(row)
-            if not sections:
+            if not sections and d.get("format") != "v2":
                 lay.addWidget(QLabel("暂无条目"))
-        foot = QLabel("来源：agent_state/standing_orders.md（唯一事实源，文件改完"
-                      "下一次判定立即生效，无需重启）｜程序版本 " + APP_VERSION)
+        foot = QLabel("来源：%s（唯一事实源，文件改完"
+                      "下一次判定立即生效，无需重启）｜程序版本 %s"
+                      % (proactive._standing_orders_path(), APP_VERSION))
         foot.setWordWrap(True)
         foot.setStyleSheet("color:#6b7280; font-size:12px;")
         lay.addWidget(foot)
@@ -317,6 +348,65 @@ class MainWindow(QMainWindow):
         bottom.addStretch(1)
         root.addLayout(bottom)
         dlg.exec()
+
+    def _so_rule_row(self, r):
+        """0.0.9：单条法条的三档开关行。禁止类整行置灰（元规 9）；
+        改档即时写文件＋审计＋刷新统计，不重开弹窗（防嵌套 exec）。"""
+        import hitl as _hitl
+        import proactive as _pro
+        from PySide6.QtWidgets import QButtonGroup, QPushButton
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(8, 2, 8, 2)
+        idl = QLabel(r["id"])
+        idl.setStyleSheet("color:#6b7280; font-family:Consolas,monospace;")
+        h.addWidget(idl)
+        act = QLabel(r["action"])
+        act.setWordWrap(True)
+        h.addWidget(act, 1)
+        group = QButtonGroup(row)
+        group.setExclusive(True)
+        locked = r["tier"] == "禁止"
+        btns = {}
+        for tier in ("允许", "必问", "禁止"):
+            b = QPushButton(tier)
+            b.setCheckable(True)
+            b.setFixedWidth(52)
+            group.addButton(b)
+            h.addWidget(b)
+            btns[tier] = b
+            if r["tier"] == tier:
+                b.setChecked(True)
+            if locked:
+                b.setEnabled(False)
+
+        def _apply_checked():
+            for t2, b2 in btns.items():
+                b2.setChecked(t2 == r["tier"])
+
+        def _on_tier(_checked=False, tier=None):
+            ok, msg = _pro.set_rule_tier(r["id"], tier)
+            audit = _hitl.get_audit()
+            audit.record("改法条档位", r["id"],
+                         "确认" if ok else "失败",
+                         "%s（%s）" % (tier, msg), source="本机界面")
+            if ok:
+                r["tier"] = tier
+                d = _pro.load_standing_orders(force_reload=True)
+                t = d.get("tiers") or {}
+                self._so_stats_label.setText(
+                    "允许 %d 件 ｜ 必问 %d 件 ｜ 禁止 %d 件"
+                    % (t.get("允许", 0), t.get("必问", 0), t.get("禁止", 0)))
+            else:
+                self.statusBar().showMessage("改档位没成功：%s" % msg, 6000)
+            _apply_checked()
+
+        if not locked:
+            btns["允许"].clicked.connect(lambda _c=False: _on_tier(True, "允许"))
+            btns["必问"].clicked.connect(lambda _c=False: _on_tier(True, "必问"))
+        else:
+            row.setToolTip("禁止类须老板手动改文件（元规 9）")
+        return row
 
     # ---------- 停靠面板 ----------
     def _build_docks(self, mode):
