@@ -2,10 +2,9 @@
 r"""P1-c 五块面板的本地数据源（全部本地直读，不走桌面 HTTP 服务——红线）。
 
 来源（2026-12-10 实抓核实）：
-  待办   生产待办库 todos.db（生产数据目录见 PROD_STATE_DIR，只读）
+  待办   F:\\XUNandxiaoju3\agent_state\todos.db（生产库，mode=ro 只读）
   状态   本机 ctypes 采集（CPU/内存/磁盘/电池——零依赖零外调）
-  今日履职 生产数据目录下 agent_events.jsonl 的当日事件聚合（目录见
-  PROD_STATE_DIR，可用环境变量 XJ3_PROD_STATE_DIR 覆盖）
+  今日履职 F:\XUNandxiaoju3\agent_state\agent_events.jsonl（当日事件聚合）
   算力池  compute_pool 模块直调（同进程 import，非 HTTP）
   记忆   127.0.0.1:9077 健康检查 + 记忆列表（独立服务；没开→可一键启动）
 
@@ -20,22 +19,17 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 
-# 数据目录：环境变量可覆盖（XJ3_PROD_STATE_DIR / XJ3_REPO_STATE_DIR）；
-# 默认值为跨机器通用位置（用户本地数据目录），换机部署无须改代码。
-def _local_data_root():
-    return os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-
-
-PROD_STATE_DIR = (os.environ.get("XJ3_PROD_STATE_DIR")
-                  or os.path.join(_local_data_root(), "小橘3号", "agent_state"))
-REPO_STATE_DIR = (os.environ.get("XJ3_REPO_STATE_DIR")
-                  or os.path.join(_local_data_root(), "小橘3号", "agent_state_repo"))
+PROD_STATE_DIR = r"F:\XUNandxiaoju3\agent_state"
+REPO_STATE_DIR = r"F:\Orangepi_number3\agent_state"
 TODOS_DB = os.path.join(PROD_STATE_DIR, "todos.db")
 EVENTS_JSONL = os.path.join(PROD_STATE_DIR, "agent_events.jsonl")
 HINDSIGHT_HEALTH = "http://127.0.0.1:9077/health"
 HINDSIGHT_LIST = ("http://127.0.0.1:9077/v1/default/banks/"
                   "xiaoju3-project/memories/list?limit=8")
-HINDSIGHT_START_BAT = os.environ.get("XJ3_HINDSIGHT_BAT")   # 未配置=None：调用处给人话提示，不猜路径
+HINDSIGHT_START_BAT = r"F:\Hindsight\start.bat"
+# 记忆面板用的 bank：默认生产 bank；测试用环境变量切到测试 bank（如
+# XJ3_QT_BANK=xiaoju3-qt-delete-test），生产 bank 数据零触碰。
+QT_BANK = os.environ.get("XJ3_QT_BANK") or "xiaoju3-project"
 CREATE_NO_WINDOW = 0x08000000
 
 
@@ -249,8 +243,7 @@ def _aggregate_events(path, today):
 
 def pool_source():
     """compute_pool 模块直调（同进程 import，非 HTTP）：节点 + 待派发。"""
-    repo = (os.environ.get("XJ3_REPO_ROOT")
-            or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    repo = r"F:\Orangepi_number3"
     if repo not in sys.path:
         sys.path.insert(0, repo)
     try:
@@ -334,8 +327,8 @@ def memory_page_source(limit=50, force_down_sim=False):
         return {"ok": False, "down": True,
                 "error": "记忆服务没开（9077 无响应）〔模拟〕",
                 "items": [], "complete": False}
-    url = ("http://127.0.0.1:9077/v1/default/banks/xiaoju3-project/memories/list"
-           "?limit=%d" % int(limit))
+    url = ("http://127.0.0.1:9077/v1/default/banks/%s/memories/list"
+           "?limit=%d" % (QT_BANK, int(limit)))
     try:
         with urllib.request.urlopen(url, timeout=8) as r:
             j = json.loads(r.read().decode("utf-8"))
@@ -349,7 +342,9 @@ def memory_page_source(limit=50, force_down_sim=False):
         if not text:
             continue
         tags = o.get("tags") or []
-        items.append({"text": text,
+        items.append({"id": str(o.get("id") or ""),
+                      "document_id": str(o.get("document_id") or ""),
+                      "text": text,
                       "ts_str": str(o.get("mentioned_at") or "")[:16].replace("T", " "),
                       "tags": "·".join(str(t) for t in tags) if tags else ""})
     complete = len(items) < int(limit)
@@ -357,10 +352,75 @@ def memory_page_source(limit=50, force_down_sim=False):
             "complete": complete, "limit": int(limit)}
 
 
+def delete_memory(memory_id, document_id=None, bank=None):
+    """删除单条记忆（0.0.5，按 9077 真实 API 语义，openapi.json 实抓）：
+    ① PATCH state=invalidated 软退役——官方语义「从召回/整理中排除」，
+       默认列表自动不再显示该条（用户视角＝已删除）。
+    ② 该条所在文档若已无其余有效记忆 → DELETE /documents/{document_id}
+       物理清除（实测响应确认会带走其下全部 unit）。
+    ③ list?document_id 复核：确认该 memory_id 已不在列表。
+    坑 #44 铁律：绝不碰 DELETE .../memories（那会清空整个 bank）。
+    单 unit 的 DELETE 返回 405（实测）——单条删除只能走上面的软退役+文档收尾。
+    测试钩子：XJ3_QT_DELETE_SIM=1 时只走模拟分支。"""
+    bank = bank or QT_BANK
+    if not memory_id:
+        return {"ok": False, "error": "memory_id 为空——未执行任何删除"}
+    if os.environ.get("XJ3_QT_DELETE_SIM") == "1":
+        return {"ok": True, "sim": True, "mode": "sim",
+                "bank": bank, "memory_id": memory_id}
+    base = "http://127.0.0.1:9077/v1/default/banks/%s" % bank
+
+    def call(method, path, body=None, timeout=15):
+        req = urllib.request.Request(base + path,
+            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            headers={"Content-Type": "application/json"}, method=method)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "ignore")
+
+    # ① 软退役
+    try:
+        st, body = call("PATCH", "/memories/%s" % memory_id,
+                        {"state": "invalidated",
+                         "reason": "用户在记忆面板删除（0.0.5）"})
+        if not (200 <= st < 300):
+            return {"ok": False, "mode": "invalidate_failed",
+                    "error": "软退役失败 HTTP %s：%s" % (st, body[:120]),
+                    "bank": bank, "memory_id": memory_id}
+    except Exception as e:
+        return {"ok": False, "mode": "invalidate_failed",
+                "error": "软退役请求失败（%s: %s）" % (type(e).__name__, e),
+                "bank": bank, "memory_id": memory_id}
+
+    # ② 文档收尾：该文档已无其余有效记忆 → 物理删除文档（连带本 unit）
+    mode = "soft"
+    if document_id:
+        try:
+            st, body = call("GET", "/memories/list?limit=50&document_id=%s"
+                            % document_id)
+            rest = json.loads(body).get("items") or []
+            if not rest:
+                st2, b2 = call("DELETE", "/documents/%s" % document_id)
+                if 200 <= st2 < 300:
+                    mode = "physical"
+        except Exception:
+            pass   # 收尾失败不阻塞：软退役已达用户效果，物理残留如实报
+
+    # ③ 复核：默认列表不再出现该 id
+    gone = None
+    try:
+        st, body = call("GET", "/memories/list?limit=200")
+        ids = [u.get("id") for u in json.loads(body).get("items") or []]
+        gone = memory_id not in ids
+    except Exception:
+        gone = None
+    return {"ok": True, "mode": mode, "gone": gone,
+            "bank": bank, "memory_id": memory_id}
+
+
 def start_memory_service():
-    r"""一键启动记忆服务（start.bat 自带 5 个环境变量；
+    r"""一键启动记忆服务（F:\Hindsight\start.bat 自带 5 个环境变量；
     无窗口启动，绝不弹黑窗）。返回是否已发起。"""
-    if not HINDSIGHT_START_BAT or not os.path.isfile(HINDSIGHT_START_BAT):
+    if not os.path.isfile(HINDSIGHT_START_BAT):
         return False
     import subprocess
     subprocess.Popen(["cmd", "/c", HINDSIGHT_START_BAT],
@@ -372,9 +432,7 @@ def start_memory_service():
 
 # ---------------------------------------------------------------- 清空记忆
 
-# 记忆数据目录：只认环境变量 XJ3_MEM_DATA_DIR（不猜机器路径）；
-# 未配置时 clear_memory_data 明确报「未配置」，绝不执行任何删除。
-MEM_DATA_DIR_PROD = os.environ.get("XJ3_MEM_DATA_DIR")
+MEM_DATA_DIR_PROD = r"C:\Users\Xun\.pg0\instances\hindsight\data"
 
 
 def _stop_9077_owners():
@@ -413,9 +471,6 @@ def clear_memory_data(data_dir=None):
     data_dir 可注入：测试指向 .scratch\\fake_pg_data，绝不着生产路径。
     删除优先走 hard_delete（回收站 shim 拦不到）；冻结包无 shim 时退 shutil。"""
     data_dir = data_dir or os.environ.get("XJ3_MEM_DATA_DIR") or MEM_DATA_DIR_PROD
-    if not data_dir:
-        return {"ok": False, "stop9077": None, "killed": [],
-                "error": "未配置记忆数据目录（环境变量 XJ3_MEM_DATA_DIR）——未执行任何删除"}
     # 生产守卫：只有真删生产路径才停 9077；测试注入的假目录零打扰（服务保持运行）
     if data_dir == MEM_DATA_DIR_PROD:
         stopped, killed = _stop_9077_owners()
@@ -424,8 +479,7 @@ def clear_memory_data(data_dir=None):
     detail = {"dir": data_dir, "stop9077": stopped, "killed": killed}
     if os.path.isdir(data_dir):
         try:
-            repo = (os.environ.get("XJ3_REPO_ROOT")
-                    or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            repo = r"F:\Orangepi_number3"
             if repo not in sys.path:
                 sys.path.insert(0, repo)
             try:

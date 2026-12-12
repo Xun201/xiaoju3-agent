@@ -5,9 +5,9 @@
 「清空记忆」按钮（两次确认走 main_window._clear_memory）。零 WebView。"""
 import threading
 
-from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QPushButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+                               QPushButton, QVBoxLayout, QWidget)
 
 import data_sources as ds
 
@@ -18,11 +18,13 @@ class MemoryDockWidget(QWidget):
     totalKnown = Signal(int)          # 9077 报告的总条数（清空确认弹窗用）
     pageReady = Signal(dict)          # 取数线程 → 主线程（渲染唯一入口，跨线程安全）
 
-    def __init__(self, sim=False, clear_cb=None, start_cb=None, parent=None):
+    def __init__(self, sim=False, clear_cb=None, start_cb=None, delete_cb=None,
+                 parent=None):
         super().__init__(parent)
         self._sim = sim
         self._clear_cb = clear_cb
         self._start_cb = start_cb
+        self._delete_cb = delete_cb
         self._limit = 50
         self._items = []
         self._complete = False
@@ -48,6 +50,10 @@ class MemoryDockWidget(QWidget):
         self.clear_btn = QPushButton("清空记忆")
         self.clear_btn.clicked.connect(self._on_clear)
         brow.addWidget(self.clear_btn)
+        self.del_btn = QPushButton("删除选中")
+        self.del_btn.clicked.connect(self._on_delete)
+        self.del_btn.setToolTip("先在列表里点选一条，再点这里；走高危确认卡，删前自动备份")
+        brow.addWidget(self.del_btn)
         lay.addLayout(brow)
 
         self.end_label = QLabel("")
@@ -113,7 +119,9 @@ class MemoryDockWidget(QWidget):
             return
         for it in self._items:
             meta = it["ts_str"] + (" · " + it["tags"] if it["tags"] else "")
-            self.listw.addItem("· %s\n   %s" % (it["text"][:80], meta))
+            lbl = QListWidgetItem("· %s\n   %s" % (it["text"][:80], meta))
+            lbl.setData(Qt.UserRole, it)   # 整条数据（含 id）挂在行上，删除时取用
+            self.listw.addItem(lbl)
         tail = ("到头了，共 %d 条" % len(self._items)) if self._complete \
             else "已显示 %d 条——点「加载更多」继续翻" % len(self._items)
         self.end_label.show()
@@ -122,6 +130,21 @@ class MemoryDockWidget(QWidget):
         self.more_btn.setEnabled(not self._complete)
         self.status.setText("服务健康｜已加载 %d 条%s"
                             % (len(self._items), "（到头了）" if self._complete else ""))
+
+    def _current_item(self):
+        """当前选中的记忆条数据（含 id）；没选中返回 None。"""
+        w = self.listw.currentItem()
+        return w.data(Qt.UserRole) if w is not None else None
+
+    def _on_delete(self):
+        it = self._current_item()
+        if it is None:
+            self.status.setText("先在列表里点选一条记忆，再点「删除选中」。")
+            return
+        if self._delete_cb:
+            self._delete_cb(it)
+        else:
+            self.status.setText("删除功能未接线（内部错误）——未执行。")
 
     def _on_clear(self):
         if self._clear_cb:

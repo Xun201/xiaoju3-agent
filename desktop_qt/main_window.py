@@ -19,7 +19,8 @@ import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import (QApplication, QDockWidget, QLabel, QListWidget, QMainWindow,
+from PySide6.QtWidgets import (QApplication, QDockWidget, QHBoxLayout, QLabel,
+                               QListWidget, QMainWindow,
                                QMessageBox, QScrollArea, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
@@ -41,7 +42,7 @@ try:
     CACHE_PATH = os.path.join(_USER_DATA_DIR, "ui_cache.json")
 except Exception:
     pass   # 用户目录不可写时回退程序目录（极端环境保命，正常路径走不到）
-APP_VERSION = "0.0.4 · Qt 原生"   # 2026-12-11 老板定版本口径：Qt 电脑原生版全新产物，从 0.0.1 起（界面不再出现 2.5.x）；0.0.4 = 聊天接记忆 L1 自动浮现
+APP_VERSION = "0.0.7 · Qt 原生"   # 2026-12-11 老板定版本口径：Qt 电脑原生版全新产物，从 0.0.1 起（界面不再出现 2.5.x）；0.0.7 = 自主边界入口（复用 proactive 唯一解析口）＋高危卡三态样式
 
 # 色值逐字抄 index.html CSS 变量（基线文档：界面一致性基线_20261210.md）
 # 另含 hint / danger 两键（StatePane 空态/出错态用，随主题切换——workBoddy
@@ -115,6 +116,19 @@ def theme_stylesheet(t):
     QToolBar {{ background: {t['card']}; border-bottom: 1px solid {t['border']}; }}
     QStatusBar {{ background: {t['bg_chat']}; color: {t['text_secondary']}; }}
     QScrollArea {{ background: {t['bg_chat']}; border: none; }}
+    QScrollBar:vertical {{ background: {t['bg_chat']}; width: 8px; margin: 2px 3px;
+                           border-radius: 4px; }}
+    QScrollBar::handle:vertical {{ background: {t['border']}; border-radius: 4px;
+                                   min-height: 32px; }}
+    QScrollBar::handle:vertical:hover {{ background: {t['primary']}; }}
+    QScrollBar::handle:vertical:pressed {{ background: {t['primary']}; }}
+    QScrollBar:horizontal {{ background: {t['bg_chat']}; height: 8px; margin: 3px 2px;
+                             border-radius: 4px; }}
+    QScrollBar::handle:horizontal {{ background: {t['border']}; border-radius: 4px;
+                                     min-width: 32px; }}
+    QScrollBar::handle:horizontal:hover {{ background: {t['primary']}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
     """
 
 
@@ -210,8 +224,99 @@ class MainWindow(QMainWindow):
         act_reset.triggered.connect(self._reset_default_layout)
         m_view.addAction(act_reset)
 
+        m_so = mb.addMenu("自主边界(&B)")
+        act_so = QAction("小橘能自己干什么（自主边界）", self)
+        act_so.triggered.connect(lambda: self._show_standing_orders())
+        m_so.addAction(act_so)
+
         m_help = mb.addMenu("帮助(&H)")
         m_help.addAction("关于（占位）")
+
+    # ---------- 自主边界（0.0.7：抄旧控制台 popover 口径，复用唯一解析口） ----------
+    def _show_standing_orders(self, force_reload=False):
+        """「小橘能自己干什么（自主边界）」弹窗，三态：
+        正常=分节条目；降级=红色警告+原因（保守模式运行）；出错=人话+重试钮。
+        数据直接 import proactive.load_standing_orders()（架构 3.3b 唯一解析口，
+        零新依赖、不经任何服务；xiaoju3.py 为导入零副作用设计）。"""
+        import os as _os
+        import sys as _sys
+        from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout
+        if not getattr(_sys, "frozen", False):
+            # 开发态：proactive.py/xiaoju3.py 在仓库根，补进 sys.path（幂等）
+            _repo = _os.path.dirname(_os.path.dirname(
+                _os.path.dirname(_os.path.abspath(__file__))))
+            if _repo not in _sys.path:
+                _sys.path.insert(0, _repo)
+        import proactive
+        from PySide6.QtWidgets import QDialog
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("小橘能自己干什么（自主边界）")
+        # 0.0.7 返工（老板令）：宽度硬上限 560、高度上限 720——长条目折行、
+        # 超高进滚动容器，弹窗任何情况下不超出屏幕；按钮固定在底部。
+        dlg.setFixedWidth(560)
+        dlg.setMaximumHeight(720)
+        root = QVBoxLayout(dlg)
+        body = QScrollArea()
+        body.setWidgetResizable(True)
+        body.setStyleSheet("QScrollArea { border:none; background:transparent; }")
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(12, 10, 16, 4)
+        body.setWidget(inner)
+        root.addWidget(body, 1)
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(12, 6, 12, 10)
+        d = None
+        err = ""
+        try:
+            d = proactive.load_standing_orders(force_reload=force_reload)
+        except Exception as e:
+            err = repr(e)
+        if err:
+            lay.addWidget(QLabel("出错（%s）——点「重试」再读一次。" % err))
+            btn_retry = QPushButton("重试")
+            btn_retry.clicked.connect(
+                lambda: (dlg.close(), self._show_standing_orders()))
+            bottom.addWidget(btn_retry)
+        else:
+            if not d.get("valid"):
+                warn = QLabel("自主边界文件未生效，已按保守模式运行（凡事先问）。")
+                warn.setWordWrap(True)
+                warn.setStyleSheet("color:#b3261e; font-weight:600;")
+                lay.addWidget(warn)
+                if d.get("reason"):
+                    r = QLabel("原因：" + d["reason"])
+                    r.setWordWrap(True)
+                    r.setStyleSheet("color:#b3261e;")
+                    lay.addWidget(r)
+            else:
+                ok = QLabel("以下为当前生效的自主边界（规则是老板写的整句）——超出"
+                            "「必须先问」范围的小橘才自己动手。")
+                ok.setWordWrap(True)
+                lay.addWidget(ok)
+            sections = d.get("sections") or {}
+            for name, items in sections.items():
+                h = QLabel(name)
+                h.setStyleSheet("font-weight:700; margin-top:8px;")
+                lay.addWidget(h)
+                for it in items:
+                    row = QLabel("· " + it)
+                    row.setWordWrap(True)
+                    lay.addWidget(row)
+            if not sections:
+                lay.addWidget(QLabel("暂无条目"))
+        foot = QLabel("来源：agent_state/standing_orders.md（唯一事实源，文件改完"
+                      "下一次判定立即生效，无需重启）｜程序版本 " + APP_VERSION)
+        foot.setWordWrap(True)
+        foot.setStyleSheet("color:#6b7280; font-size:12px;")
+        lay.addWidget(foot)
+        btn_close = QPushButton("关闭")
+        btn_close.clicked.connect(dlg.close)
+        bottom.addWidget(btn_close)
+        bottom.addStretch(1)
+        root.addLayout(bottom)
+        dlg.exec()
 
     # ---------- 停靠面板 ----------
     def _build_docks(self, mode):
@@ -262,7 +367,8 @@ class MainWindow(QMainWindow):
                 lay.setContentsMargins(2, 2, 2, 2)
                 self._mem_panel = MemoryDockWidget(sim=self._mem_sim,
                                                    clear_cb=self._clear_memory,
-                                                   start_cb=self._start_memory)
+                                                   start_cb=self._start_memory,
+                                                   delete_cb=self._delete_memory_item)
                 lay.addWidget(self._mem_panel)
                 inner_scroll = QScrollArea()
                 inner_scroll.setWidgetResizable(True)
@@ -341,6 +447,19 @@ class MainWindow(QMainWindow):
         elif mode == "error":
             self._chat_page.set_error_state("出错（演示）：示例错误——点「重试」再试一次")
         self.setCentralWidget(self._chat_page)
+
+        # 0.0.6 安全骨架：手机配对服务（只听 127.0.0.1，端口顺延找空闲）
+        # ＋Qt 版等级库（独立 level.db，与旧控制台鉴权门互不相通）。
+        # 失败不炸主窗：面板走「出错+重试」三态（设置组内自检）。
+        self._pairing = None
+        self._pairing_err = ""
+        try:
+            import pairing_server as _psrv
+            import level_store as _lsto
+            self._pairing = _psrv.start_pairing_server()
+            self._level_db = _lsto.get_store()
+        except Exception as _e:
+            self._pairing_err = repr(_e)
 
         self.show_elapsed_ms = (time.perf_counter() - self._t_ui0) * 1000.0
 
@@ -452,8 +571,7 @@ class MainWindow(QMainWindow):
             else:
                 QTimer.singleShot(6000, lambda: self.refresh_dock("memory"))
         else:
-            self._mem_panel_status("没找到记忆服务的启动脚本——请把它装好或在设置里指定位置"
-                                   "（环境变量 XJ3_HINDSIGHT_BAT）")
+            self._mem_panel_status("没找到 F:\\Hindsight\\start.bat——记忆服务启动脚本缺失")
 
     def _clear_memory(self, confirm_fn=None):
         """清空长期记忆：软熔断 → 统一 HITL 卡（第一问）→ 第二次确认 → 执行＋审计。
@@ -509,10 +627,14 @@ class MainWindow(QMainWindow):
                              "记忆永久消失、无法恢复；旧版小橘3号一并失去这些记忆"):
             audit_row("取消", "第一问 HITL 卡·未执行")
             say_status("已取消——长期记忆一条未动（HITL 卡选了「取消」）。")
+            hitl.show_result_card(self, "执行结果 · 清空记忆", False,
+                                  "已取消——长期记忆一条未动。")
             return "canceled_first"
         if confirm_fn(2, n) is not True:
             audit_row("取消", "第二问选「否」·未执行")
             say_status("已取消——长期记忆一条未动（第二次提醒选了「否」）。")
+            hitl.show_result_card(self, "执行结果 · 清空记忆", False,
+                                  "已取消——长期记忆一条未动。")
             return "canceled_second"
         say_status("正在清空长期记忆：先停记忆服务（9077，按 PID 核名），再删除数据目录…")
         holder = {"r": None}
@@ -529,14 +651,139 @@ class MainWindow(QMainWindow):
             r = holder["r"]
             if r.get("ok"):
                 audit_row("确认", "成功·已删除")
-                done_msg = ("长期记忆数据已删除（stop9077=%s）。此操作不可恢复；"
-                            "点「重试」将显示记忆服务未开。" % r.get("stop9077"))
+                done_msg = ("长期记忆数据已删除（记忆服务已一并停止）。"
+                            "此操作不可恢复；点「重试」将显示记忆服务未开。")
             else:
                 audit_row("确认", "失败·%r（记忆服务与数据保持原样）"
                           % (r.get("error") or r))
                 done_msg = "删除失败：%r（记忆服务与数据保持原样）" % (r.get("error") or r,)
             say_status(done_msg)
+            hitl.show_result_card(self, "执行结果 · 清空记忆",
+                                  bool(r.get("ok")),
+                                  done_msg if r.get("ok") else
+                                  "删除没成功——记忆服务与数据保持原样，可重试。")
         poll()
+
+    def _delete_memory_item(self, item, confirm_fn=None):
+        """删除单条记忆（老板 13:4x 规矩）：软熔断 → 高危卡（第一问）→ 第二次确认
+        → 先把该条备份进 tombstone（备份失败必须拦住，不许没备份就删）
+        → DELETE /memories/{id} 真删（坑 #44：只按 unit id，绝不用清库参数）
+        → 审计留痕 → 三态人话（警告前置，不许被后续状态语盖掉）。"""
+        import threading
+
+        import data_sources as ds
+        import hitl
+        from PySide6.QtCore import QTimer
+
+        mem_id = str((item or {}).get("id") or "")
+        text = str((item or {}).get("text") or "")
+        n_text = text[:60] + ("…" if len(text) > 60 else "")
+        status_out = (lambda t: self._mem_panel.set_status(t)
+                      if getattr(self, "_mem_panel", None) is not None
+                      else (lambda t2: self.panes["memory"].set_status(t2)))
+        audit = hitl.get_audit()
+        op = "删除记忆（单条）"
+        target = "memory_id=%s | text=%s" % (mem_id, text[:60])   # 审计库：技术字段
+        disp = text[:40] + ("…" if len(text) > 40 else "")         # 界面：人话（老板 12-11 令：不露 id/代号）
+        card_target = "记忆正文：%s\n记于：%s" % (disp, item.get("ts_str") or "时间未知")
+        audit_failed = {"flag": False}
+
+        def audit_row(decision, result):
+            if not audit.record(op, target, decision, result):
+                audit_failed["flag"] = True
+                return False
+            return True
+
+        def say_status(base):
+            if audit_failed["flag"]:
+                status_out("审计记录没写成（%s）——审计缺失本身就是风险。｜%s"
+                           % (audit.last_error, base))
+                audit_failed["flag"] = False
+            else:
+                status_out(base)
+
+        if not mem_id:
+            status_out("这条记忆缺少定位信息（旧数据形态），暂时无法安全删除——未执行。")
+            return "no_id"
+
+        if hitl.get_fuse().check(op):
+            if not hitl.ask_fuse_stop(self, op):
+                audit_row("取消", "熔断停问·未执行")
+                say_status("软熔断：短时间内多次「删除记忆」——已停下，未执行。")
+                return "canceled_fuse"
+            audit_row("确认", "熔断放行·用户确认继续")
+
+        # 第二问默认实现（删除单条专用文案）；confirm_fn 可注入（离屏取证用）
+        if confirm_fn is None:
+            def confirm_fn(step, _n):
+                return QMessageBox.question(
+                    self, "删除记忆 · 第二次提醒",
+                    "再确认一次：真的要删除这条记忆吗？\n\n「%s」\n\n删除前会先在本地"
+                    "留一份备份，需要时能找回原文。\n确定删除吗？" % n_text,
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No) == QMessageBox.Yes
+
+        # 0.0.7 返工定稿（2026-12-12）：确认卡用简单模式，第二问/备份/真删/
+        # 结果卡全部在卡 exec 返回之后顺序执行——零嵌套 exec（嵌套是上轮
+        # 第二轮交互冻结的根因）；成功/取消/失败全部出独立人话结果卡。
+        if not hitl.ask_hitl(self, op, card_target,
+                             "删除后这条记忆会从记忆里移除；本地会先留一份备份，需要时能找回原文",
+                             runner=None):
+            audit_row("取消", "第一问确认卡·未执行")
+            say_status("已取消——这条记忆没有动（确认卡上选了「取消」）。")
+            hitl.show_result_card(self, "执行结果 · 删除记忆", False,
+                                  "已取消——这条记忆没有动。")
+            return "canceled_first"
+
+        if confirm_fn(2, None) is not True:
+            audit_row("取消", "第二问选「否」·未执行")
+            say_status("第二次提醒选了「否」——记忆一条未动。")
+            hitl.show_result_card(self, "执行结果 · 删除记忆", False,
+                                  "第二次提醒选了「否」——记忆一条未动。")
+            return "canceled_second"
+
+        # 先备份（tombstone），写失败必须拦住——没备份的记忆不许删
+        tid = audit.tombstone(mem_id, text,
+                              mentioned_at=item.get("ts_str") or "",
+                              tags=item.get("tags") or "",
+                              document_id=item.get("document_id") or "")
+        if tid is None:
+            audit_failed["flag"] = True
+            say_status("本地备份暂时没写成——为保安全这次删除没有执行。")
+            hitl.show_result_card(self, "执行结果 · 删除记忆", False,
+                                  "本地备份暂时没写成——为保安全这次删除没有执行。")
+            return "backup_failed"
+
+        status_out("正在删除这条记忆：「%s」…（本地会留一份备份）" % disp[:20])
+        holder = {"r": None}
+
+        def work():
+            holder["r"] = ds.delete_memory(
+                mem_id, document_id=item.get("document_id") or None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            if holder["r"] is None:
+                QTimer.singleShot(200, poll)
+                return
+            r = holder["r"]
+            if r.get("ok"):
+                audit_row("确认", "成功·mode=%s（tombstone#%s）"
+                          % (r.get("mode"), tid))
+                say_status("已删除这条记忆：「%s…」。本地留了一份备份。" % disp[:20])
+                if getattr(self, "_mem_panel", None) is not None:
+                    QTimer.singleShot(800, self._mem_panel.refresh_first_page)
+                hitl.show_result_card(self, "执行结果 · 删除记忆", True,
+                                      "已删除这条记忆：「%s…」。本地留了一份备份。" % disp[:20])
+            else:
+                audit_row("确认", "失败（记忆还在，可重试）")
+                say_status("删除没成功——这条记忆还在，可重试。")
+                hitl.show_result_card(self, "执行结果 · 删除记忆", False,
+                                      "删除没成功——这条记忆还在，可重试。")
+
+        poll()
+        return "done"
 
     def _memory_confirm_dialogs(self, step, n):
         n_text = ("%d 条" % n) if n else "全部"

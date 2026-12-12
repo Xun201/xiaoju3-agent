@@ -14,8 +14,8 @@ from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 ICON_CANDIDATES = [
-    os.environ.get("XJ3_ICON_FILE") or r"assets\xiaoju3.ico",
-    os.environ.get("XJ3_ICON_FILE_ALT") or r"assets\icon.ico",
+    r"F:\Orangepi_number3\assets\xiaoju3.ico",
+    r"F:\AItool\安装包\电脑\icon.ico",
 ]
 BALLOON_TEXT = "小橘3号还在后台，点托盘图标可以叫回来"
 

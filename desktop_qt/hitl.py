@@ -19,10 +19,22 @@ import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
-                               QVBoxLayout)
+                               QScrollArea, QVBoxLayout, QWidget)
 
 FUSE_WINDOW_S = 600     # 软熔断窗口：10 分钟
 FUSE_THRESHOLD = 3      # 同类高危窗口内第 3 次尝试触发停问
+
+# 删单条记忆前先把该条全文备份进这张表（老板 13:4x 规矩：先备份再删）。
+# 备份写失败时调用方必须拦住删除——没备份的记忆不许删。
+TOMBSTONE_SCHEMA = ("CREATE TABLE IF NOT EXISTS memory_tombstones ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    "ts TEXT NOT NULL,"
+                    "memory_id TEXT NOT NULL,"
+                    "text TEXT NOT NULL,"
+                    "mentioned_at TEXT,"
+                    "tags TEXT,"
+                    "document_id TEXT,"
+                    "source TEXT NOT NULL)")
 
 
 def apply_offscreen(widget):
@@ -57,6 +69,7 @@ class AuditDb:
         try:
             self._conn = sqlite3.connect(self.path, timeout=3)
             self._conn.execute(self.SCHEMA)
+            self._conn.execute(TOMBSTONE_SCHEMA)
             self._conn.commit()
         except Exception as e:
             self._conn = None
@@ -77,6 +90,26 @@ class AuditDb:
         except Exception as e:
             self.last_error = repr(e)
             return False
+
+    def tombstone(self, memory_id, text, mentioned_at="", tags="",
+                  document_id="", source="本机"):
+        """删前备份该条记忆全部字段。返回 tombstone 行 id；
+        None=没写成（调用方必须拦住删除，不许没备份就删）。"""
+        if self._conn is None:
+            self.last_error = self.last_error or "audit db unavailable"
+            return None
+        try:
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            cur = self._conn.execute(
+                "INSERT INTO memory_tombstones (ts,memory_id,text,mentioned_at,"
+                "tags,document_id,source) VALUES (?,?,?,?,?,?,?)",
+                (ts, str(memory_id), str(text), str(mentioned_at or ""),
+                 str(tags or ""), str(document_id or ""), str(source)))
+            self._conn.commit()
+            return cur.lastrowid
+        except Exception as e:
+            self.last_error = repr(e)
+            return None
 
     def rows(self, limit=50):
         """按时间倒序取审计行（对账/回执贴原文用）。"""
@@ -137,24 +170,81 @@ class HitlDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
-        self.setMinimumWidth(440)
-        lay = QVBoxLayout(self)
+        # 0.0.7 返工（老板令）：宽度硬上限 520、高度上限 640——长文案折行、
+        # 超高进滚动容器，卡任何情况下不超出屏幕；按钮固定在底部。
+        self.setFixedWidth(520)
+        self.setMaximumHeight(640)
+        self.decision = None              # True=确认执行 False=取消（含第二问否）
+        self._runner = None               # 确认后由调用方注入的执行回调
+        root = QVBoxLayout(self)
+        body = QScrollArea()
+        body.setWidgetResizable(True)
+        body.setStyleSheet("QScrollArea { border:none; background:transparent; }")
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(12, 10, 12, 4)
         for label, value in (("危险等级：", level), ("将动到：", target),
                              ("后果：", consequence)):
             lbl = QLabel(label + value)
             lbl.setWordWrap(True)
             lay.addWidget(lbl)
+        self._status = QLabel("")
+        self._status.setWordWrap(True)
+        self._status.hide()
+        lay.addWidget(self._status)
+        body.setWidget(inner)
+        root.addWidget(body, 1)
         row = QHBoxLayout()
         self.btn_confirm = QPushButton(confirm_text)
         self.btn_cancel = QPushButton(cancel_text)
+        self.btn_close = QPushButton("关闭")
+        self.btn_close.hide()
         row.addWidget(self.btn_confirm)
         row.addWidget(self.btn_cancel)
-        lay.addLayout(row)
-        self.btn_confirm.clicked.connect(self.accept)
-        self.btn_cancel.clicked.connect(self.reject)
+        row.addWidget(self.btn_close)
+        root.addLayout(row)
+        self.btn_confirm.clicked.connect(self._on_confirm)
+        self.btn_cancel.clicked.connect(self._on_cancel)
+        self.btn_close.clicked.connect(self.accept)
         self.btn_cancel.setDefault(True)
         apply_offscreen(self)
         HitlDialog._active = self
+
+    def _on_confirm(self):
+        self.decision = True
+        if self._runner:
+            # 三态之「执行中→结果」：卡不关，等 runner 完成回调 _finish 出结果态
+            self.btn_confirm.setEnabled(False)
+            self.btn_cancel.setEnabled(False)
+            self._status.setText("已确认——执行中…")
+            self._status.setStyleSheet("color:#b45309; font-weight:600;")
+            self._status.show()
+            try:
+                self._runner(self._finish)
+            except Exception as e:
+                self._finish(False, "执行异常：%r" % (e,))
+        else:
+            self.accept()   # 简单模式（无 runner）：确认即关
+
+    def _on_cancel(self):
+        self.decision = False
+        if self._runner:
+            self._finish(False, "已取消——未执行任何改动")
+        else:
+            self.reject()
+
+    def _finish(self, ok, msg):
+        """三态收口：结果态上卡（成功绿/取消失败红），只留「关闭」。"""
+        color = "#16a34a" if ok else "#e0433f"
+        word = "执行成功" if ok else "已取消或失败"
+        self._status.setText("%s：%s" % (word, msg))
+        self._status.setStyleSheet("color:%s; font-weight:600;" % color)
+        self._status.show()
+        self.btn_confirm.hide()
+        self.btn_cancel.hide()
+        self.btn_close.show()
+        self.btn_close.setDefault(True)
+        self.btn_close.setFocus()
 
     def showEvent(self, ev):
         self.btn_cancel.setFocus()   # 默认焦点在取消：手滑回车/Esc 都不会执行
@@ -166,12 +256,19 @@ class HitlDialog(QDialog):
         super().closeEvent(ev)
 
 
-def ask_hitl(parent, op_type, target, consequence, level="高"):
-    """统一入口：弹卡等决策。True=确认执行；False=取消（含 Esc）。"""
+def ask_hitl(parent, op_type, target, consequence, level="高", runner=None):
+    """统一入口。
+    runner=None（简单模式）：确认即关，返回 True/False（行为同 0.0.5 之前）。
+    runner=回调（三态模式）：确认后卡保持打开进入「执行中」，runner(finish) 启动
+    实际动作，动作完成调 finish(ok, 人话消息) → 卡切结果态（成功绿/取消失败红），
+    用户点「关闭」才返回。返回值=是否点了确认执行。"""
     dlg = HitlDialog(parent, "危险操作确认 · %s" % op_type, level, target,
                      consequence)
     try:
-        return dlg.exec() == QDialog.Accepted
+        if runner is not None:
+            dlg._runner = runner
+        dlg.exec()
+        return dlg.decision is True
     finally:
         if HitlDialog._active is dlg:
             HitlDialog._active = None
@@ -186,3 +283,26 @@ def ask_fuse_stop(parent, op_type):
         "确认后本次放行，不再每步弹卡。",
         confirm_text="确定要一直这样（继续）", cancel_text="先不做了")
     return dlg.exec() == QDialog.Accepted
+
+
+def show_result_card(parent, title, ok, message):
+    """执行结果卡（三态之「成功/取消失败」）：成功绿、取消失败红。
+    独立模态卡，点「关闭」收口——不与确认卡嵌套（0.0.7 返工：同进程内
+    确认卡保持打开的嵌套 exec 有冻结风险，结果改为独立卡规避）。"""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setFixedWidth(520)
+    dlg.setMaximumHeight(400)
+    lay = QVBoxLayout(dlg)
+    head = QLabel("执行成功" if ok else "已取消或失败")
+    head.setStyleSheet("font-weight:700; font-size:15px; color:%s;"
+                       % ("#16a34a" if ok else "#e0433f"))
+    lay.addWidget(head)
+    msg = QLabel(message)
+    msg.setWordWrap(True)
+    lay.addWidget(msg)
+    btn = QPushButton("关闭")
+    btn.clicked.connect(dlg.close)
+    lay.addWidget(btn)
+    apply_offscreen(dlg)
+    dlg.exec()

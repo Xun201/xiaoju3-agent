@@ -2,8 +2,7 @@
 r"""ChatPage：对话页（阶段 2）——消息气泡 + 输入框 + 本地 Ollama 直连。
 
 红线：不经过 127.0.0.1:5003、不走云端 API；只连本机 11434（Ollama 自己的端口）。
-ensure_ollama / ollama_up 直接复用划词召唤（huayu_summon，路径见
-HUAYU_PATH，可用环境变量 XJ3_HUAYU_SUMMON 覆盖）里
+ensure_ollama / ollama_up 直接复用 F:\AItool\工具\划词召唤\huayu_summon.pyw 里
 已跑通的实现（无黑窗 CREATE_NO_WINDOW 自拉起 + 轮询 30 秒），不重写。
 
 气泡色值抄 index.html（不自创）：
@@ -32,7 +31,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
 
 import data_sources as ds
 
-HUAYU_PATH = os.environ.get("XJ3_HUAYU_SUMMON")   # 未配置=None：模型自动拉起不可用（人话提示），不猜路径
+HUAYU_PATH = r"F:\AItool\工具\划词召唤\huayu_summon.pyw"
 OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
 OLLAMA_MODEL = "qwen3:4b-instruct"
 CHAT_TIMEOUT = 240          # 秒；首次冷加载模型可能要一两分钟，别按秒级超时
@@ -61,15 +60,10 @@ _huayu_err = None
 
 
 def _load_huayu():
-    """加载划词召唤模块本体，复用其 ensure_ollama / ollama_up（一次加载长期用）。
-    HUAYU_PATH 未配置（环境变量 XJ3_HUAYU_SUMMON）→ 记人话错因，不发 TypeError。"""
+    """加载划词召唤模块本体，复用其 ensure_ollama / ollama_up（一次加载长期用）。"""
     global _huayu, _huayu_err
     if _huayu is not None or _huayu_err is not None:
         return _huayu
-    if not HUAYU_PATH:
-        _huayu_err = RuntimeError("未配置环境变量 XJ3_HUAYU_SUMMON（本地模型自动拉起模块的路径）"
-                                  "——请先手动启动 Ollama")
-        return None
     try:
         spec = importlib.util.spec_from_file_location("huayu_summon", HUAYU_PATH)
         mod = importlib.util.module_from_spec(spec)
@@ -344,8 +338,7 @@ class ChatPage(QWidget):
         if ds.start_memory_service():
             self._memref_btn.setText("已发起启动记忆服务（约 8 秒就绪）——下句话自动再试召回")
         else:
-            self._memref_btn.setText("没找到记忆服务的启动脚本——请把它装好或在设置里指定位置"
-                                     "（环境变量 XJ3_HINDSIGHT_BAT）")
+            self._memref_btn.setText("没找到 F:\\Hindsight\\start.bat——记忆服务启动脚本缺失")
         self._btn_start_mem.hide()
 
     # ---------- 发送 ----------
