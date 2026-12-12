@@ -36,7 +36,7 @@ TIERS = {
         "powershell -enc",
         "powershell -encodedcommand",
         "start-process -verb runas",
-        "eval(",
+        "eval(",  # safe-anything:ignore code.eval —— 这是「危险命令关键字」，不是真的调用 eval
         "certutil -urlcache",
     ],
     "只读（默认允许）": [

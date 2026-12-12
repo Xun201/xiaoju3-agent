@@ -42,7 +42,7 @@ try:
     CACHE_PATH = os.path.join(_USER_DATA_DIR, "ui_cache.json")
 except Exception:
     pass   # 用户目录不可写时回退程序目录（极端环境保命，正常路径走不到）
-APP_VERSION = "0.0.9 · Qt 原生"   # 2026-12-12：0.0.9 = 三档法条界面（SO-编号/档位/动作/条件）＋内置默认规则包标注＋改档审计；版本号与包内功能真实对应
+APP_VERSION = "0.0.10 · Qt 原生"   # 2026-12-12：0.0.10 = 检索质量三件套（置信度门槛＋实体硬闸＋4B 二判＋没找到三态＋去网上查按钮＋注入顺序重排＋重排日志）＋本机路径候选链（data_sources/tray 不写死用户名）
 
 # 色值逐字抄 index.html CSS 变量（基线文档：界面一致性基线_20261210.md）
 # 另含 hint / danger 两键（StatePane 空态/出错态用，随主题切换——workBoddy

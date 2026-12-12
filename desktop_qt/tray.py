@@ -13,19 +13,33 @@ import sys
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-ICON_CANDIDATES = [
-    r"F:\Orangepi_number3\assets\xiaoju3.ico",
-    r"F:\AItool\安装包\电脑\icon.ico",
-]
+try:
+    import data_sources as _ds
+except Exception:
+    _ds = None
+
+
+def _icon_candidates():
+    """0.0.10 候选链：_MEIPASS（打包）→ 仓库根（源码态动态推导）→ 旧写死值兜底。"""
+    cands = []
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        cands.append(os.path.join(base, "assets", "xiaoju3.ico"))
+    if _ds is not None and hasattr(_ds, "_repo_root"):
+        cands.append(os.path.join(_ds._repo_root(), "assets", "xiaoju3.ico"))
+    cands.extend([
+        r"F:\Orangepi_number3\assets\xiaoju3.ico",
+        r"F:\AItool\安装包\电脑\icon.ico",
+    ])
+    return cands
+
+
+ICON_CANDIDATES = _icon_candidates()
 BALLOON_TEXT = "小橘3号还在后台，点托盘图标可以叫回来"
 
 
 def find_icon_path():
-    cands = []
-    base = getattr(sys, "_MEIPASS", None)   # PyInstaller 解包目录（打包后图标随包走）
-    if base:
-        cands.append(os.path.join(base, "assets", "xiaoju3.ico"))
-    cands.extend(ICON_CANDIDATES)
+    cands = _icon_candidates()
     for p in cands:
         if os.path.isfile(p):
             return p
