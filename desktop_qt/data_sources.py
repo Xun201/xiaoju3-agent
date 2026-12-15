@@ -16,8 +16,10 @@ import sys
 import ctypes
 import os
 import sqlite3
+import shutil
 import threading
 import time
+import uuid
 import urllib.request
 from datetime import datetime, timezone
 
@@ -93,7 +95,7 @@ CREATE_NO_WINDOW = 0x08000000
 # ---------------------------------------------------------------- 待办
 
 def todos_source():
-    """生产待办库只读：未完成条目（前 6 条）+ 计数。"""
+    """生产待办库只读：全部未完成条目（0.0.26 整列滚动展开）+ 计数。"""
     if not os.path.isfile(TODOS_DB):
         return {"ok": False, "error": "待办库不存在：%s" % TODOS_DB, "source": TODOS_DB}
     try:
@@ -104,7 +106,7 @@ def todos_source():
             "SELECT COUNT(*) FROM todos WHERE status='pending'").fetchone()[0]
         rows = con.execute(
             "SELECT id, priority, content FROM todos "
-            "WHERE status='pending' ORDER BY pin DESC, id DESC LIMIT 12").fetchall()
+            "WHERE status='pending' ORDER BY pin DESC, id DESC LIMIT 500").fetchall()
         con.close()
         lines = ["未完成 %d / 总 %d" % (pending, total)]
         for tid, pri, content in rows:
@@ -804,6 +806,836 @@ def recall_memories(query, max_n=6):
                         "judge_note": judge_note, "kept": len(kept),
                         "ranks": ranks, "top_scores": top_scores})
     return result
+
+
+# ------------------------------------------------------ 待办撤销缓冲（0.0.31）
+# 删除=两段式：request（只读整行快照入缓冲，不动库）→ confirm（真删）/
+# restore（整行原样回插，含 id）。缓冲在内存（最近 5 条），重启丢失→
+# 未确认的行自然还在库里（不丢数据侧）。schema 一个字不改。
+_todo_undo_buffer = []   # [{"row": dict(整行), "pending": bool, "ts": float}]
+
+
+def _todos_rw():
+    conn = sqlite3.connect(TODOS_DB, timeout=2.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def todo_request_delete(todo_id):
+    """软删请求：整行快照入撤销缓冲（只读，不动库）；把更早 pending 的行真删
+    （链式确认：③再删第二条把第一条确认掉）。同条重复请求忽略。"""
+    if any(e["row"]["id"] == todo_id for e in _todo_undo_buffer):
+        return {"ok": False, "error": "该条已在撤销缓冲中"}
+    try:
+        conn = _todos_rw()
+        row = conn.execute("SELECT * FROM todos WHERE id=?", (todo_id,)).fetchone()
+        if row is None:
+            conn.close()
+            return {"ok": False, "error": "找不到 #%s" % todo_id}
+        snap = dict(row)
+        conn.close()
+        deleted_prev = []
+        try:
+            conn = _todos_rw()
+            for e in _todo_undo_buffer:
+                if e.get("pending"):
+                    conn.execute("DELETE FROM todos WHERE id=?", (e["row"]["id"],))
+                    e["pending"] = False
+                    deleted_prev.append(e["row"]["id"])
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+        _todo_undo_buffer.append({"row": snap, "pending": True,
+                                  "ts": time.time()})
+        while len(_todo_undo_buffer) > 5:
+            _todo_undo_buffer.pop(0)   # 挤出=放弃撤销权（该行仍安全在库）
+        return {"ok": True, "title": str(snap.get("content", ""))[:40],
+                "prev_confirmed": deleted_prev}
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
+
+
+def todo_confirm_delete(todo_id):
+    """确认删除（真删该行；缓冲保留快照供 Ctrl+Z 回插）。"""
+    for e in _todo_undo_buffer:
+        if e["row"]["id"] == todo_id and e.get("pending"):
+            e["pending"] = False
+            try:
+                conn = _todos_rw()
+                conn.execute("DELETE FROM todos WHERE id=?", (todo_id,))
+                conn.commit()
+                conn.close()
+                return {"ok": True, "deleted": todo_id}
+            except Exception as e:
+                return {"ok": False, "error": repr(e)}
+    return {"ok": False, "error": "缓冲中无 pending 的该条"}
+
+
+def todo_undo_restore(todo_id):
+    """撤销：整行快照原样回插（含 id），移出缓冲。"""
+    for e in list(_todo_undo_buffer):
+        if e["row"]["id"] == todo_id:
+            snap = e["row"]
+            try:
+                conn = _todos_rw()
+                cols = ", ".join(snap.keys())
+                qs = ", ".join("?" for _ in snap)
+                conn.execute("INSERT OR REPLACE INTO todos (%s) VALUES (%s)"
+                             % (cols, qs), tuple(snap.values()))
+                conn.commit()
+                conn.close()
+                _todo_undo_buffer.remove(e)
+                return {"ok": True, "restored": snap}
+            except Exception as e:
+                return {"ok": False, "error": repr(e)}
+    return {"ok": False, "error": "缓冲中无该条"}
+
+
+def todo_undo_latest():
+    """Ctrl+Z：最近一条（含已确认）原样回插。"""
+    if not _todo_undo_buffer:
+        return {"ok": False, "error": "没有可撤销的删除"}
+    return todo_undo_restore(_todo_undo_buffer[-1]["row"]["id"])
+
+
+# ------------------------------------------------------ 待办回收站（0.0.37）
+# 软删＝数据访问层映射表（老板二选一口径）：todos.db schema 一字不改，
+# 回收站存自有旁车 todo_recycle.json（整行快照＋双时间戳），每条 30 天
+# 独立倒计时，到期由 todo_recycle_cleanup 真丢（唯一物理删除点）。
+# 恢复＝整行原样回插（复用 0.0.31 回插机制，含 id 原位回归）。
+RECYCLE_DAYS = 30
+
+
+def _recycle_path():
+    return os.path.join(os.path.dirname(TODOS_DB), "todo_recycle.json")
+
+
+def _recycle_load():
+    try:
+        with open(_recycle_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d.get("items", {}) if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _recycle_save(items):
+    tmp = _recycle_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"items": items}, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, _recycle_path())
+
+
+def todo_recycle_preview(todo_id):
+    """删除确认弹窗用：只读标题，不动库。"""
+    try:
+        conn = _todos_rw()
+        row = conn.execute("SELECT content FROM todos WHERE id=?",
+                           (int(todo_id),)).fetchone()
+        conn.close()
+        if row is None:
+            return {"ok": False, "error": "找不到 #%s" % todo_id}
+        return {"ok": True, "title": str(row[0])[:40]}
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
+
+
+def todo_move_to_recycle(todo_id):
+    """删→回收站：整行快照进旁车 JSON（软删），todos 表该行移除。"""
+    tid = int(todo_id)
+    items = _recycle_load()
+    if str(tid) in items:
+        return {"ok": False, "error": "该条已在回收站"}
+    try:
+        conn = _todos_rw()
+        row = conn.execute("SELECT * FROM todos WHERE id=?", (tid,)).fetchone()
+        if row is None:
+            conn.close()
+            return {"ok": False, "error": "找不到 #%s" % tid}
+        snap = dict(row)
+        now = time.time()
+        conn.execute("DELETE FROM todos WHERE id=?", (tid,))
+        conn.commit()
+        conn.close()
+        items[str(tid)] = {"row": snap, "deleted_at": now,
+                           "expire_at": now + RECYCLE_DAYS * 86400}
+        _recycle_save(items)
+        return {"ok": True, "id": tid,
+                "title": str(snap.get("content", ""))[:40],
+                "remain_days": RECYCLE_DAYS}
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
+
+
+def todo_recycle_list(limit=8):
+    """回收站列表（deleted_at 降序）：[{id,title,status,remain_days,deleted_at}]。"""
+    items = _recycle_load()
+    now = time.time()
+    out = []
+    for k, e in items.items():
+        row = e.get("row") or {}
+        remain = max(0, int(round((float(e.get("expire_at", 0)) - now)
+                                  / 86400.0)))
+        out.append({"id": int(k),
+                    "title": str(row.get("content", ""))[:40],
+                    "status": row.get("status", "?"),
+                    "remain_days": remain,
+                    "deleted_at": float(e.get("deleted_at", 0))})
+    out.sort(key=lambda x: x["deleted_at"], reverse=True)
+    return out[:limit], len(out)
+
+
+def todo_restore_from_recycle(todo_id):
+    """恢复：整行原样回插 todos（含 id），回收站条目移除（倒计时取消）。"""
+    tid = int(todo_id)
+    items = _recycle_load()
+    e = items.pop(str(tid), None)
+    if e is None:
+        return {"ok": False, "error": "回收站中无 #%s" % tid}
+    snap = e.get("row") or {}
+    try:
+        conn = _todos_rw()
+        cols = ", ".join(snap.keys())
+        qs = ", ".join("?" for _ in snap)
+        conn.execute("INSERT OR REPLACE INTO todos (%s) VALUES (%s)"
+                     % (cols, qs), tuple(snap.values()))
+        conn.commit()
+        conn.close()
+        _recycle_save(items)
+        return {"ok": True, "restored": snap}
+    except Exception as ex:
+        items[str(tid)] = e   # 回插失败：条目放回，绝不丢数据
+        _recycle_save(items)
+        return {"ok": False, "error": repr(ex)}
+
+
+def todo_recycle_latest():
+    """Ctrl+Z：最近移入回收站的一条原样回插（等价恢复）。"""
+    items = _recycle_load()
+    if not items:
+        return {"ok": False, "error": "回收站是空的"}
+    latest = max(items.items(), key=lambda kv: kv[1].get("deleted_at", 0))
+    return todo_restore_from_recycle(int(latest[0]))
+
+
+def todo_recycle_cleanup():
+    """到期真删（唯一物理删除点）：expire_at 已过的条目从回收站丢弃。
+    启动时顺带跑一次，轻量、无常驻。"""
+    items = _recycle_load()
+    now = time.time()
+    purged = sorted(int(k) for k, e in items.items()
+                    if float(e.get("expire_at", 0)) < now)
+    if purged:
+        for k in purged:
+            items.pop(str(k), None)
+        _recycle_save(items)
+    return {"ok": True, "purged": purged}
+
+
+# ------------------------------------------------------ GPU 温度（0.0.38）
+# nvidia-smi 直读（驱动自带，零安装免管理员）→ LibreHardwareMonitor 共享内存
+# 兜底（仅检测，数值解析未接、如实注明）→ 全无走「不可用」。
+# 5 分钟缓存：不每次刷新都起进程；subprocess 全程 CREATE_NO_WINDOW 不闪黑框；
+# 任何失败不抛异常（三态兜底纪律）。
+_gpu_cache = {"ts": 0.0, "r": None, "proc_calls": 0}
+_GPU_CACHE_S = 300
+
+
+def _find_nvidia_smi():
+    import shutil
+    p = shutil.which("nvidia-smi")
+    if p:
+        return p
+    for cand in (r"C:\Windows\System32\nvidia-smi.exe",
+                 r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _lhm_gpu_temp():
+    """LibreHardwareMonitor 兜底：仅当它正跑着且共享内存开着才可能读到。
+    本机无 LHM 场景实测不了 SMA 二进制解析，不写测不了的代码——
+    检测到共享内存时如实返回「解析未接」，绝不编数。"""
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        for name in ("LibreHardwareMonitorLevel1", "LibreHardwareMonitor"):
+            h = k32.OpenFileMappingW(0x0004, False, name)   # FILE_MAP_READ
+            if h:
+                k32.CloseHandle(h)
+                return {"ok": False,
+                        "error": "检测到 LibreHardwareMonitor 共享内存，"
+                                 "数值解析未接（待有 LHM 实机后接）"}
+        return None
+    except Exception:
+        return None
+
+
+def gpu_temp_source():
+    """GPU 温度＋占用。成功 {"ok":True,"temp":℃,"util":%,"via":"nvidia-smi",
+    "proc_calls":真实进程调用次数}；失败 {"ok":False,"error":原因}。"""
+    now = time.time()
+    c = _gpu_cache
+    if c["r"] is not None and now - c["ts"] < _GPU_CACHE_S:
+        r = dict(c["r"])
+        r["cached_s"] = round(now - c["ts"], 1)
+        return r
+    r = None
+    smi = None
+    try:
+        smi = _find_nvidia_smi()
+    except Exception:
+        smi = None
+    if smi:
+        try:
+            import subprocess
+            out = subprocess.run(
+                [smi, "--query-gpu=temperature.gpu,utilization.gpu",
+                 "--format=csv,noheader"],
+                capture_output=True, text=True, timeout=3,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            c["proc_calls"] += 1
+            line = (out.stdout or "").strip().splitlines()[0] \
+                if (out.stdout or "").strip() else ""
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 2:
+                temp = int(round(float(
+                    parts[0].replace("C", "").replace("°", "").strip())))
+                util = int("".join(ch for ch in parts[1] if ch.isdigit())
+                           or 0)
+                r = {"ok": True, "temp": temp, "util": util,
+                     "via": "nvidia-smi", "smi_path": smi}
+            else:
+                r = {"ok": False,
+                     "error": "nvidia-smi 输出解析失败：%r" % line}
+        except Exception as e:
+            r = {"ok": False, "error": "nvidia-smi 调用失败：%r" % e}
+    if r is None or not r.get("ok"):
+        lhm = _lhm_gpu_temp()
+        if lhm is not None:
+            r = lhm
+    if r is None:
+        r = {"ok": False, "error": "不可用（无 nvidia-smi / 未装监控组件）"}
+    r["proc_calls"] = c["proc_calls"]   # 计数随缓存走（0.0.38 缓存取证）
+    c["ts"] = now
+    c["r"] = r
+    out = dict(r)
+    out["proc_calls"] = c["proc_calls"]
+    return out
+
+
+def disks_source():
+    """本机真实固定盘枚举（0.0.40 照旧控制台多磁盘行）：C..Z 逐个试探，
+    只列真实存在的盘；读不到的盘如实跳过并记原因，绝不装样子。"""
+    out, skipped = [], []
+    for ch in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        root = "%s:\\" % ch
+        if not os.path.exists(root):
+            continue
+        try:
+            t, u, _f = shutil.disk_usage(root)
+            if t <= 0:
+                continue
+            out.append({"name": "%s:" % ch,
+                        "total": round(t / 2 ** 30),
+                        "used": round(u / 2 ** 30),
+                        "pct": int(round(100.0 * u / t)) if t else 0})
+        except Exception as e:
+            skipped.append("%s: %r" % (ch, e))
+    return {"ok": True, "disks": out, "skipped": skipped}
+
+
+# ------------------------------------------------------ 系统状态详细（0.0.34）
+def system_status_detailed():
+    """CPU%/内存已用·总·%/磁盘C%/电池%/GPU温度（GPU 可能不可用）。"""
+    try:
+        import ctypes
+        import ctypes.wintypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        mem = MEMORYSTATUSEX()
+        mem.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem))
+        mem_used_gb = (mem.ullTotalPhys - mem.ullAvailPhys) / (1024 ** 3)
+        mem_total_gb = mem.ullTotalPhys / (1024 ** 3)
+        mem_pct = int(mem.dwMemoryLoad)
+
+        # 磁盘 C
+        import os
+        c_total = c_free = 0
+        try:
+            import shutil
+            c_total, _used, c_free = shutil.disk_usage("C:\\")
+            c_pct = int((c_total - c_free) / c_total * 100) if c_total else 0
+            c_used_gb = (c_total - c_free) / (1024 ** 3)
+            c_total_gb = c_total / (1024 ** 3)
+        except Exception:
+            c_pct = c_used_gb = c_total_gb = 0
+
+        # CPU（Windows API，零依赖）
+        class FILETIME(ctypes.Structure):
+            _fields_ = [("dwLow", ctypes.c_ulong), ("dwHigh", ctypes.c_ulong)]
+
+        idle1, kernel1, user1 = FILETIME(), FILETIME(), FILETIME()
+        ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle1), ctypes.byref(kernel1), ctypes.byref(user1))
+        time.sleep(0.3)
+        idle2, kernel2, user2 = FILETIME(), FILETIME(), FILETIME()
+        ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle2), ctypes.byref(kernel2), ctypes.byref(user2))
+        f = lambda ft: ft.dwHigh * 2 ** 32 + ft.dwLow
+        idle_d = f(idle2) - f(idle1)
+        total_d = (f(kernel2) - f(kernel1)) + (f(user2) - f(user1))
+        cpu_pct = int(100 * (1 - idle_d / total_d)) if total_d > 0 else 0
+
+        # 电池（0.0.39 修字段错位：原结构把 ACLineStatus 字节当 BatteryFlag、
+        # 把 BatteryFlag 字节当 LifePercent 读——无电池台式机读出「1%」假数；
+        # 现按 SYSTEM_POWER_STATUS 真实布局 12 字节重排，c_ubyte 无符号）
+        class SYSPOWER(ctypes.Structure):
+            _fields_ = [("ACLineStatus", ctypes.c_ubyte),
+                        ("BatteryFlag", ctypes.c_ubyte),
+                        ("BatteryLifePercent", ctypes.c_ubyte),
+                        ("Reserved1", ctypes.c_ubyte),
+                        ("BatteryLifeTime", ctypes.c_ulong),
+                        ("BatteryFullLifeTime", ctypes.c_ulong)]
+
+        sp = SYSPOWER()
+        sp.BatteryLifePercent = 255
+        ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(sp))
+        has_batt = not (sp.BatteryFlag & 128 or sp.BatteryFlag == 255)
+        if has_batt and sp.BatteryLifePercent <= 100:
+            bat_pct = int(sp.BatteryLifePercent)
+            if sp.ACLineStatus == 1:
+                bat_txt = "已接电源 · %d%%" % bat_pct
+            else:
+                bat_txt = "%d%%" % bat_pct
+        elif sp.ACLineStatus == 1:
+            bat_pct = None
+            bat_txt = "已连接电源 · --/--"   # 老板口径：台式机不显示 0%
+        else:
+            bat_pct = None
+            bat_txt = "无电池 · --/--"
+
+        # GPU 温度（0.0.38 起 gpu_temp_source 直读；这里保留三态字段）
+        gpu_temp = None
+
+        return {"ok": True, "cpu_pct": cpu_pct, "mem_pct": mem_pct,
+                "mem_used": round(mem_used_gb, 1), "mem_total": round(mem_total_gb, 1),
+                "disk_pct": c_pct, "disk_used": round(c_used_gb, 1),
+                "disk_total": round(c_total_gb, 1),
+                "battery": bat_txt, "battery_pct": bat_pct, "gpu_temp": gpu_temp,
+        "disks": disks_source().get("disks", [])}
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
+
+
+# ------------------------------------------------------ MESH 调度（0.0.34）
+def mesh_dispatch_source():
+    """MESH 调度计数与最近任务流水。读不到走三态。"""
+    try:
+        path = os.path.join(os.path.dirname(TODOS_DB), "mesh_tasks.json")
+        if not os.path.isfile(path):
+            alt = r"F:\Orangepi_number3\agent_state\mesh_tasks.json"
+            if os.path.isfile(alt):
+                path = alt
+            else:
+                return {"ok": False, "error": "mesh_tasks.json 不存在"}
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        # mesh_scheduler 真实格式是「task_id → 任务」字典（另有 _affinity 等
+        # 非任务键，靠 task_id 识别）；旧列表格式兼容保留
+        if isinstance(data, list):
+            tasks = [t for t in data if isinstance(t, dict)]
+        else:
+            tasks = [t for t in data.values()
+                     if isinstance(t, dict) and "task_id" in t]
+        done = sum(1 for t in tasks if t.get("status") == "done")
+        queued = sum(1 for t in tasks if t.get("status") in ("queued", "pending"))
+        dispatched = sum(1 for t in tasks if t.get("status") == "dispatched")
+        dead = sum(1 for t in tasks if t.get("status") in ("dead", "failed"))
+        recent = []
+        for t in sorted(tasks, key=lambda x: x.get("created_at", 0))[-8:]:
+            recent.append({"action": t.get("cap") or t.get("action") or "?",
+                           "status": t.get("status", "?"),
+                           "target": t.get("assigned") or t.get("target")
+                                     or t.get("device") or "待派"})
+        return {"ok": True, "queued": queued, "dispatched": dispatched,
+                "done": done, "dead": dead, "recent": recent}
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
+
+
+def mesh_dispatch_test():
+    """真派发一条测试任务（0.0.36 接线）：走 agent_state.mesh_scheduler 的
+    真 submit（入队＋四因子仲裁，与板端心跳共用同一张 mesh_tasks.json）；
+    打包环境导入不了命名空间包时，按同协议内联入队兜底。两种路都真写
+    任务表、真改计数，绝不假报。"""
+    before = mesh_dispatch_source()
+    os.environ.setdefault("AGENT_STATE_DIR",
+                          os.path.dirname(TODOS_DB))
+    try:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from agent_state import mesh_scheduler as MS
+        ok, task, _created = MS.submit(
+            "sensor.poll", {"note": "桌面 MESH 卡派发测试"}, deadline=60)
+        return {"ok": bool(ok), "route": "mesh_scheduler",
+                "task_id": task.get("task_id"), "status": task.get("status"),
+                "assigned": task.get("assigned"),
+                "before": before, "after": mesh_dispatch_source()}
+    except Exception as e:
+        try:
+            path = os.path.join(os.path.dirname(TODOS_DB), "mesh_tasks.json")
+            if not os.path.isfile(path):
+                path = r"F:\Orangepi_number3\agent_state\mesh_tasks.json"
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                data = {t.get("task_id", str(i)): t
+                        for i, t in enumerate(data) if isinstance(t, dict)}
+            task = {"task_id": uuid.uuid4().hex[:12],
+                    "cap": "sensor.poll",
+                    "payload": {"note": "桌面 MESH 卡派发测试"},
+                    "idempotency_key": uuid.uuid4().hex,
+                    "meta": {}, "created_at": int(time.time()),
+                    "deadline_s": 60, "status": "queued",
+                    "dispatch_count": 0, "assigned": None, "history": []}
+            data[task["task_id"]] = task
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, path)
+            return {"ok": True, "route": "inline",
+                    "task_id": task["task_id"], "status": "queued",
+                    "assigned": None,
+                    "before": before, "after": mesh_dispatch_source()}
+        except Exception as e2:
+            return {"ok": False, "before": before,
+                    "error": "派发失败：%r / %r" % (e, e2)}
+
+
+# ------------------------------------------------------ 天气（0.0.34 联网功能）
+# ------------------------------------------------------ 天气（0.0.36 中文+五天）
+_WMO_ZH = {
+    0: "晴", 1: "基本晴", 2: "局部多云", 3: "阴",
+    45: "雾", 48: "冻雾",
+    51: "毛毛雨", 53: "毛毛雨", 55: "大毛毛雨",
+    56: "冻毛毛雨", 57: "强冻毛毛雨",
+    61: "小雨", 63: "中雨", 65: "大雨",
+    66: "冻雨", 67: "强冻雨",
+    71: "小雪", 73: "中雪", 75: "大雪", 77: "雪粒",
+    80: "小阵雨", 81: "阵雨", 82: "大阵雨",
+    85: "小阵雪", 86: "大阵雪",
+    95: "雷阵雨", 96: "雷阵雨伴冰雹", 99: "强雷阵雨伴冰雹",
+}
+
+
+# ------------------------------------------------------ 天气城市码与 IP 定位（0.0.36）
+_CN_CITY_CODES = {
+    "长沙": "101250101", "北京": "101010100", "上海": "101020100",
+    "广州": "101280101", "深圳": "101280601", "杭州": "101210101",
+    "武汉": "101200101", "南京": "101190101", "成都": "101270101",
+    "重庆": "101040100", "西安": "101110101", "天津": "101030100",
+}
+
+# open-meteo 兜底用的城市经纬度（第三级数据源无城市码概念）
+_CITY_COORDS = {
+    "长沙": (28.23, 112.94), "北京": (39.90, 116.41), "上海": (31.23, 121.47),
+    "广州": (23.13, 113.26), "深圳": (22.54, 114.06), "杭州": (30.27, 120.16),
+    "武汉": (30.59, 114.31), "南京": (32.06, 118.80), "成都": (30.57, 104.07),
+    "重庆": (29.56, 106.55), "西安": (34.34, 108.94), "天津": (39.34, 117.36),
+}
+
+
+def resolve_city(name):
+    """城市名归一（去「市」后缀与空白）→ (归一名, 城市码)。查无返回 (None, None)。"""
+    cn = str(name or "").strip()
+    if cn.endswith("市"):
+        cn = cn[:-1].strip()
+    return cn, _CN_CITY_CODES.get(cn)
+
+
+# 五接口降级链（0.0.47 老板令；本机 16:17 实测：ipip 181ms 通 / vore 932ms 通 /
+# useragentinfo DNS 败 / qifu 404 / ip-api 超时——按此顺序降级，成功即用）
+_IP_LOCATE_APIS = [
+    ("ipip", "https://myip.ipip.net", "ipip_text"),
+    ("useragentinfo", "https://ip.useragentinfo.com/json", "json_ua"),
+    ("vore", "https://api.vore.top/api/IPdata", "json_vore"),
+    ("qifu", "https://qifu-api.baidubce.com/ip/local/geo/v1/district",
+     "json_qifu"),
+    ("ip-api", "http://ip-api.com/json/?lang=zh-CN", "json_ipapi"),
+]
+
+_ISP_SUFFIX = ("电信", "联通", "移动", "铁通", "广电", "长城", "鹏博士")
+
+
+def _read_system_proxy():
+    """读 Windows 用户级系统代理（0.0.47）：开 → 供 urllib 带代理；关/无 → None。"""
+    try:
+        import winreg
+        k = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
+        en, _ = winreg.QueryValueEx(k, "ProxyEnable")
+        try:
+            sv, _ = winreg.QueryValueEx(k, "ProxyServer")
+        except FileNotFoundError:
+            sv = ""
+        if en == 1 and sv:
+            return {"http": "http://" + sv, "https": "http://" + sv,
+                    "server": sv}
+    except Exception:
+        pass
+    return None
+
+
+def _norm_located_city(raw):
+    """定位城市名归一：去省/市/区后缀、按空段取末个城市词（长沙/北京…）。"""
+    t = re.sub("[省市区县]", "", str(raw or "").strip())
+    toks = [x for x in t.split() if x]
+    return toks[-1] if toks else t
+
+
+def _city_from_ipip_text(text):
+    """ipip 纯文本解析：『…来自于：中国 湖南 长沙 电信』→ 长沙（去运营商/中国）。"""
+    m = re.search("来自于：\\s*(\\S.*)", str(text or ""))
+    if not m:
+        return ""
+    toks = m.group(1).split()
+    toks = [t for t in toks if not any(t.endswith(s) for s in _ISP_SUFFIX)]
+    toks = [t for t in toks if t != "中国"]
+    return toks[-1] if toks else ""
+
+
+def ip_locate_city():
+    """IP 归属地定位（0.0.47 五接口降级＋系统代理＋逐接口记录）：
+    成功 {"ok": True, "city": 城市名, "log": [逐接口结果], "proxy_on": bool}
+    全败 {"ok": False, "city": None, "log": [...], "error": 定位失败原因}
+    XJ3_FAKE_OFFLINE=1 时模拟五接口全败（断网演示/探针用）。"""
+    log = []
+    if os.environ.get("XJ3_FAKE_OFFLINE") == "1":
+        for name in ("ipip", "useragentinfo", "vore", "qifu", "ip-api"):
+            log.append("%s → 失败（XJ3_FAKE_OFFLINE=1 模拟离线）" % name)
+        return {"ok": False, "city": None, "log": log,
+                "error": "定位失败（五个接口全试过）", "proxy_on": False}
+    proxy = _read_system_proxy()
+    if proxy:
+        log.append("系统代理：开（请求已带代理，地址不打进日志）")
+    else:
+        log.append("系统代理：关（直连）")
+    opener = None
+    if proxy:
+        try:
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": proxy["http"],
+                                             "https": proxy["https"]}))
+        except Exception:
+            opener = None
+    for name, url, kind in _IP_LOCATE_APIS:
+        t0 = time.time()
+        city = ""
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": "Mozilla/5.0 (xj3-loc/2.0)"})
+            open_fn = opener.open if opener else urllib.request.urlopen
+            with open_fn(req, timeout=3) as r:
+                raw = r.read().decode("utf-8", "replace")
+            ms = int((time.time() - t0) * 1000)
+            if kind == "ipip_text":
+                city = _city_from_ipip_text(raw)
+            elif kind == "json_ua":
+                city = json.loads(raw).get("city", "")
+            elif kind == "json_vore":
+                dd = json.loads(raw).get("ipdata", {})
+                city = dd.get("info2") or dd.get("info3") or ""
+            elif kind == "json_qifu":
+                city = json.loads(raw).get("data", {}).get("city", "")
+            elif kind == "json_ipapi":
+                city = json.loads(raw).get("city", "")
+            city = _norm_located_city(city)
+            if city:
+                log.append("%s → 成功(%dms)：定位到 %s" % (name, ms, city))
+                return {"ok": True, "city": city, "log": log,
+                        "proxy_on": bool(proxy)}
+            log.append("%s → HTTP OK 但解析无城市(%dms)" % (name, ms))
+        except Exception as e:
+            ms = int((time.time() - t0) * 1000)
+            log.append("%s → 失败(%dms)：%s" % (name, ms, type(e).__name__))
+    return {"ok": False, "city": None, "log": log,
+            "error": "定位失败（五个接口全试过）", "proxy_on": False}
+
+
+def _weather_china_cn(city_code="101250101"):
+    """中国天气网（t.weather.sojson.com）：免费无钥匙中文原生，15 天预报。
+    城市代码见 _CN_CITY_CODES（长沙 101250101）。"""
+    import urllib.request
+    import json as _json
+    import datetime
+    try:
+        url = ("http://t.weather.sojson.com/api/weather/city/%s" % city_code)
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (xj3-weather/1.0)"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = _json.loads(resp.read().decode("utf-8"))
+        if data.get("status") != 200:
+            return {"ok": False, "error": "status=%s" % data.get("status")}
+        d = data.get("data", {})
+        fc = d.get("forecast", [])
+        cur_temp = d.get("wendu", "?")
+        cur_desc = fc[0].get("type", "?") if fc else "?"
+        humidity = d.get("shidu", "?").replace("%", "")
+        wk = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        days = []
+        for f_item in fc[:5]:
+            ymd = f_item.get("ymd", "")
+            try:
+                dt = datetime.datetime.strptime(ymd, "%Y-%m-%d")
+                day_name = wk[dt.weekday()]
+            except Exception:
+                day_name = f_item.get("date", "?")
+            days.append({"day": day_name,
+                         "desc": f_item.get("type", "?"),
+                         "max": f_item.get("high", "").replace("高温 ", "").replace("℃", ""),
+                         "min": f_item.get("low", "").replace("低温 ", "").replace("℃", "")})
+        wind = (fc[0].get("fx", "?") + " " + fc[0].get("fl", "?")) if fc else "?"
+        return {"ok": True, "temp": cur_temp, "desc": cur_desc,
+                "humidity": humidity, "wind": wind, "days": days, "city": "长沙"}
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
+
+
+def weather_source(city="长沙"):
+    """天气适配层（0.0.36 四级降级，城市可切换）：
+    中国天气网 → 和风 QWeather（有 Key 时）→ open-meteo → 全败三态。
+    卡上标出当前数据源名；查无此城如实报「没找到」，绝不拿别城的数冒充。"""
+    cn, code = resolve_city(city)
+    if not code:
+        return {"ok": False, "source": "无", "city": str(city or ""),
+                "error": "没找到这个城市，试试：北京 / 上海 / 长沙"}
+    r = _weather_china_cn(code)
+    if r.get("ok"):
+        r["source"] = "中国天气网"
+        r["city"] = cn
+        return r
+    key = os.environ.get("QWEATHER_KEY", "")
+    if key:
+        r = _weather_qweather(cn, key)
+        if r.get("ok"):
+            r["source"] = "qweather"
+            return r
+    r = _weather_open_meteo(cn)
+    if r.get("ok"):
+        r["source"] = "open-meteo"
+        r["city"] = cn
+        return r
+    return {"ok": False, "error": "联网功能，现在拿不到（全部数据源失败）",
+            "source": "无", "city": cn}
+
+
+def _weather_qweather(city, key):
+    """和风天气 QWeather：GeoAPI 查 ID → now + 3d 预报（中文原生）。"""
+    import urllib.request
+    import json as _json
+    try:
+        geo_url = ("https://geoapi.qweather.com/v2/city/lookup"
+                   "?location=%s&key=%s" % (urllib.parse.quote(city), key))
+        req = urllib.request.Request(geo_url, headers={
+            "User-Agent": "Mozilla/5.0 (xj3-weather/1.0)"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            geo = _json.loads(resp.read().decode("utf-8"))
+        loc_id = geo["location"][0]["id"]
+        now_url = ("https://devapi.qweather.com/v7/weather/now"
+                   "?location=%s&key=%s" % (loc_id, key))
+        req = urllib.request.Request(now_url, headers={
+            "User-Agent": "Mozilla/5.0 (xj3-weather/1.0)"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            now = _json.loads(resp.read().decode("utf-8"))
+        daily_url = ("https://devapi.qweather.com/v7/weather/3d"
+                     "?location=%s&key=%s" % (loc_id, key))
+        req = urllib.request.Request(daily_url, headers={
+            "User-Agent": "Mozilla/5.0 (xj3-weather/1.0)"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            daily = _json.loads(resp.read().decode("utf-8"))
+        now_d = now.get("now", {})
+        import datetime
+        wk = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        days = []
+        for d in daily.get("daily", [])[:5]:
+            dt = datetime.datetime.strptime(d.get("fxDate", ""), "%Y-%m-%d")
+            days.append({"day": wk[dt.weekday()], "desc": d.get("textDay", "?"),
+                         "max": d.get("tempMax", "?"), "min": d.get("tempMin", "?")})
+        return {"ok": True, "temp": now_d.get("temp", "?"),
+                "desc": now_d.get("text", "?"),
+                "feels": now_d.get("feelsLike", "?"),   # 0.0.63 乙案指标条
+                "humidity": now_d.get("humidity", "?"),
+                "wind": now_d.get("windSpeed", "?") + " km/h",
+                "days": days, "city": city}
+    except Exception as e:
+        return {"ok": False, "error": "QWeather: %s" % repr(e)}
+
+
+def _weather_open_meteo(city="长沙"):
+    """兜底：open-meteo 免费接口（零钥匙），中文天气词＋五天预报。"""
+    import urllib.request
+    import json as _json
+    try:
+        lat, lon = _CITY_COORDS.get(city, (None, None))
+        if lat is None:
+            return {"ok": False,
+                    "error": "没找到这个城市，试试：北京 / 上海 / 长沙"}
+        url = ("https://api.open-meteo.com/v1/forecast"
+               "?latitude=%s&longitude=%s"
+               "&current=temperature_2m,apparent_temperature,"
+               "relative_humidity_2m,wind_speed_10m,weather_code"
+               "&daily=temperature_2m_max,temperature_2m_min,weather_code"
+               "&timezone=auto&forecast_days=7"
+               % (lat, lon))
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (xj3-weather/1.0)"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = _json.loads(resp.read().decode("utf-8"))
+        cur = data.get("current", {})
+        temp_c = round(cur.get("temperature_2m", 0))
+        wcode = cur.get("weather_code", 0)
+        desc = _WMO_ZH.get(wcode, "未知(%d)" % wcode)
+        humidity = cur.get("relative_humidity_2m", "?")
+        wind = round(cur.get("wind_speed_10m", 0))
+        daily = data.get("daily", {})
+        dates = daily.get("time", [])
+        tmax = daily.get("temperature_2m_max", [])
+        tmin = daily.get("temperature_2m_min", [])
+        wcodes = daily.get("weather_code", [])
+        wk = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        days = []
+        import datetime
+        for i in range(min(len(dates), 5)):
+            dt = datetime.datetime.strptime(dates[i], "%Y-%m-%d")
+            days.append({"day": wk[dt.weekday()],
+                         "desc": _WMO_ZH.get(wcodes[i], "?") if i < len(wcodes) else "?",
+                         "max": tmax[i] if i < len(tmax) else "?",
+                         "min": tmin[i] if i < len(tmin) else "?"})
+        try:
+            feels = round(float(cur.get("apparent_temperature", temp_c)))
+        except Exception:
+            feels = temp_c   # 0.0.63 乙案指标条（中国天气网源无此字段，卡上回落实时温）
+        return {"ok": True, "temp": temp_c, "desc": desc, "feels": feels,
+                "humidity": humidity, "wind": "%d km/h" % wind,
+                "days": days, "city": city}
+    except Exception as e:
+        return {"ok": False, "error": "联网功能，现在拿不到（%s）" % type(e).__name__}
 
 
 

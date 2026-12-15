@@ -12,14 +12,27 @@ r"""小橘3号 · Qt 原生版 正式入口（阶段5 打包用，含单实例�
   XJ3_QT_OFFSCREEN=1   窗口不上屏 + 3 秒自退 + 托盘不启用 + 退出前落盘布局
   XJ3_QT_TIMING_OUT    启动计时 JSON 落盘路径
 """
+import ctypes
 import json
 import os
 import sys
 import time
 
+# 2026-12-13 老板令（0.0.19）：进程最早期声明 DPI 感知——不声明则 Windows 按 150%
+# 虚拟化拉伸（逻辑 810 被画成物理 1215，布局全挤爆、字发虚）。必须在 QApplication
+# 之前调用，失败回退 legacy SetProcessDPIAware。
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)   # Per-Monitor v2
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
@@ -56,7 +69,56 @@ def main():
     if offscreen:
         w.setAttribute(Qt.WA_DontShowOnScreen, True)
     w.show()
+
+    # 0.0.45：show 后标题栏会把客户区往下顶——夹持改用 frameGeometry
+    # （move() 定位的是框架；按框架溢出量反向移动才真夹得住，0.0.43 的
+    # geometry 版夹了客户区、框架底照样超 29px，实抓数字在案）。
+    def _clamp_into_view():
+        try:
+            av = QGuiApplication.primaryScreen().availableGeometry()
+            fg = w.frameGeometry()
+            over_b = fg.bottom() - av.bottom()
+            over_r = fg.right() - av.right()
+            over_t = av.top() - fg.top()
+            if over_b > 0 or over_r > 0 or over_t > 0:
+                w.move(fg.x() - max(0, over_r), fg.y() - max(0, over_b))
+        except Exception:
+            pass
+
+    _clamp_into_view()
+    w.repaint()   # 0.0.43：同步整窗重绘（启动首曝偶发底栏区域未绘制＝白带，fx54 实抓）
+    w.raise_()
+    w.activateWindow()
     shown_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+    if not offscreen:
+        # 0.0.42/0.0.45 启动自检（老板令：不许启动就看不见）：3 秒时主窗必须
+        # 可见且非最小化、框架底不超可用区；并再补一轮重绘压白带竞态。
+        def _boot_guard():
+            if not w.isVisible() or w.isMinimized():
+                w.setWindowState(w.windowState()
+                                 & ~Qt.WindowState.WindowMinimized)
+                w.showNormal()
+            _clamp_into_view()
+            w.repaint()
+            w.raise_()
+            w.activateWindow()
+            # 0.0.49：启动自检里再刷一次天气数据源行（谁最后写谁写对——
+            # 保证定位线程回来后那一行带「自动定位 · 城市」落进可见区）
+            try:
+                if hasattr(w, "_wx_apply"):
+                    w._wx_apply(w._cache.get("weather_city") or "长沙")
+            except Exception:
+                pass
+            fg = w.frameGeometry()
+            print("[boot-guard] visible=%s isMinimized=%s isActive=%s "
+                  "frame=%s availBottom=%s"
+                  % (w.isVisible(), w.isMinimized(), w.isActiveWindow(),
+                     fg.getRect(),
+                     QGuiApplication.primaryScreen().availableGeometry().bottom()),
+                  flush=True)
+        QTimer.singleShot(3000, _boot_guard)
+        QTimer.singleShot(800, w.repaint)
 
     def _on_new_connection():
         s = server.nextPendingConnection()

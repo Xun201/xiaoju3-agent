@@ -17,12 +17,16 @@ import os
 import sqlite3
 import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
 FUSE_WINDOW_S = 600     # 软熔断窗口：10 分钟
 FUSE_THRESHOLD = 3      # 同类高危窗口内第 3 次尝试触发停问
+
+# 0.0.54 Q12：确认卡倒计时（超时=自动取消，默认焦点在取消所以误触也安全）。
+# env XJ3_QT_HITL_TIMEOUT 可注入秒数（离屏取证用；产品默认 60）。
+HITL_TIMEOUT_S = int(os.environ.get("XJ3_QT_HITL_TIMEOUT") or 60)
 
 # 删单条记忆前先把该条全文备份进这张表（老板 13:4x 规矩：先备份再删）。
 # 备份写失败时调用方必须拦住删除——没备份的记忆不许删。
@@ -183,6 +187,19 @@ class HitlDialog(QDialog):
         inner = QWidget()
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(12, 10, 12, 4)
+        # 0.0.54 Q12：三态展示——「状态：待确认（剩 N 秒）」→「已确认——执行中」
+        # → 结果态；超时自动取消（纸面三态的第三态「超时已取消」落在状态行）
+        self._state_lbl = QLabel("状态：待确认（剩 %d 秒，超时自动取消）"
+                                 % HITL_TIMEOUT_S)
+        self._state_lbl.setWordWrap(True)
+        self._state_lbl.setStyleSheet(
+            "color:#a9b1c1; font-size:11px; background:transparent;")
+        lay.addWidget(self._state_lbl)
+        self._remaining = HITL_TIMEOUT_S
+        self._tick = QTimer(self)
+        self._tick.setInterval(1000)
+        self._tick.timeout.connect(self._on_countdown)
+        self._tick.start()
         for label, value in (("危险等级：", level), ("将动到：", target),
                              ("后果：", consequence)):
             lbl = QLabel(label + value)
@@ -211,7 +228,12 @@ class HitlDialog(QDialog):
         HitlDialog._active = self
 
     def _on_confirm(self):
+        self._tick.stop()
         self.decision = True
+        self._state_lbl.setText("状态：已确认——执行中")
+        self._state_lbl.setStyleSheet(
+            "color:#b45309; font-size:11px; font-weight:600;"
+            " background:transparent;")
         if self._runner:
             # 三态之「执行中→结果」：卡不关，等 runner 完成回调 _finish 出结果态
             self.btn_confirm.setEnabled(False)
@@ -227,14 +249,40 @@ class HitlDialog(QDialog):
             self.accept()   # 简单模式（无 runner）：确认即关
 
     def _on_cancel(self):
+        self._tick.stop()
         self.decision = False
         if self._runner:
             self._finish(False, "已取消——未执行任何改动")
         else:
             self.reject()
 
+    def _on_countdown(self):
+        """0.0.54 Q12：每秒刷新倒计时；到 0＝超时自动取消（第三态）。"""
+        self._remaining -= 1
+        if self._remaining > 0:
+            self._state_lbl.setText("状态：待确认（剩 %d 秒，超时自动取消）"
+                                    % self._remaining)
+            return
+        self._tick.stop()
+        self.decision = False
+        self.btn_confirm.setEnabled(False)
+        self.btn_cancel.setEnabled(False)
+        self._state_lbl.setText("状态：超时已取消——未执行任何改动")
+        self._state_lbl.setStyleSheet(
+            "color:#e0433f; font-size:11px; font-weight:600;"
+            " background:transparent;")
+        self._status.setText("超时已取消——未执行任何改动")
+        self._status.setStyleSheet("color:#e0433f; font-weight:600;")
+        self._status.show()
+        self.btn_confirm.hide()
+        self.btn_cancel.hide()
+        self.btn_close.show()
+        self.btn_close.setDefault(True)
+        QTimer.singleShot(2000, self.reject)   # 无人值守时不挂死窗口
+
     def _finish(self, ok, msg):
         """三态收口：结果态上卡（成功绿/取消失败红），只留「关闭」。"""
+        self._tick.stop()
         color = "#16a34a" if ok else "#e0433f"
         word = "执行成功" if ok else "已取消或失败"
         self._status.setText("%s：%s" % (word, msg))
