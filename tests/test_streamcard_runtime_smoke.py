@@ -89,7 +89,14 @@ global.document = {
   documentElement: makeEl('html'),
   body: makeEl('body')
 };
-global.window = { addEventListener: function () {}, location: { href: '' } };
+global.window = {
+  addEventListener: function () {},
+  location: { href: '' },
+  // 批206f② B 机接入段在载入期执行 window.fetch.bind(window)——桩必须
+  // 提供 fetch（转发到场景桩），否则整份 console.js 载入即 TypeError
+  // （2026-12-10 烟雾实抓：Cannot read properties of undefined (reading 'bind')）
+  fetch: function (url) { return global.fetch(url); }
+};
 global.navigator = {
   language: 'zh-CN',
   clipboard: { writeText: function () { return Promise.resolve(); } }

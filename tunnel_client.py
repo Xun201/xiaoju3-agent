@@ -248,6 +248,27 @@ _THREAD = None
 _STOP = threading.Event()
 
 
+_ACTIVE_PEER = {"device": None, "since": 0.0}   # 当前经隧道相连的对端设备快照
+
+
+def _session_up(sender):
+    """会话密钥就绪（对端 key_delivery 拆封成功）→ 记对端设备快照。"""
+    _ACTIVE_PEER["device"] = str(sender or "") or None
+    _ACTIVE_PEER["since"] = time.time()
+
+
+def _session_down():
+    """连接重开/会话重置 → 清快照（对端下次 key_delivery 再记）。"""
+    _ACTIVE_PEER["device"] = None
+    _ACTIVE_PEER["since"] = 0.0
+
+
+def connected_peer():
+    """当前经隧道相连的对端设备（无活跃会话 → None）。公开 API：/api/devices。"""
+    d = _ACTIVE_PEER["device"]
+    return {"device": d, "since": _ACTIVE_PEER["since"]} if d else None
+
+
 def _log(msg):
     """唯一日志出口：print 到本进程 stdout（dashboard frozen 已重定向 UTF-8）。
     绝不 raise、绝不写主进程外的任何东西。"""
@@ -681,6 +702,7 @@ async def _client_loop(cfg, stop_event):
                     cfg.account, cfg.device_id, cfg.token, device_type="PC",
                     secret=cfg.secret))   # S1-1 TTL：携带则双发短时凭证
                 state["session_key"] = None   # 新连接旧会话密钥作废（对端须重走 wave/key_delivery）
+                _session_down()               # 对端快照同步清（重连后由新 key_delivery 再记）
                 state["peer_id"] = None
                 last_rx = time.monotonic()     # 接收侧空闲计时起点（新连接重新算）
                 idle_limit = idle_limit_sec()
@@ -741,6 +763,7 @@ async def _client_loop(cfg, stop_event):
                             try:
                                 sealed = base64.b64decode(payload.get("kem", ""))
                                 state["session_key"] = relay_crypto.kem_decapsulate(sk, sealed)
+                                _session_up(sender)   # 对端设备快照（/api/devices 用）
                                 _log(f"会话密钥已拆封(SealedBox) 发起方fp={payload.get('fp')}——隧道数据面就绪")
                             except (CryptoError, ValueError, TypeError) as e:
                                 state["session_key"] = None

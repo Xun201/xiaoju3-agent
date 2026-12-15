@@ -394,3 +394,73 @@ class TestTransitionLog:
             proactive.proactive_tick(t0 + step)
         total, _ = self._count(db)
         assert total == 2   # calm → quiet_hours 两次跃迁各记一条
+
+
+class StandingOrdersV2Tests(ProactiveBase):
+    """0.0.9 三档法条（v2）锚：解析计数 / 档位判定 / 改档与禁止锁死 /
+    元规 10 默认必问 / v1 四段向后兼容。SO 文件全程指 tmp，零生产触碰。"""
+
+    V2_TEXT = "\n".join([
+        "# 注释行应被忽略",
+        "SO-032 | 禁止 | 删系统目录、数据库数据 |",
+        "SO-L01 | 允许 | 后台信息整理（读文件、查状态） |",
+        "SO-L06 | 必问 | 动钱：支付、转账 | ",
+    ])
+
+    def setUp(self):
+        super().setUp()
+        self.so = os.path.join(self.tmp, "standing_orders.md")
+        with open(self.so, "w", encoding="utf-8") as f:
+            f.write(self.V2_TEXT)
+        self.path_patch = mock.patch.object(
+            proactive, "_standing_orders_path", return_value=self.so)
+        self.path_patch.start()
+        self.addCleanup(self.path_patch.stop)
+        self.cache_patch = mock.patch.object(
+            proactive, "_SO_CACHE",
+            {"mtime": None, "parsed": None, "valid": False})
+        self.cache_patch.start()
+        self.addCleanup(self.cache_patch.stop)
+
+    def test_v2_parse_counts_and_format(self):
+        d = proactive.load_standing_orders(force_reload=True)
+        assert d["valid"] is True
+        assert d["format"] == "v2"
+        assert d["tiers"] == {"允许": 1, "必问": 1, "禁止": 1}
+        assert d["rules"][0]["id"] == "SO-032"
+        assert d["sections"] == {}   # 老消费口不误读 v2
+
+    def test_v2_allow_and_require(self):
+        assert proactive.standing_orders_allow("帮我做后台信息整理") is True
+        assert proactive.standing_orders_require_ask("帮我做后台信息整理") is False
+        assert proactive.standing_orders_require_ask("删掉数据库数据") is True
+        assert proactive.standing_orders_allow("删掉数据库数据") is False
+        # 元规 10：没命中任何法条 → 默认必问
+        assert proactive.standing_orders_require_ask("完全无关的动作") is True
+
+    def test_v2_tier_change_and_lock(self):
+        ok, _msg = proactive.set_rule_tier("SO-L01", "必问")
+        assert ok is True
+        d = proactive.load_standing_orders(force_reload=True)
+        assert d["tiers"] == {"允许": 0, "必问": 2, "禁止": 1}
+        assert proactive.standing_orders_allow("帮我做后台信息整理") is False
+        # 禁止类双向锁死（元规 9）：禁止→必问 拒绝；必问→禁止 也拒绝
+        ok2, msg2 = proactive.set_rule_tier("SO-032", "必问")
+        assert ok2 is False and "手动改文件" in msg2
+        ok3, _ = proactive.set_rule_tier("SO-L06", "禁止")
+        assert ok3 is False
+
+    def test_v1_four_section_still_works(self):
+        v1 = "\n".join([
+            "## 可以自己干", "", "- 只读查询（天气）", "",
+            "## 必须先问", "", "- 动钱：支付", "",
+            "## 什么时候不打扰", "", "- 深夜", "",
+            "## 什么算例外", "", "- 闹钟",
+        ])
+        with open(self.so, "w", encoding="utf-8") as f:
+            f.write(v1)
+        d = proactive.load_standing_orders(force_reload=True)
+        assert d["valid"] is True
+        assert d["format"] == "v1"
+        assert proactive.standing_orders_allow("帮我查天气") is True
+        assert proactive.standing_orders_require_ask("帮我支付话费") is True

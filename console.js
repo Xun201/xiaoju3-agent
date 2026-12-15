@@ -3653,7 +3653,7 @@ var qrcode = function() {
             gearEl.insertAdjacentHTML('beforebegin',
                 '<button id="todos-undo-btn" title="撤销最近一批待办改动（放弃/完成/依赖等）" '
                 + 'style="display:inline-flex;align-items:center;margin-right:6px;padding:4px 8px;'
-                + 'border:none;background:transparent;color:#6b7280;cursor:pointer;font-size:12px;">↶ 撤销</button>');
+                + 'border:none;background:transparent;color:var(--v0-n500,#6b7280);cursor:pointer;font-size:12px;">↶ 撤销</button>');
         }
     const todosUndoBtn = document.getElementById('todos-undo-btn');
     if (todosUndoBtn) {
@@ -5113,14 +5113,23 @@ _smartScroll();
         // 数据全部来自已有事件库与 proactive.db，前端零计算、零新机制。
         // 目的：让老板一眼看出「小橘今天很懂事」，而不是去翻里程碑文档。
         function fetchDutyToday() {
-            fetch('/api/duty/today')
-                .then(res => res.json())
-                .then(res => {
-                    const d = res.data || {};
-                    const c = d.counts || {};
-                    const rows = [];
-                    rows.push('<div class="dp-row" style="font-weight:600;margin-bottom:6px">'
-                        + escapeHtml(d.summary || '今天暂无记录') + '</div>');
+            // 第10条租约灰字：Promise.all 汇合租约+duty 后再渲染，避免 duty 比 lease 快时不显示。
+            Promise.all([
+                fetch('/api/lease/status').then(r => r.json()).catch(() => ({})),
+                fetch('/api/duty/today').then(r => r.json())
+            ])
+            .then(function (pair) {
+                const leaseText = (pair[0] && pair[0].data && pair[0].data.text) || '';
+                const res = pair[1];
+                const d = res.data || {};
+                const c = d.counts || {};
+                const rows = [];
+                if (leaseText) {
+                    rows.push('<div class="dp-sub" style="margin-bottom:8px">'
+                        + escapeHtml(leaseText) + '</div>');
+                }
+                rows.push('<div class="dp-row" style="font-weight:600;margin-bottom:6px">'
+                    + escapeHtml(d.summary || '今天暂无记录') + '</div>');
                     const tags = [
                         ['把关高危操作', c.hitl],
                         ['跨端任务', c.lease],
@@ -7661,6 +7670,123 @@ _smartScroll();
             });
         loadPersonaCard();   // 人格卡（#271 批 4）：独立容器，与 settings-list 成败互不牵连
         loadRelayCloudCard();   // 批204：我的云中继服务器卡（独立自包含，同模式）
+        loadSoulExportCard();   // 批207：我的意识包卡（同模式）
+    }
+
+
+    // ==================== 我的意识包（批207：一个意识两具身体 · 电脑端） ====================
+    // 把记忆+身份+性格打成一个加密包（Argon2id+AES-GCM，复用 soul_pack，不另写
+    // 加密）。后台线程导出不卡界面；口令两次确认，用完即丢——不进日志、不落盘、
+    // 不进 status 返回体。保存到 xiaoju3_data\soul_exports\，完成可一键打开文件夹。
+    function loadSoulExportCard() {
+        if (!settingsPaneEl || document.getElementById('soul-export-card')) { return; }
+        const card = document.createElement('div');
+        card.id = 'soul-export-card';
+        card.style.cssText = 'background:var(--color-card,#fff);'
+            + 'border:1px solid var(--color-border,#e0e4ec);border-radius:12px;'
+            + 'padding:14px 16px;margin:10px 0;';
+        const title = document.createElement('div');
+        title.style.cssText = 'font-weight:700;font-size:14px;margin-bottom:4px;';
+        title.textContent = '我的意识包（传到手机 / 另一台设备）';
+        const hint = document.createElement('div');
+        hint.style.cssText = 'font-size:12px;color:#9ca3af;margin-bottom:10px;line-height:1.6;';
+        hint.textContent = '把记忆+身份+性格打成一个加密包。这个口令丢了就打不开了——'
+            + '请记在纸上或备忘录，不要存在相册。';
+        card.appendChild(title);
+        card.appendChild(hint);
+        const pw1 = document.createElement('input');
+        pw1.type = 'password';
+        pw1.placeholder = '设置口令（至少 6 位）';
+        pw1.style.cssText = 'width:100%;padding:6px 10px;font-size:13px;'
+            + 'border:1px solid var(--color-border,#e0e4ec);border-radius:8px;'
+            + 'margin-bottom:6px;';
+        card.appendChild(pw1);
+        const pw2 = document.createElement('input');
+        pw2.type = 'password';
+        pw2.placeholder = '再输一次口令（确认）';
+        pw2.style.cssText = 'width:100%;padding:6px 10px;font-size:13px;'
+            + 'border:1px solid var(--color-border,#e0e4ec);border-radius:8px;'
+            + 'margin-bottom:6px;';
+        card.appendChild(pw2);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'header-btn';
+        btn.style.cssText = 'margin-top:6px;';
+        btn.textContent = '导出意识包';
+        const prog = document.createElement('div');
+        prog.style.cssText = 'font-size:13px;margin-top:8px;min-height:18px;white-space:pre-wrap;';
+        card.appendChild(btn);
+        card.appendChild(prog);
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'header-btn';
+        openBtn.style.cssText = 'margin-top:6px;display:none;';
+        openBtn.textContent = '打开所在文件夹';
+        openBtn.addEventListener('click', function () {
+            fetch('/api/soul_export/open_folder', { method: 'POST' })
+                .catch(function () { /* 打不开就让它安静 */ });
+        });
+        card.appendChild(openBtn);
+        function rcSetBusy(busy) {
+            btn.disabled = busy;
+            btn.style.opacity = busy ? '.6' : '1';
+            btn.textContent = busy ? '导出中…' : '导出意识包';
+        }
+        function pollExportJob(jobId, progEl, onDone) {
+            fetch('/api/soul_export/status?job_id=' + encodeURIComponent(jobId))
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (!j || j.code !== 200) { throw new Error((j && j.error) || '查询失败'); }
+                    const d = j.data;
+                    if (!d.done) {
+                        progEl.textContent = '导出中：已完成 ' + (d.done_files || 0)
+                            + ' 个文件 · ' + Math.round((d.total_bytes || 0) / 1048576) + ' MB';
+                        setTimeout(function () { pollExportJob(jobId, progEl, onDone); }, 1000);
+                        return;
+                    }
+                    if (!d.ok) { throw new Error(d.error || '导出失败'); }
+                    onDone(d);
+                })
+                .catch(function (e) {
+                    progEl.textContent = '进度查询失败：' + (e && e.message ? e.message : e);
+                });
+        }
+        btn.addEventListener('click', function () {
+            if (btn.disabled) { return; }
+            if (!pw1.value || pw1.value.length < 6) {
+                prog.textContent = '口令至少 6 位——这个口令丢了就打不开了。';
+                return;
+            }
+            if (pw1.value !== pw2.value) {
+                prog.textContent = '两次输入的口令不一致。';
+                return;
+            }
+            const pass = pw1.value;
+            rcSetBusy(true);
+            prog.textContent = '正在发起导出…';
+            pw1.value = ''; pw2.value = '';   // 用完即清
+            fetch('/api/soul_export/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ passphrase: pass, passphrase2: pass })
+            }).then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (!j || j.code !== 200) {
+                        throw new Error((j && j.error) || '发起失败');
+                    }
+                    pollExportJob(j.data.job_id, prog, function (d) {
+                        prog.textContent = '完成：共 ' + d.files + ' 个文件 · 包 '
+                            + Math.round((d.pack_size || 0) / 1048576) + ' MB · 耗时 '
+                            + (d.elapsed || 0) + ' 秒\n' + (d.path || '');
+                    });
+                })
+                .catch(function (e) {
+                    rcSetBusy(false);
+                    prog.textContent = '导出失败：' + (e && e.message ? e.message : e)
+                        + '（口令错/包损坏都会在这说清楚）';
+                });
+        });
+        settingsPaneEl.appendChild(card);
     }
 
     // ==================== 人格卡（#271 批 4，2026-10-15） ====================
@@ -8945,6 +9071,12 @@ _smartScroll();
     // 但挂在工具面板里，老板一进面板就看见，不用记菜单在哪。
     function renderDutyInto(box) {
         box.textContent = '正在读取今天做了什么…';
+        // 批178：租约灰字（2026-12-11 老板拍板「补」）——与 duty 并行拉取；接口挂/超时
+        // 灰字不出现、duty 照常渲染（降级不拖累，口径同 6.7 弹层）。
+        var leaseTextP = fetch('/api/lease/status')
+            .then(function (r) { return r.json(); })
+            .then(function (j) { return (j && j.text) ? String(j.text) : ''; })
+            .catch(function () { return ''; });
         fetch('/api/duty/today')
             .then(res => res.json())
             .then(res => {
@@ -8979,6 +9111,14 @@ _smartScroll();
                     row.style.cssText = 'font-size:13px;color:var(--v0-n900,#171717);padding:3px 0;';
                     row.textContent = String(it.ts || '').slice(11, 16) + '　' + (it.text || '');
                     wrap.appendChild(row);
+                });
+                // 租约灰字到位后追加（晚到也挂得上——wrap 引用不变）
+                leaseTextP.then(function (txt) {
+                    if (!txt) return;
+                    const lease = document.createElement('div');
+                    lease.style.cssText = 'font-size:12px;color:var(--v0-n400,#a3a3a3);margin-top:8px;';
+                    lease.textContent = txt;
+                    wrap.appendChild(lease);
                 });
                 box.textContent = '';
                 box.appendChild(wrap);
@@ -9630,12 +9770,104 @@ _smartScroll();
                     lanDesc.textContent = '已停止，电脑端已恢复云中继。';
                 });
         });
+        // ── 卡片④：另一台电脑（批208：Console 角色——B 机浏览器输码看板，
+        //    仅查看；只回环可见，端点层也只允许回环签发） ──
+        const pcDivider = document.createElement('div');
+        pcDivider.style.cssText = 'height:1px;background:#e5e7eb;'
+            + 'margin:18px 0 4px;';
+        const pcLabel = makePairSectionLabel('另一台电脑（浏览器看板，仅查看）');
+        const pcBtn = document.createElement('button');
+        pcBtn.type = 'button';
+        pcBtn.style.cssText = 'display:inline-flex;align-items:center;gap:6px;'
+            + 'margin-top:6px;border:1px solid #2563eb;background:#2563eb;'
+            + 'border-radius:8px;padding:6px 16px;font-size:13px;'
+            + 'color:#fff;cursor:pointer;';
+        pcBtn.textContent = '生成另一台电脑的配对码';
+        const pcCodeBox = document.createElement('div');
+        pcCodeBox.style.cssText = 'display:none;margin:10px auto 0;'
+            + 'font-family:Consolas,"Courier New",monospace;font-weight:700;'
+            + 'font-size:64px;line-height:1.15;letter-spacing:10px;'
+            + 'color:#111827;text-align:center;user-select:all;';
+        const pcCountdown = document.createElement('div');
+        pcCountdown.style.cssText = 'display:none;font-size:13px;color:#6b7280;'
+            + 'font-variant-numeric:tabular-nums;margin-top:2px;';
+        const pcDesc = document.createElement('div');
+        pcDesc.style.cssText = 'display:none;font-size:12px;color:#9ca3af;'
+            + 'margin-top:8px;line-height:1.6;';
+        let pcTimer = null;
+        function pcSetBusy(busy) {
+            pcBtn.disabled = busy;
+            pcBtn.style.opacity = busy ? '.6' : '1';
+        }
+        pcBtn.addEventListener('click', function () {
+            if (pcBtn.disabled) { return; }
+            pcSetBusy(true);
+            pcBtn.textContent = '正在生成…';
+            fetch('/api/console/pairing_code', { method: 'POST' })
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (!j || j.code !== 200 || !j.data) {
+                        throw new Error((j && j.error) || '端点返回异常');
+                    }
+                    const d = j.data;
+                    pcCodeBox.style.display = 'block';
+                    pcCodeBox.style.opacity = '1';
+                    pcCodeBox.textContent = d.code;
+                    pcCountdown.style.display = 'block';
+                    pcDesc.style.display = 'block';
+                    fetch('/api/pairing/info').then(function (r) { return r.json(); })
+                        .then(function (info) {
+                            const ips = (((info || {}).data || {}).ips || [])
+                                .filter(function (ip) {
+                                    return String(ip).indexOf('127.') !== 0;
+                                });
+                            const addr = (ips.length ? ips[0] : '这台电脑的IP')
+                                + ':5003/console';
+                            pcDesc.textContent = '在另一台电脑的浏览器打开 http://'
+                                + addr + ' ，输入这个码即可查看看板与聊天'
+                                + '（仅限查看，不能执行操作；码 5 分钟内有效）。';
+                        })
+                        .catch(function () {
+                            pcDesc.textContent = '在另一台电脑的浏览器打开 '
+                                + 'http://这台电脑的IP:5003/console ，输入这个码'
+                                + '即可查看看板与聊天（仅限查看，不能执行操作）。';
+                        });
+                    if (pcTimer !== null) { clearInterval(pcTimer); }
+                    pcTimer = setInterval(function () {
+                        const left = Math.max(0, Math.round(
+                            d.exp - Date.now() / 1000));
+                        pcCountdown.textContent = left > 0
+                            ? ('有效 ' + left + ' 秒（过期后需重新生成）')
+                            : '已过期——请重新生成';
+                        if (left <= 0) {
+                            clearInterval(pcTimer);
+                            pcTimer = null;
+                            pcCodeBox.style.opacity = '.4';
+                        }
+                    }, 1000);
+                })
+                .catch(function (e) {
+                    pcCodeBox.style.display = 'none';
+                    pcCountdown.style.display = 'none';
+                    pcDesc.style.display = 'block';
+                    pcDesc.textContent = '生成失败：'
+                        + (e && e.message ? e.message : '网络错误');
+                })
+                .then(function () {
+                    pcBtn.textContent = '重新生成配对码';
+                    pcSetBusy(false);
+                });
+        });
         // M2.4: 自动刷新定时器随弹窗关闭必须清（防后台继续打 /api/relay/pairing）
         let relayRefreshTimer = null;
         function closePairModal() {
             if (relayRefreshTimer !== null) {
                 clearInterval(relayRefreshTimer);
                 relayRefreshTimer = null;
+            }
+            if (pcTimer !== null) {   // 批208：Console 码倒计时随弹窗关闭清掉
+                clearInterval(pcTimer);
+                pcTimer = null;
             }
             stopPairCountdown();   // M2.8：关弹窗清倒计时
             overlay.remove();
@@ -9654,6 +9886,15 @@ _smartScroll();
         card.appendChild(lanStopBtn);
         card.appendChild(lanBox);
         card.appendChild(lanDesc);
+        if (location.hostname === '127.0.0.1' || location.hostname === 'localhost'
+                || location.hostname === '[::1]') {
+            card.appendChild(pcDivider);
+            card.appendChild(pcLabel);
+            card.appendChild(pcBtn);
+            card.appendChild(pcCodeBox);
+            card.appendChild(pcCountdown);
+            card.appendChild(pcDesc);
+        }
         card.appendChild(doneBtn);
         overlay.appendChild(card);
         overlay.addEventListener('click', function (e) {
@@ -11187,4 +11428,183 @@ document.addEventListener('DOMContentLoaded', function () {
     } else {
         init();
     }
+})();
+
+/* ==================== [批206f②] B 机浏览器 Console 接入（重写版） ====================
+ * 未配对：/api/* 被鉴权门 403 → 自动弹配对门（输 A 机生成的 6 位码）
+ * 配对：POST /api/console/pair → 凭证四件存 localStorage（仅本机）
+ * 已配对：window.fetch 拦截 /api/* 注入 X-XJ3-Identity-* 四头
+ * 回环本机（localhost）零行为。放在文件末尾独立 IIFE，绝不插入 vendor 段。 */
+(function () {
+  var _norm = function (t) {
+    return String(t || "").replace(
+      /[。！？，、；：""''「」『』（）【】《》…·!?,:;"'()\[\]<>\s]/g, ""
+    ).toLowerCase();
+  };
+  function _cred() {
+    try {
+      var raw = localStorage.getItem("xj3_console_cred");
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function _isLocal() {
+    try {
+      var h = location.hostname;
+      return h === "127.0.0.1" || h === "localhost" || h === "[::1]";
+    } catch (e) { return true; }
+  }
+  var _origFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    try {
+      var url = typeof input === "string" ? input
+        : (input && input.url) || String(input);
+      var cred = _cred();
+      if (cred && cred.identity_id && /\/api\//.test(url)
+          && url.indexOf("console/pair") === -1) {
+        init = init || {};
+        init.headers = new Headers(init.headers || {});
+        init.headers.set("X-XJ3-Identity-Id", cred.identity_id);
+        init.headers.set("X-XJ3-Identity-Sig", cred.identity_sig);
+        init.headers.set("X-XJ3-Identity-Exp", String(cred.identity_exp));
+        init.headers.set("X-XJ3-Identity-Device", cred.device_id);
+      }
+      var pr = _origFetch(input, init);
+      if (cred && /\/api\//.test(String(url))
+          && String(url).indexOf("console/pair") === -1) {
+        pr.then(function (resp) {
+          if (resp && resp.status === 403) {
+            if (!cred) {
+              // 未配对：全屏配对门（引导输码）仍是唯一正解
+              if (!document.getElementById("xj3-console-gate")) {
+                showConsoleGate();
+              }
+            } else {
+              // 已配对：只弹可关闭顶部轻提示，不盖页面（批208 验收反馈）
+              resp.clone().json().then(function (j) {
+                showConsoleDenied((j && j.error)
+                  || "该操作需要电脑端身份——B 机浏览器仅可查看看板与聊天");
+              }).catch(function () {
+                showConsoleDenied("该操作需要电脑端身份——B 机浏览器仅可查看看板与聊天");
+              });
+            }
+          }
+        }).catch(function () { });
+      }
+      return pr;
+    } catch (e) { return _origFetch(input, init); }
+  };
+  function showConsoleGate() {
+    if (document.getElementById("xj3-console-gate")) { return; }
+    var gate = document.createElement("div");
+    gate.id = "xj3-console-gate";
+    gate.style.cssText = "position:fixed;inset:0;z-index:99999;background:#0b1220;"
+      + "color:#e5e7eb;display:flex;align-items:center;justify-content:center;";
+    var box = document.createElement("div");
+    box.style.cssText = "text-align:center;max-width:420px;padding:32px;";
+    var h = document.createElement("h2");
+    h.textContent = "B 机浏览器接入";
+    h.style.cssText = "font-size:18px;margin-bottom:12px;";
+    var tip = document.createElement("p");
+    tip.textContent = "在主电脑控制台生成 6 位配对码，输入后即可查看看板与聊天"
+        + "（仅限查看，不能执行操作）。";
+    tip.style.cssText = "font-size:13px;color:#9ca3af;margin-bottom:16px;";
+    var inp = document.createElement("input");
+    inp.placeholder = "输入 6 位配对码";
+    inp.maxLength = 6;
+    inp.style.cssText = "width:200px;padding:8px;font-size:16px;letter-spacing:4px;"
+        + "text-align:center;border:1px solid #374151;border-radius:8px;"
+        + "background:#111827;color:#e5e7eb;";
+    var msg = document.createElement("div");
+    msg.style.cssText = "font-size:13px;margin-top:10px;min-height:18px;color:#f87171;";
+    var btn = document.createElement("button");
+    btn.textContent = "配对并进入";
+    btn.style.cssText = "display:block;margin:16px auto 0;padding:8px 24px;"
+        + "background:#2563eb;color:#fff;border:0;border-radius:8px;cursor:pointer;";
+    var busy = false;
+    btn.addEventListener("click", function () {
+      if (busy) { return; }
+      var code = (inp.value || "").trim();
+      if (code.length !== 6) { msg.textContent = "请输入 6 位配对码"; return; }
+      busy = true;
+      msg.style.color = "#9ca3af";
+      msg.textContent = "正在配对…";
+      _origFetch("/api/console/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: code })
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j || j.code !== 200) {
+          msg.style.color = "#f87171";
+          msg.textContent = (j && j.error) || "配对失败";
+          busy = false;
+          return;
+        }
+        var d = j.data;
+        localStorage.setItem("xj3_console_cred", JSON.stringify({
+          device_id: d.device_id, identity_id: d.identity_id,
+          identity_sig: d.identity_sig, identity_exp: d.identity_exp
+        }));
+        msg.style.color = "#34d399";
+        msg.textContent = "配对成功，正在进入…";
+        setTimeout(function () { location.reload(); }, 600);
+      }).catch(function (e) {
+        msg.style.color = "#f87171";
+        msg.textContent = "配对请求失败：" + (e && e.message ? e.message : e);
+        busy = false;
+      });
+    });
+    box.appendChild(h);
+    box.appendChild(tip);
+    box.appendChild(inp);
+    box.appendChild(btn);
+    box.appendChild(msg);
+    gate.appendChild(box);
+    document.body.appendChild(gate);
+  }
+  // 已配对 Console 的越权提示：顶部可关闭轻条，不盖页面（批208）
+  var _deniedTimer = null;
+  function showConsoleDenied(msg) {
+    var bar = document.getElementById("xj3-console-denied");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "xj3-console-denied";
+      bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99998;"
+        + "display:flex;align-items:center;justify-content:center;"
+        + "background:#7f1d1d;color:#fecaca;padding:8px 44px 8px 14px;"
+        + "font-size:13px;line-height:1.5;text-align:center;";
+      var x = document.createElement("button");
+      x.type = "button";
+      x.setAttribute("aria-label", "关闭提示");
+      x.style.cssText = "position:absolute;right:8px;top:50%;"
+        + "transform:translateY(-50%);width:22px;height:22px;"
+        + "display:flex;align-items:center;justify-content:center;"
+        + "background:transparent;border:0;color:#fecaca;cursor:pointer;padding:0;";
+      x.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none"'
+        + ' stroke="currentColor" stroke-width="2" stroke-linecap="round"'
+        + ' stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      x.addEventListener("click", function () {
+        if (_deniedTimer) { clearTimeout(_deniedTimer); _deniedTimer = null; }
+        bar.remove();
+      });
+      bar.appendChild(x);
+      document.body.appendChild(bar);
+    }
+    var txt = bar.querySelector("span");
+    if (!txt) {
+      txt = document.createElement("span");
+      bar.insertBefore(txt, bar.firstChild);
+    }
+    txt.textContent = String(msg || "");
+    bar.style.display = "flex";
+    if (_deniedTimer) { clearTimeout(_deniedTimer); }
+    _deniedTimer = setTimeout(function () {
+      bar.remove(); _deniedTimer = null;
+    }, 8000);
+  }
+  // 首次进入且无凭证且非回环：弹配对门（回环=主电脑本机，不需要）
+  window.addEventListener("load", function () {
+    try {
+      if (!_isLocal() && !_cred()) { showConsoleGate(); }
+    } catch (e) { /* 忽略 */ }
+  });
 })();

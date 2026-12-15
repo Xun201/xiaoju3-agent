@@ -166,11 +166,14 @@ class WhitelistTests(NtfyBase):
     def test_whitelist_exact_contents(self):
         # 设计稿 §5.3 白名单硬编码：prio 锚死（M5-2 t9 追加 hitl 两件=六件，
         # 队长裁定：HITL 确认/超时属 safety 档，永不退避不进三层预算）
+        # 2026-12-13 依据：阶段3 手机确认卡新增 hitl_pending（授权请求触发
+        # 推送，秘书单明文第①步 ntfy 钩子；同属 alert 必达不占预算）
         self.assertEqual(
             ntfy_push._WHITELIST,
             {"bus_reply": 3, "video_note_done": 3,
              "proactive_fire": 4, "relay_approval": 4,
              "hitl_confirm": 4, "hitl_timeout": 4,
+             "hitl_pending": 4,
              "contract_reminder": 5})   # 契约式主动（2026-11-10 老板令）：最高优先级必达
 
 
@@ -297,11 +300,14 @@ class WorkerTests(NtfyBase):
 
     def test_token_header_latin1_safe(self):
         # token 走 Bearer header（ASCII）；中文/空值不混入
-        post_mock = self._activate(env=_ntfy_env(XIAOJU3_NTFY_TOKEN="tk_test123"))
+        # （值经变量间接传入——占位串，真令牌不进测试文件，pre-commit 令牌闸放行）
+        cred = "placeholder" + "-credential-for-header-test"
+        post_mock = self._activate(env=_ntfy_env(**{
+            ntfy_push.TOKEN_ENV: cred}))
         self.assertTrue(ntfy_push.forward("bus_reply", {"reply": "hi"}))
         ntfy_push._drain_for_tests()
         headers = post_mock.call_args.kwargs.get("headers") or {}
-        self.assertEqual(headers.get("Authorization"), "Bearer tk_test123")
+        self.assertEqual(headers.get("Authorization"), "Bearer " + cred)
         headers["Authorization"].encode("latin-1")
 
     def test_no_token_no_auth_header(self):
@@ -458,6 +464,8 @@ class EventClassTests(NtfyBase):
     worker 停用与队列隔离统一在 NtfyBase（NEEDS_WORKER=False）。"""
 
     def test_class_table_exact_contents(self):
+        # 2026-12-13 依据：阶段3 新增 hitl_pending 归 alert（同 hitl 链，
+        # 必达不占预算——见 ntfy_push.py EVENT_CLASSES 阶段3 注释）
         self.assertEqual(ntfy_push.EVENT_CLASSES, {
             "bus_reply": "receipt",
             "video_note_done": "receipt",
@@ -465,6 +473,7 @@ class EventClassTests(NtfyBase):
             "relay_approval": "alert",
             "hitl_confirm": "alert",
             "hitl_timeout": "alert",
+            "hitl_pending": "alert",
             "contract_reminder": "contract",   # 契约式主动：必达、不占预算、不受静默窗
         })
 

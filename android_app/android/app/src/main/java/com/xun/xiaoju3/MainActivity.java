@@ -1,6 +1,7 @@
 package com.xun.xiaoju3;
 
 import android.Manifest;
+import android.content.Intent;
 import android.os.Bundle;
 import androidx.core.app.ActivityCompat;
 import com.getcapacitor.Bridge;
@@ -27,8 +28,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(RelayBridgePlugin.class);
         // 批204（传文件阶段二·电脑→手机）：字节落进手机「下载」目录
         registerPlugin(FileSaverPlugin.class);
-        // 批204：电脑→手机传文件第二阶段：手机端保存插件
-        registerPlugin(FileSaverPlugin.class);
+        // 批206c（意识包）：手机端读 .xj3soul（流式解密＋轻量记忆 SQLite）
+        registerPlugin(SoulPackPlugin.class);
         super.onCreate(savedInstanceState);
         // 启动即请求运行时权限：相机（扫码配对）+ 麦克风（移动端语音转写，
         // WebView getUserMedia 需宿主持有授权后 onPermissionRequest 才会被放行）
@@ -51,6 +52,17 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bridge != null) {
             bridge.setWebViewClient(new RenderGoneClient(bridge, this));
         }
+    }
+
+    /* 批206d：SAF 选文件结果转发（意识包）——CertInstall 用 9107，
+     * 意识包用 9108，互不撞号；data=null=用户取消（如实回 JS「已取消」）。 */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == 9108) {
+            SoulPackPlugin.onPickResult(resultCode == RESULT_OK ? data : null);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     /**

@@ -47,41 +47,138 @@ MAX_FRAMES_PER_KEY = 2 ** 32  # 纪律上限: 单密钥 <2^32 帧，超限必换
 
 # ---------------- 静态身份密钥（X25519） ----------------
 
-def load_or_create_identity(path: str) -> PrivateKey:
-    """加载或首次生成 X25519 静态身份密钥对，JSON 持久化（chmod 600，路径参数化）。
+_DPAPI_MARKER = "xj3dpapi1:"   # 加密态文件前缀（其后= base64(DPAPI blob)）
 
-    JSON: {"private_key": b64(32B), "public_key": b64(32B), "fingerprint": hex8, "created_at": ...}
-    已存在 -> 读私钥重建（公钥由私钥推导，不信任文件里的公钥字段——单一事实源）。
-    目录不存在 -> makedirs（frozen 部署首启场景）；损坏文件 -> 重新生成身份并告警打印。
+
+def _dpapi_protect(data: bytes) -> bytes:
+    """DPAPI（CurrentUser）加密：只能本机本用户解密，文件拷走即废（批T11）。"""
+    if os.name != "nt":
+        raise OSError("DPAPI 仅 Windows 可用")
+    import ctypes
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", ctypes.c_ulong),
+                    ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    cin = DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    cout = DATA_BLOB()
+    ok = crypt32.CryptProtectData(
+        ctypes.byref(cin), "xiaoju3 tunnel identity", None, None, None,
+        0x1, ctypes.byref(cout))   # 0x1 = CRYPTPROTECT_UI_FORBIDDEN
+    if not ok:
+        raise OSError("CryptProtectData 失败 WinError=%d" % ctypes.get_last_error())
+    out = ctypes.string_at(cout.pbData, cout.cbData)
+    ctypes.windll.kernel32.LocalFree(cout.pbData)
+    return out
+
+
+def _dpapi_unprotect(blob: bytes) -> bytes:
+    if os.name != "nt":
+        raise OSError("DPAPI 仅 Windows 可用")
+    import ctypes
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", ctypes.c_ulong),
+                    ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(blob, len(blob))
+    cin = DATA_BLOB(len(blob), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    cout = DATA_BLOB()
+    ok = crypt32.CryptUnprotectData(
+        ctypes.byref(cin), None, None, None, None, 0x1, ctypes.byref(cout))
+    if not ok:
+        raise OSError("CryptUnprotectData 失败 WinError=%d（本机本用户才解得开）"
+                      % ctypes.get_last_error())
+    out = ctypes.string_at(cout.pbData, cout.cbData)
+    ctypes.windll.kernel32.LocalFree(cout.pbData)
+    return out
+
+
+def _write_identity_protected(path: str, plain_ascii: bytes) -> None:
+    blob = _dpapi_protect(plain_ascii)
+    enc = (_DPAPI_MARKER + base64.b64encode(blob).decode("ascii")).encode("ascii")
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, enc)
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def load_or_create_identity(path: str) -> PrivateKey:
+    """加载或首次生成 X25519 静态身份密钥对（批T11：私钥 DPAPI 加密落盘）。
+
+    文件三态：
+    ① 加密态（xj3dpapi1: 前缀）→ 本机本用户解密；解不开（拷贝自其它机器/
+       用户）→ **拒绝重新生成并抛错**（静默换身份=对端全断连，绝对禁止）；
+    ② 明文 JSON（旧格式）→ 兼容读一次，**立即自动转加密重写**（转写失败
+       保明文可用并打印）；私钥绝不进日志；
+    ③ 不存在 → 新生成并以加密态落盘（非 Windows 环境 DPAPI 不可用=明文
+       兜底并打印，生产全 Windows 不触发）。
+    JSON 明文格式: {"private_key": b64(32B), "public_key": b64, "fingerprint": hex8, ...}
+    公钥由私钥推导，不信任文件里的公钥字段——单一事实源。
     """
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="ascii") as f:
-                data = json.load(f)
+                raw = f.read()
+            if raw.startswith(_DPAPI_MARKER):
+                try:
+                    plain = _dpapi_unprotect(
+                        base64.b64decode(raw[len(_DPAPI_MARKER):].strip()))
+                except OSError as e:
+                    raise RuntimeError(
+                        "身份文件为 DPAPI 加密态但本机解不开（%s）——"
+                        "多半拷贝自其它机器/用户；拒绝自动重新生成"
+                        "（换身份=手机全断连）。恢复原 .bak 或删除文件须老板拍板: %s"
+                        % (e, path))
+                data = json.loads(plain.decode("ascii"))
+            else:
+                data = json.loads(raw)
+                try:
+                    _write_identity_protected(path, raw.encode("ascii"))
+                    print(f"[tunnel-crypto] 私钥原为明文，已自动转 DPAPI 加密存放: {path}")
+                except OSError as _e:
+                    print(f"[tunnel-crypto] 明文转加密失败（暂保明文可用）: {_e}")
             sk_bytes = base64.b64decode(data["private_key"])
             if len(sk_bytes) == KEY_BYTES:
                 return PrivateKey(sk_bytes)
+        except RuntimeError:
+            raise   # 加密态解不开=绝不静默换身份（批T11 红线）
         except (ValueError, KeyError, TypeError, OSError):
-            pass  # 损坏文件 -> 重新生成身份（打印告警；身份指纹会变，对端按新指纹核对）
+            pass  # 明文损坏文件 -> 重新生成身份（打印告警；旧口径保留）
         print(f"[tunnel-crypto] 身份文件损坏，重新生成身份: {path}")
     sk = PrivateKey.generate()
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    pub_b64 = base64.b64encode(bytes(sk.public_key)).decode("ascii")
     doc = {"private_key": base64.b64encode(bytes(sk)).decode("ascii"),
-           "public_key": pub_b64,
+           "public_key": base64.b64encode(bytes(sk.public_key)).decode("ascii"),
            "fingerprint": fingerprint(bytes(sk.public_key)),
            "created_at": time.strftime("%Y-%m-%d %H:%M:%S")}
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.write(fd, json.dumps(doc, indent=2).encode("ascii"))
-    finally:
-        os.close(fd)
-    try:
-        os.chmod(path, 0o600)  # POSIX: 属主读写；Windows: 只读位语义，尽力而为
-    except OSError:
-        pass
+        _write_identity_protected(path, json.dumps(doc, indent=2).encode("ascii"))
+    except OSError as e:
+        # 非 Windows / DPAPI 异常：明文兜底（打印；生产 Windows 不触发）
+        print(f"[tunnel-crypto] 加密落盘失败，退回明文（仅限非 Windows）: {e}")
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, json.dumps(doc, indent=2).encode("ascii"))
+        finally:
+            os.close(fd)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     return sk
 
 

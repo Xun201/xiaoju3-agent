@@ -115,6 +115,56 @@ class HitlE2ETests(unittest.TestCase):
             self.assertIn("phone_a", table)
             self.assertFalse(table["phone_a"]["revoked"])
 
+    # ---------------- 阶段3：手机确认卡数据源（GET /api/hitl/pending） ----------------
+
+    def test_pending_endpoint_sanitized(self):
+        """阶段3：pending 只出脱敏字段——nonce/tool/target 末级名/exp/ticket；
+        绝不含完整路径与参数原文（脱敏红线）。"""
+        import xiaoju3_dashboard as dashboard
+        client = dashboard.app.test_client()
+        reply = tools._deny_high_risk(
+            "delete_file", {"path": r"F:\tmp\secret_dir\file.txt"})
+        self.assertIn("挑战 nonce", reply)
+        r = client.get("/api/hitl/pending")
+        self.assertEqual(r.status_code, 200)
+        data = r.get_json()["data"]
+        raw = r.get_data(as_text=True)
+        mine = [i for i in data["items"] if i["tool"] == "delete_file"]
+        self.assertGreaterEqual(len(mine), 1)
+        it = mine[0]
+        for key in ("nonce", "ticket", "tool", "target", "exp", "ttl_left"):
+            self.assertIn(key, it)
+        self.assertNotIn("args", it)          # 参数原文键绝不出现
+        self.assertNotIn("command", raw)      # 命令原文键绝不出现
+        self.assertNotIn("secret_dir", raw)   # 完整路径/目录名绝不出现
+        self.assertEqual(it["target"], "file.txt")   # 只出末级名
+
+    def test_pending_expires_and_sweeps(self):
+        """阶段3：过期票据被 pending 顺带 sweep——不再返回且置 CANCELLED。"""
+        import xiaoju3_dashboard as dashboard
+        client = dashboard.app.test_client()
+        tools._deny_high_risk("delete_file", {"path": "x.txt"})
+        nonce = next(iter(tools._HITL_PENDING))
+        sess = tools._HITL_PENDING[nonce]["sess"]
+        sess.exp_ts = 1   # 置为已过期
+        r = client.get("/api/hitl/pending")
+        items = [i for i in r.get_json()["data"]["items"]
+                 if i["nonce"] == nonce.hex()]
+        self.assertEqual(items, [])
+        self.assertEqual(sess.state, hitl_token.CANCELLED)
+
+    def test_ntfy_hitl_pending_copy(self):
+        """阶段3：推送文案只写「小橘需要授权 · 目标末级名」——
+        工具名/命令原文一律不出网（脱敏红线）。"""
+        import ntfy_push
+        s = ntfy_push._summary("hitl_pending", {
+            "tool": "delete_file", "command": "rm -rf /",
+            "target": "file.txt"})
+        self.assertIn("小橘需要授权", s)
+        self.assertIn("file.txt", s)
+        self.assertNotIn("rm -rf", s)
+        self.assertNotIn("delete_file", s)
+
 
 if __name__ == "__main__":
     unittest.main()

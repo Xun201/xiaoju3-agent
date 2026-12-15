@@ -277,7 +277,10 @@ class AggregatorPanelTests(unittest.TestCase):
             "const compact = !todoEditing && pendingTotal > 5"
             " && collapsedGroups.length === 0;", js)   # 2026-10-30 折叠交互后退出紧凑
         self.assertIn("let compactQuota = 5;", js)
-        self.assertIn("const pendingRows = group.filter(t => t.status !== 'done');", js)
+        # 2026-12-10 锚更新：产品已加 abandoned 状态过滤（console.js:3564），
+        # 归档/废弃待办不再计入紧凑视图配额；旧两态锚过时（当前与改前备份
+        # 均 0 命中，非本轮改动引起），按真实代码更新，断言不减弱。
+        self.assertIn("const pendingRows = group.filter(t => t.status !== 'done' && t.status !== 'abandoned');", js)
         self.assertIn("还有 ${compactHidden} 项待办…", js)
         self.assertIn('li.todo-more', html)   # 尾行样式
         # 截断只发生在非编辑分支（todoEditing 全量渲染不受影响）

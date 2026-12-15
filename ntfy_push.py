@@ -47,6 +47,7 @@ _WHITELIST = {
     "relay_approval": 4,
     "hitl_confirm": 4,
     "hitl_timeout": 4,
+    "hitl_pending": 4,   # 阶段3：授权请求卡触发推送（alert 必达不占预算）
     "contract_reminder": 5,   # 契约式主动：最高推送优先级（用户自己定的闹钟）
 }
 
@@ -58,6 +59,7 @@ _LABELS = {
     "relay_approval": "中继审批",
     "hitl_confirm": "熔断确认",
     "hitl_timeout": "熔断超时",
+    "hitl_pending": "小橘需要授权",   # 阶段3：文案只写「小橘需要授权 · 目标末级名」
     "contract_reminder": "契约提醒",   # M5.5：用户自己设定的闹钟/提醒（契约式主动）
 }
 
@@ -75,6 +77,7 @@ EVENT_CLASSES = {
     "relay_approval": "alert",
     "hitl_confirm": "alert",
     "hitl_timeout": "alert",
+    "hitl_pending": "alert",   # 阶段3：授权请求=必达，不进三层预算
     # [契约式主动 2026-11-10 老板补充令] 用户明确设定的闹钟/提醒 > 一切抗打扰
     # 策略：必达、不占骚扰预算、不参与退避（静默窗照推）。无 user 出处的时间点
     # 仍走 care/environment 推断，绝不允许自己脑补成 contract。
@@ -120,6 +123,10 @@ def _summary(event_type, payload):
                                        str(p.get("result") or "?")[:20])
     elif event_type == "hitl_timeout":
         base = "高危操作 {} 预留超时，已自动取消".format(str(p.get("tool") or "?")[:40])
+    elif event_type == "hitl_pending":
+        # 阶段3 授权请求卡：只出「小橘需要授权 · 目标末级名」，
+        # 工具名/命令/参数原文一律不出网（脱敏红线同 §5.2）
+        base = "小橘需要授权 · {}".format(str(p.get("target") or "桌面")[:30])
     else:
         base = _LABELS.get(event_type, "事件通知")
     return "{}，详情看控制台".format(base)[:SUMMARY_MAX]

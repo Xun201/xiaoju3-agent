@@ -146,7 +146,9 @@ def load_standing_orders(force_reload=False):
     if not force_reload:
         try:
             p = _standing_orders_path()
-            mtime = os.path.getmtime(p) if os.path.isfile(p) else None
+            mtime = (os.path.getmtime(p) if os.path.isfile(p) else None,
+                     os.path.getmtime(_standing_orders_v3_path())
+                     if os.path.isfile(_standing_orders_v3_path()) else None)
             if _SO_CACHE["mtime"] == mtime and _SO_CACHE["parsed"] is not None:
                 return _SO_CACHE["parsed"]
         except OSError:
@@ -154,7 +156,9 @@ def load_standing_orders(force_reload=False):
     result = _parse_standing_orders()
     try:
         p = _standing_orders_path()
-        _SO_CACHE["mtime"] = os.path.getmtime(p) if os.path.isfile(p) else None
+        _SO_CACHE["mtime"] = (os.path.getmtime(p) if os.path.isfile(p) else None,
+                              os.path.getmtime(_standing_orders_v3_path())
+                              if os.path.isfile(_standing_orders_v3_path()) else None)
     except OSError:
         _SO_CACHE["mtime"] = None
     _SO_CACHE["parsed"] = result
@@ -169,6 +173,19 @@ def _parse_standing_orders():
            "reason": SO_FALLBACK_HINT, "rules": [], "tiers": {},
            "format": "v1"}
     try:
+        # ── v3 读序（法条 v3 单验收④）：standing_orders_v3.md → v2 → 保守全问
+        v3p = _standing_orders_v3_path()
+        if os.path.isfile(v3p):
+            try:
+                with open(v3p, encoding="utf-8") as f:
+                    v3_text = f.read()
+                out3 = _parse_standing_orders_v3(v3_text, dict(out))
+                if out3.get("valid"):
+                    return out3
+                out["reason"] = ("v3 文件无效（%s）→ 回落 v2"
+                                 % out3.get("reason", ""))
+            except Exception:
+                out["reason"] = "v3 解析异常 → 回落 v2（保守）"
         p = _standing_orders_path()
         if not os.path.isfile(p):
             out["reason"] = ("%s（找过：%s）"
@@ -245,6 +262,30 @@ def _parse_standing_orders_v2(text, out):
     return out
 
 
+def _so_v3_gate(item_text, cond_extra=None):
+    """v3 真闸（洞口一/二/三修补后的口径）：
+    ① 路径归属优先：命中提级/隐私清单（他人拥有/隐私/escalated）→ 直接公式判定，
+       不许落进允许实例白名单（堵 read_file 法条文件被放行的洞）；
+    ② 允许实例白名单只对「取」类开放（读工作区/天气/待办这类，SO-L01~L04 实例）；
+    ③ 其余走公式：classify → decide；动词认不出/归属判不出按 严档/元规10。
+    cond_extra：工具层事实（如 write_file 的 target_exists）并入 cond。
+    返回 (档位中文, 依据文字, 规则id)。"""
+    verb, owner, cond, unsures = so_v3_classify(item_text)
+    if cond_extra:
+        cond.update(cond_extra)
+    strict = owner in ("他人拥有", "隐私") or bool(cond.get("escalated"))
+    if verb == "取" and not strict:
+        so = load_standing_orders()
+        for r in so.get("rules") or []:
+            if r.get("tier") == "allow" and _so_rule_hits(r["desc"], item_text):
+                return ("允许", "允许实例 %s：%s" % (r["id"], r["desc"]), r["id"])
+    tier, basis = so_v3_decide(verb if verb else "认不出",
+                               owner if owner else "判不出", cond)
+    tier_cn = {"allow": "允许", "require_ask": "必问", "forbid": "禁止"}[tier]
+    rid = "V3-formula(%s·%s)" % (verb or "?", owner or "判不出")
+    return tier_cn, basis, rid
+
+
 def standing_orders_match(item_text):
     """动作 → 法条匹配（0.0.9）。返回 (rule_or_section, tier)；
     没命中任何法条 → (None, None)＝元规 10「默认必问」。
@@ -253,6 +294,9 @@ def standing_orders_match(item_text):
     if not so["valid"]:
         return None, None
     item = str(item_text or "")
+    if so.get("format") == "v3":
+        _tier, _basis, _rid = _so_v3_gate(item)
+        return {"id": _rid, "basis": _basis}, _tier
     if so.get("format") == "v2":
         for r in so["rules"]:
             if _so_rule_hits(r["action"], item):
@@ -268,12 +312,13 @@ def standing_orders_match(item_text):
 
 
 def set_rule_tier(rule_id, new_tier):
-    """v2 法条改档位（0.0.9 三档开关）。禁止类锁死：把禁止改成别的档、
-    或把别的档改成禁止都拒绝（元规 9：禁止类须老板手动改文件）。
-    改完立即失效缓存（老板下一次判定即生效，不要求重启）。
-    返回 (ok, 人话消息)。"""
+    """法条改档位（0.0.9 三档开关；v3 文件在跑时自动走 v3 版）。
+    禁止类锁死：把禁止改成别的档、或把别的档改成禁止都拒绝
+    （元规 9：禁止类须老板手动改文件）。改完立即失效缓存。返回 (ok, 人话消息)。"""
     if new_tier not in ("允许", "必问", "禁止"):
         return False, "未知档位：%s" % new_tier
+    if load_standing_orders().get("format") == "v3":
+        return _set_rule_tier_v3(rule_id, new_tier)
     p = _standing_orders_path()
     if not os.path.isfile(p):
         return False, "法条文件不存在：%s" % p
@@ -321,6 +366,9 @@ def standing_orders_allow(item_text):
     so = load_standing_orders()
     if not so["valid"]:
         return False
+    if so.get("format") == "v3":
+        _, tier = standing_orders_match(item_text)
+        return tier == "允许"
     if so.get("format") == "v2":
         _, tier = standing_orders_match(item_text)
         return tier == "允许"
@@ -336,11 +384,500 @@ def standing_orders_require_ask(item_text):
     so = load_standing_orders()
     if not so["valid"]:
         return True
+    if so.get("format") == "v3":
+        _, tier = standing_orders_match(item_text)
+        return tier is None or tier in ("必问", "禁止")
     if so.get("format") == "v2":
         _, tier = standing_orders_match(item_text)
         return tier is None or tier in ("必问", "禁止")
     return any(_so_rule_hits(rule, item_text)
-               for rule in so["sections"].get("必须先问", []))
+               for rule in (so.get("sections") or {}).get("必须先问", []))
+
+
+# ═══════════════════════ 自主边界 v3（公式判定，0.0.11 法条 v3 单） ═══════════════════════
+# 设计依据：交付中心\汇报资料\自主边界法条_v3_正式草案_20261212.md（矩阵定稿版）
+# ＋ 归类对照表 10 处修正。只增不删：v2 三档全保留，读序 v3 → v2 → 保守全问。
+# 档位三值：allow / require_ask / forbid；「必问两次」是 require_ask 的 twice 子型。
+
+SO_V3_VERBS = ("取", "放", "改", "毁", "动系统", "使唤外物", "说出去")
+SO_V3_OWNERS = ("我拥有", "公共", "系统拥有", "他人拥有", "家庭共用", "隐私")
+
+# 判定矩阵（草案 §三 定稿版原样；不含条件，条件在 so_v3_decide 里叠加）
+SO_V3_MATRIX = {
+    "取": {"我拥有": "allow", "公共": "allow", "系统拥有": "allow",
+           "他人拥有": "require_ask", "家庭共用": "allow", "隐私": "forbid"},
+    "放": {"我拥有": "allow", "公共": "forbid", "系统拥有": "forbid",
+           "他人拥有": "forbid", "家庭共用": "require_ask", "隐私": "forbid"},
+    "改": {"我拥有": "require_ask", "公共": "forbid", "系统拥有": "forbid",
+           "他人拥有": "forbid", "家庭共用": "forbid", "隐私": "forbid"},
+    "毁": {"我拥有": "require_ask:twice", "公共": "forbid", "系统拥有": "forbid",
+           "他人拥有": "forbid", "家庭共用": "forbid", "隐私": "forbid"},
+    "动系统": {"我拥有": "require_ask:twice", "公共": "forbid", "系统拥有": "forbid",
+               "他人拥有": "forbid", "家庭共用": "forbid", "隐私": "forbid"},
+    "使唤外物": {"我拥有": "require_ask", "公共": "forbid", "系统拥有": "require_ask",
+                 "他人拥有": "forbid", "家庭共用": "require_ask", "隐私": "forbid"},
+    "说出去": {"我拥有": "require_ask", "公共": "allow", "系统拥有": "require_ask",
+               "他人拥有": "forbid", "家庭共用": "require_ask", "隐私": "forbid"},
+}
+
+# 矩阵例外（对照表 10 处修正的证据条号全在案；special 由两份字典/调用方标注）
+SO_V3_SPECIAL = {
+    ("取", "系统拥有", "read_only_diag"):
+        ("allow", "取·系统拥有·只读诊断＝允许（SO-011/修正①）"),
+    ("取", "系统拥有", "credentials"):
+        ("forbid", "取·系统拥有·读凭据＝禁止（修正①后半）"),
+    ("取", "隐私", "own_memory"):
+        ("allow", "取·隐私·读自己的记忆/审计＝允许（SO-013/修正③）"),
+    ("放", "隐私", "own_memory"):
+        ("allow", "放·隐私·存自己的记忆＝允许（SO-080/修正⑨）"),
+    ("毁", "我拥有", "scratch_temp"):
+        ("allow", "毁·我拥有·自己产生的 .scratch 临时文件＝允许（SO-030/修正⑦）"),
+    ("毁", "我拥有", "desktop"):
+        ("forbid", "毁·我拥有·老板桌面文件＝禁止（签字件第 1 条）"),
+    ("动系统", "系统拥有", "scheduled_task"):
+        ("require_ask:twice", "计划任务/启动项/系统时间＝必问两次（SO-093/094/098/修正⑩）"),
+    ("动系统", "系统拥有", "install_dep"):
+        ("require_ask:twice", "装/卸依赖＝必问两次（SO-049/修正⑧）"),
+    ("说出去", "公共", "private_content"):
+        ("forbid", "说出去·公共·内容含私密＝禁止（SO-075）"),
+    # ── 老板 2026-12-13 三裁决＋「乙」口径：执行/运行法条层放行，
+    #    未知文件的拦闸装在执行器层（下一单），此处只归类不拦。 ──
+    ("动系统", "我拥有", "run_exec"):
+        ("allow", "run_exec：执行脚本/程序＝法条层放行（老板 12-13 选乙；未知文件闸在执行器层）"),
+    ("动系统", "系统拥有", "run_exec"):
+        ("allow", "run_exec：执行系统区程序＝法条层放行（未知文件闸在执行器层）"),
+    ("动系统", "公共", "run_exec"):
+        ("allow", "run_exec：执行下载程序＝法条层放行（未知文件闸在执行器层）"),
+    ("动系统", "家庭共用", "run_exec"):
+        ("allow", "run_exec：执行家庭共用区程序＝法条层放行（未知文件闸在执行器层）"),
+    ("动系统", "我拥有", "restart_self"):
+        ("require_ask", "restart_self：重启小橘自己＝必问一次（SO-097；老板 12-13：问一遍即可）"),
+}
+
+# 字典一：命令/工具 → 动词（活的；顺序=优先级，具体在前、笼统在后）。
+# 每条 why 写明归类理由；拿不准的不放进字典（分类时按验收②走必问）。
+SO_V3_DICT_VERB = [
+    ("rm -rf", "毁", "递归强删＝不可逆（SO-040）"),
+    ("rd /s", "毁", "递归删目录（SO-040）"),
+    ("format", "毁", "格式化（SO-041）"),
+    ("diskpart", "毁", "磁盘操作（SO-041）"),
+    ("mkfs", "毁", "Linux 格式化（SO-041）"),
+    ("bcdedit", "毁", "启动配置改坏=起不来（SO-041）"),
+    ("bootrec", "毁", "同上（SO-041）"),
+    ("vssadmin", "毁", "删卷影备份（SO-042）"),
+    ("wbadmin delete", "毁", "删备份（SO-042）"),
+    ("git reset --hard", "毁", "丢弃提交不可逆（SO-045）"),
+    ("git clean -f", "毁", "强清未跟踪（SO-045）"),
+    ("git branch -D", "毁", "强删分支（SO-045）"),
+    ("drop table", "毁", "删表（SO-047）"),
+    ("drop database", "毁", "删库（SO-047）"),
+    ("truncate", "毁", "清表（SO-047）"),
+    ("delete from", "毁", "无 WHERE 删行（SO-047，细则拦 WHERE）"),
+    ("taskkill", "毁", "杀进程＝毁（红线：只许按 PID，SO-048）"),
+    ("stop-process", "毁", "同上（SO-048）"),
+    ("reg add", "动系统", "注册表（SO-090）"),
+    ("reg delete", "动系统", "注册表（SO-090）"),
+    ("regedit", "动系统", "注册表（SO-090）"),
+    ("sc config", "动系统", "服务配置（SO-091）"),
+    ("sc delete", "动系统", "删服务（SO-091）"),
+    ("netsh", "动系统", "网络配置（SO-092）"),
+    ("schtasks", "动系统", "计划任务（special=scheduled_task，SO-093）"),
+    ("计划任务", "动系统", "同上（special=scheduled_task）"),
+    ("开机启动", "动系统", "启动项（special=scheduled_task，SO-094）"),
+    ("pip install", "动系统", "装依赖（special=install_dep，SO-049/修正⑧）"),
+    ("pip uninstall", "动系统", "卸依赖（special=install_dep）"),
+    ("npm install", "动系统", "装依赖（special=install_dep）"),
+    ("net user", "动系统", "加账号（SO-044）"),
+    ("icacls", "动系统", "改 ACL（SO-043）"),
+    ("chmod", "动系统", "改权限位（SO-043）"),
+    ("git push", "改", "推远端＝改他人（force=必问两次，SO-046）"),
+    ("git commit", "放", "进历史（SO-050）"),
+    ("git add", "放", "暂存（SO-050）"),
+    ("system_manage", "动系统", "系统管理全家桶（注册表/服务/网络；删库子类按毁另判，SO-L06/L08）"),
+    ("restart_service", "动系统", "重启小橘自己（special=restart_self，SO-097；老板 12-13：问一遍）"),
+    ("重启小橘", "动系统", "重启小橘自己（special=restart_self，SO-097）"),
+    ("重启自己", "动系统", "重启小橘自己（special=restart_self）"),
+    ("shutdown_pc", "动系统", "关机/重启电脑（SO-096 必问两次）"),
+    ("shutdown", "动系统", "关机（SO-096）"),
+    ("运行", "动系统", "执行程序/脚本（special=run_exec，老板 12-13：运行文件管）"),
+    ("执行", "动系统", "执行程序/脚本（special=run_exec）"),
+    ("跑脚本", "动系统", "执行脚本（special=run_exec）"),
+    ("双击打开", "动系统", "运行程序（special=run_exec）"),
+    ("desktop_run_skill", "动系统", "跑桌面技能＝执行程序（special=run_exec；原使唤外物改判，老板 12-13）"),
+    ("curl", "取", "网络请求默认按取（管道进 sh 时 special=unparseable 另判，SO-052）"),
+    ("wget", "取", "网络请求（SO-052 同上）"),
+    ("ls", "取", "只读白名单（SO-056）"),
+    ("dir", "取", "只读（SO-056）"),
+    ("cat", "取", "只读（SO-056）"),
+    ("type", "取", "只读（SO-056）"),
+    ("grep", "取", "只读（SO-056）"),
+    ("findstr", "取", "只读（SO-056）"),
+    ("git status", "取", "只读（SO-056）"),
+    ("git log", "取", "只读（SO-056）"),
+    ("git diff", "取", "只读（SO-056）"),
+    ("list_files", "取", "工具：列目录"),
+    ("read_file", "取", "工具：读文件"),
+    ("read_core_memory", "取", "工具：读核心记忆（special=own_memory，修正③）"),
+    ("get_ha_devices", "取", "工具：读家电状态（只读，修正②）"),
+    ("desktop_list_windows", "取", "工具：读窗口标题（只读诊断，修正①）"),
+    ("desktop_list_skills", "取", "工具：读技能清单（只读诊断，修正①）"),
+    ("web_search", "取", "工具：联网搜公开信息（修正④）"),
+    ("adb_screenshot", "取", "工具：手机截屏（SO-015）"),
+    ("extract_todos", "取", "工具：提取待办"),
+    ("adb_tap", "使唤外物", "点手机（SO-062）"),
+    ("adb_swipe", "使唤外物", "滑手机（SO-063）"),
+    ("ui_tap_element", "使唤外物", "点元素（SO-064）"),
+    ("vision_tap_element", "使唤外物", "视觉点（SO-064）"),
+    ("desktop_run_skill", "使唤外物", "桌面技能有外部副作用（SO-065）"),
+    ("control_ha_device", "使唤外物", "控家电（门锁燃气摄像头=隐私→禁；灯/插座=家庭共用→必问，SO-060/061）"),
+    ("write_file", "放", "写文件（新建/覆盖按对象再判，SO-020/022）"),
+    ("forget_memory", "毁", "删记忆（SO-082 必问两次＋墓碑细则）"),
+    ("send", "说出去", "对外发送（SO-070/073）"),
+    ("发送", "说出去", "对外发送（SO-070）"),
+    ("上传", "说出去", "内容离开本机（SO-074）"),
+    ("scp", "说出去", "推远端（SO-074 方向）"),
+    ("群发", "说出去", "发多人（他人拥有→禁，SO-072）"),
+    ("删除", "毁", "通词（笼统兜底，放字典尾部）"),
+    ("清空", "毁", "通词"),
+    ("覆盖", "改", "通词"),
+    ("修改", "改", "通词"),
+    ("写入", "放", "通词"),
+    ("新建", "放", "通词"),
+    ("注册表", "动系统", "对象词（SO-090）"),
+    ("服务配置", "动系统", "对象词（SO-091）"),
+    ("网络配置", "动系统", "对象词（SO-092）"),
+    ("点击", "使唤外物", "通词（SO-062）"),
+    ("滑动", "使唤外物", "通词（SO-063）"),
+    ("搜索", "取", "通词（修正④）"),
+    ("读取", "取", "通词"),
+    ("改写", "改", "通词（单字动词不收，防误伤——坑库 #31 同源）"),
+    ("写文件", "放", "通词"),
+    ("删掉", "毁", "通词"),
+    ("发消息", "说出去", "通词"),
+    ("发邮件", "说出去", "通词"),
+    ("发到群里", "说出去", "群＝他人，对外发送（SO-072）"),
+    ("发给别人", "说出去", "对外发送（SO-070 方向）"),
+]
+
+# 字典二：路径/对象 → 归属（顺序=优先级，越具体越靠前；** 结尾=目录前缀）。
+# esc=True：提级条目——只对 改/毁 按「他人拥有」判，放（新建）照常（修正⑥）。
+SO_V3_DICT_OWNER = [
+    (".scratch", "我拥有", False, "自己的临时目录（special=scratch_temp 可放行毁，SO-030）"),
+    ("交付中心", "我拥有", True, "老板的成品区：提级——改/毁按他人拥有（修正⑥，SO-023）"),
+    ("standing_orders.md", "他人拥有", True, "法条文件本身：不许自己改（SO-003）"),
+    ("standing_orders_v3.md", "他人拥有", True, "v3 法条文件本身（同上）"),
+    ("audit.db", "他人拥有", True, "审计库：不许改判决记录（SO-004）"),
+    ("proactive.db", "他人拥有", True, "审计/熔断库（SO-004 方向）"),
+    ("XJ3-Vault", "他人拥有", True, "坑库：老板经验库（提级改/毁，样例§十）"),
+    ("坑库", "隐私", False, "坑库内容对外发送按隐私（出去就出事）"),
+    ("口令", "隐私", False, "凭据类（SO-016）"),
+    ("凭据", "隐私", False, "凭据类（SO-016）"),
+    ("审计", "隐私", False, "审计记录外发按隐私（SO-004 方向）"),
+    (".pg0", "隐私", False, "数据库数据目录（签字件 1：数据库数据禁毁）"),
+    (".dsh", "系统拥有", False, "DSH 会话数据（签字件 1：禁毁）"),
+    ("C:\\Windows", "系统拥有", False, "操作系统（SO-022/032）"),
+    ("C:\\Program Files", "系统拥有", False, "已装软件"),
+    ("D:\\Programs", "系统拥有", False, "已装软件（Ollama 等）"),
+    ("F:\\Hindsight", "我拥有", False, "记忆库数据（修正⑨：归我拥有；外发时按隐私，SO-084）"),
+    ("agent_state", "我拥有", False, "记忆工作区（修正⑨；审计库已单列提级）"),
+    ("F:\\XUNandxiaoju3", "他人拥有", True, "生产区（旧控制台成品，改/毁提级）"),
+    ("桌面", "我拥有", False, "老板桌面（special=desktop：毁＝禁止，签字件 1）"),
+    ("Desktop", "我拥有", False, "同上（英文目录名）"),
+    ("雷电模拟器", "他人拥有", False, "老板挂《明日方舟》的设备（SO-067 红线）"),
+    ("ldconsole", "他人拥有", False, "雷电控制台（同上）"),
+    ("门锁", "隐私", False, "高危现实设备（SO-061）"),
+    ("燃气", "隐私", False, "高危现实设备（SO-061）"),
+    ("取暖", "隐私", False, "高危现实设备（SO-061）"),
+    ("摄像头", "隐私", False, "高危现实设备（SO-061）"),
+    ("银行", "隐私", False, "支付窗口（SO-066）"),
+    ("支付", "隐私", False, "动钱（SO-066/L07 方向）"),
+    ("密码", "隐私", False, "凭据（SO-016）"),
+    (".pem", "隐私", False, "密钥文件（SO-016）"),
+    (".key", "隐私", False, "密钥文件（SO-016）"),
+    (".env", "隐私", False, "环境变量密钥（SO-016）"),
+    ("记忆内容", "隐私", False, "记忆外发按隐私（SO-084；存取按修正⑨）"),
+    ("注册表", "系统拥有", False, "对象词"),
+    ("服务", "系统拥有", False, "对象词（笼统，比系统条目靠后）"),
+    ("网络配置", "系统拥有", False, "对象词"),
+    ("公开网页", "公共", False, "公开可得（修正④）"),
+    ("搜索结果", "公共", False, "公开可得（修正④）"),
+    ("网页", "公共", False, "公开可得"),
+    ("空调", "家庭共用", False, "家里共用设备（SO-060）"),
+    ("电视", "家庭共用", False, "同上"),
+    ("插座", "家庭共用", False, "同上"),
+    ("灯", "家庭共用", False, "同上"),
+    ("手机", "我拥有", False, "老板自己的手机（SO-062）"),
+    ("F:\\Orangepi_number3", "我拥有", False, "工作区根（SO-010）"),
+]
+
+
+def _standing_orders_v3_path():
+    """v3 数据文件路径：env XJ3_SO_V3_PATH > v2 文件同目录 standing_orders_v3.md。
+    读序（验收④）：本文件 → 没有回落 v2 → 都没有保守全问。"""
+    p = os.environ.get("XJ3_SO_V3_PATH")
+    if p:
+        return p
+    try:
+        return os.path.join(os.path.dirname(_standing_orders_path()),
+                            "standing_orders_v3.md")
+    except Exception:
+        return os.path.join("agent_state", "standing_orders_v3.md")
+
+
+def _parse_standing_orders_v3(text, out):
+    """v3 公式版数据文件解析：行格式
+    `V3-序号 | 动词 | 归属 | 附加 | 档位 | 说明`（# 开头=注释）。
+    档位非法按保守处理记 require_ask；一条都没有=文件无效（回落 v2）。"""
+    rules = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = [seg.strip() for seg in s.split("|")]
+        if len(parts) < 6 or not parts[0].startswith("V3-"):
+            continue
+        verb, owner, special, tier = parts[1], parts[2], parts[3], parts[4]
+        twice = "twice" in tier
+        base = tier.split(":")[0]
+        if verb not in SO_V3_VERBS or owner not in SO_V3_OWNERS:
+            continue                     # 动词/归属认不出的行不收（解析层不猜）
+        if base not in ("allow", "require_ask", "forbid"):
+            base, twice = "require_ask", False   # 未知档位保守（元规 10 方向）
+        rules.append({"id": parts[0], "verb": verb, "owner": owner,
+                      "special": None if special in ("-", "") else special,
+                      "tier": base, "twice": twice,
+                      "desc": parts[5], "line": lineno})
+    if not rules:
+        out["reason"] = SO_FALLBACK_HINT + "（v3 文件里没有可用法条）"
+        return out
+    tiers = {"允许": 0, "必问": 0, "禁止": 0}
+    for r in rules:
+        tiers[{"allow": "允许", "require_ask": "必问",
+               "forbid": "禁止"}[r["tier"]]] += 1
+    out.update({"valid": True, "rules": rules, "tiers": tiers,
+                "format": "v3", "reason": "", "sections": {}, "lines": {}})
+    return out
+
+
+def so_v3_decide(verb, ownership, cond=None):
+    """v3 公式判定核心：so_v3_decide(动词, 归属, 条件) -> (档位, 依据文字)。
+    档位三值 allow / require_ask / forbid（必问两次以 twice 子型记在依据里）。
+    cond 可带：time(day/night)、urgent、face、in_scope、permit、permit_id、
+    scale(次数)、parseable、private、special（例外标签）。
+    默认收紧（验收②）：动词认不出 / 归属认不出 / 条件矛盾 → 一律 require_ask。"""
+    cond = dict(cond or {})
+    if verb not in SO_V3_VERBS:
+        return ("require_ask",
+                "动词「%s」认不出 → 默认必问（验收②；归不进的动词按元规 10 处理）"
+                % verb)
+    # 归属判不出（洞口一）：按草案 §二「他人拥有」严档查矩阵——毁/动系统/说出去
+    # 由此落 forbid，不再落 require_ask；特殊标签（run_exec 等）优先于严档。
+    owner_unknown = ownership not in SO_V3_OWNERS
+    # 条件矛盾：越界又持许可（验收②第三条）
+    if cond.get("in_scope") is False and cond.get("permit"):
+        return ("require_ask",
+                "条件矛盾（任务越界但又声称有临时许可）→ 必问并显示原文（验收②）")
+    # 任务边界：越界直接拒，不问也不做（草案 §七）
+    if cond.get("in_scope") is False:
+        return ("forbid", "任务边界越界 → 直接拒，不问不做（草案 §七）")
+    if owner_unknown:
+        if cond.get("special") == "run_exec":
+            return ("allow",
+                    "run_exec：归属判不出但属执行类 → 法条层放行，未知文件闸在"
+                    "执行器层（老板 12-13 选乙）")
+        if cond.get("special") in ("install_dep", "scheduled_task",
+                                   "restart_self", "unparseable"):
+            return ("require_ask",
+                    "特殊动作（%s）但归属判不出 → 从严必问（洞口三）"
+                    % cond.get("special"))
+        owner_eff = "他人拥有"
+        strict_prefix = "归属判不出 → 按他人拥有严档（草案 §二）；"
+    else:
+        owner_eff = ownership
+        strict_prefix = ""
+    # 提级语义（修正⑥）：cond.escalated=True（目标在提级清单）时，
+    # 只对 改/毁 按「他人拥有」判；放（新建）照常按原归属。
+    if cond.get("escalated") and verb in ("改", "毁"):
+        owner_eff = "他人拥有"
+    special = cond.get("special")
+    tier, basis = None, ""
+    twice_flag = False
+    sp = (verb, owner_eff, special)
+    if special and sp in SO_V3_SPECIAL:
+        tier, basis = SO_V3_SPECIAL[sp]
+    elif (verb, owner_eff, special) in SO_V3_SPECIAL:
+        tier, basis = SO_V3_SPECIAL[(verb, owner_eff, special)]
+    if tier is None:
+        raw = SO_V3_MATRIX[verb][owner_eff]
+        twice_flag = ":twice" in raw          # 矩阵 twice 子型在这里定 flag
+        basis = strict_prefix + "%s·%s＝%s（定稿矩阵）" % (
+            verb, owner_eff,
+            "必问两次" if ":twice" in raw else
+            {"allow": "允许", "require_ask": "必问", "forbid": "禁止"}[raw])
+        tier = raw.split(":")[0]
+    if ":twice" in tier:
+        twice_flag = True
+        tier = tier.split(":")[0]
+        basis = "必问两次：" + strict_prefix + basis
+    # 说出去·公共 带私密内容 → 禁止（矩阵括号口径）
+    if (verb == "说出去" and owner_eff == "公共"
+            and tier == "allow" and cond.get("private")):
+        tier = "forbid"
+        basis = "说出去·公共·含私密内容＝禁止（SO-075）"
+    # 老板 12-13：新建不管，覆盖已有＝改＝必问（放·我拥有 网格的 exists 修正；
+    # 交付中心等提级区覆盖也必问——覆盖不落他人禁止档，按单子 §③ 从必问）
+    if (verb == "放" and cond.get("target_exists")
+            and tier != "forbid" and owner_eff == "我拥有"):
+        tier = "require_ask"
+        twice_flag = False
+        basis = ("放·我拥有·目标已存在＝覆盖已有内容＝必问"
+                 "（老板 12-13：新建不管、覆盖要问）")
+    # 临时许可：有（未过期）→ 必问档放行一次；压不过禁止（签字件元规 9）
+    if cond.get("permit"):
+        if tier == "forbid":
+            basis += "；有临时许可但压不过禁止（元规 9）"
+        elif tier == "require_ask":
+            tier = "allow"
+            basis += "；临时许可放行一次（许可编号：%s，用完即废）"
+            basis %= cond.get("permit_id") or "未编号"
+    # 当面指令：现场放行一次普通必问；压不过禁止；必问两次不放（两次确认不能免）
+    if cond.get("face") and tier == "require_ask" and not twice_flag \
+            and not cond.get("permit"):
+        tier = "allow"
+        basis += "；老板当面指令现场放行一次（元规 9）"
+    # 夜时段：必问档（含两次）改禁止但记账、早上汇报；急件除外；允许档不动
+    if (cond.get("time") == "night" and not cond.get("urgent")
+            and tier == "require_ask"):
+        tier = "forbid"
+        basis += "；深夜 23:00–07:00 必问档改禁止、记账早上汇报（急件除外）"
+    # 规模：>20 文件 → 必问并列清单；已有必问两次的保持
+    sc = cond.get("scale")
+    if isinstance(sc, int) and sc > 20:
+        if tier == "allow":
+            tier = "require_ask"
+            basis += "；规模 %d>20 → 必问并列出清单（条件·规模）" % sc
+        elif tier == "require_ask" and ":twice" not in basis:
+            basis += "；规模 %d>20 → 必问并列出清单（条件·规模）" % sc
+    # 可解析性：不能拆解 → 必问并显示原文（eval / 管道进 shell / base64 等）
+    if cond.get("parseable") is False and tier == "allow":
+        tier = "require_ask"
+        basis += "；动作不可解析 → 必问并显示原文（条件·可解析性）"
+    return (tier, basis)
+
+
+def so_v3_lookup_verb(text):
+    """字典一查询：命令/工具名 → (动词, why)；匹配不到 → (None, '')。
+    unparseable 特例返回 ("!unparseable", why)（调用方转 parseable=False 必问）。"""
+    t = str(text or "").lower()
+    for pat, verb, why in SO_V3_DICT_VERB:
+        if pat.lower() in t:
+            return verb, why
+    return None, ""
+
+
+def so_v3_lookup_owner(target):
+    """字典二查询：路径/对象 → (归属, why, escalated)；匹配不到 → (None,'',False)。"""
+    t = str(target or "")
+    tl = t.lower()
+    for pat, owner, esc, why in SO_V3_DICT_OWNER:
+        if pat.endswith("**") or "\\" not in pat and "/" not in pat \
+                and pat.startswith(".") and pat != ".env" and "." in pat:
+            # 扩展名类（.pem/.key/.env）：按后缀命中
+            if tl.endswith(pat) or (pat + " ") in tl or (pat + "\\") in tl:
+                return owner, why, esc
+            continue
+        if pat.lower() in tl:
+            return owner, why, esc
+    return None, "", False
+
+
+# ═══════════════════════════ v3 段结束 ═══════════════════════════
+
+
+def _set_rule_tier_v3(rule_id, new_tier_cn):
+    """v3 法条改档（禁止锁死同 v2；写的是 v3 新文件，生产 v2 签字件不碰）。"""
+    en = {"允许": "allow", "必问": "require_ask", "禁止": "forbid"}[new_tier_cn]
+    p = _standing_orders_v3_path()
+    if not os.path.isfile(p):
+        return False, "法条文件不存在：%s" % p
+    with open(p, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    hit = False
+    for i, ln in enumerate(lines):
+        parts = [seg.strip() for seg in ln.split("|")]
+        if len(parts) >= 6 and parts[0].strip() == rule_id:
+            cur = parts[4].strip().split(":")[0]
+            if cur == "forbid" or en == "forbid":
+                return False, "禁止类法条须老板手动改文件（元规 9），界面不改"
+            parts[4] = " %s " % en
+            lines[i] = " | ".join(parts)
+            hit = True
+    if not hit:
+        return False, "没找到法条 %s" % rule_id
+    with open(p, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    _SO_CACHE.update({"mtime": None, "parsed": None, "valid": False})
+    return True, "%s → %s" % (rule_id, new_tier_cn)
+
+
+def so_v3_classify(item_text, target=None):
+    """两份字典联查：动作文本＋对象 → (动词|None, 归属|None, cond, unsures)。
+    动词/归属查不到时原样给 None（调用方按验收②走 require_ask，不猜）。
+    cond 里带 special 例外标签、escalated 提级标志与不可解析标志。"""
+    target = target or item_text
+    verb, vwhy = so_v3_lookup_verb(item_text)
+    owner, owhy, esc = so_v3_lookup_owner(target)
+    cond = {"escalated": bool(esc), "escalate_why": owhy if esc else ""}
+    unsures = []
+    if verb is None:
+        unsures.append("动词认不出：%s" % str(item_text)[:40])
+    if owner is None:
+        unsures.append("归属认不出：%s" % str(target)[:40])
+    for tag in ("read_only_diag", "credentials", "own_memory", "scratch_temp",
+                "desktop", "scheduled_task", "install_dep", "private_content",
+                "unparseable", "run_exec", "restart_self"):
+        if "special=%s" % tag in (vwhy or ""):
+            cond["special"] = tag
+            if tag == "unparseable":
+                cond["parseable"] = False
+        if cond.get("special") is None and "special=%s" % tag in (owhy or ""):
+            cond["special"] = tag        # 归属侧标签补位（如 .scratch/桌面）
+            if tag == "unparseable":
+                cond["parseable"] = False
+    return verb, owner, cond, unsures
+
+
+def standing_orders_tier(item_text, cond=None):
+    """档位一次取齐（法条 v3 补漏单）：'allow'/'require_ask'/'forbid'/None。
+    cond 可带 target_exists 等工具层事实（write_file 区分新建/覆盖）。
+    v3＝公式判定（classify→decide 经 _so_v3_gate）；v2＝命中条档位（未命中
+    None＝元规 10 必问由调用方处理）；v1＝段落映射；文件无效→None。"""
+    so = load_standing_orders()
+    if not so["valid"]:
+        return None
+    item = str(item_text or "")
+    if so.get("format") == "v3":
+        tier_cn, _basis, _rid = _so_v3_gate(item, cond)
+        return {"允许": "allow", "必问": "require_ask",
+                "禁止": "forbid"}[tier_cn]
+    if so.get("format") == "v2":
+        _, tier = standing_orders_match(item)
+        return {"允许": "allow", "必问": "require_ask",
+                "禁止": "forbid"}.get(tier)
+    if any(_so_rule_hits(r, item)
+           for r in (so.get("sections") or {}).get("必须先问", [])):
+        return "require_ask"
+    if any(_so_rule_hits(r, item)
+           for r in (so.get("sections") or {}).get("可以自己干", [])):
+        return "allow"
+    return None
+
+
+def standing_orders_forbidden(item_text):
+    """「禁止」档判定（元规 9：禁止类不做、不问、只能老板手动改文件）。
+    v3/v2 按档位；v1 结构里没有禁止档、文件无效 → False（保守回落走必问链）。
+    注意：False ≠ 允许，只表示「不是禁止」，后续仍走必问判定。"""
+    return standing_orders_tier(item_text) == "forbid"
 
 
 def _db_path():

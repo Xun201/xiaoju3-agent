@@ -2015,6 +2015,8 @@ class ThinkCardFrontendTests(unittest.TestCase):
                  "xj3-link-banner", "xj3-err-bar", "mesh-test-btn",   # showToast/关于卡（#264 B2d）/开发者开关行（#264 B2c）/主动性审计框（#271③ Phase 1）/探活横幅（10-30 深夜批）/[批30] P0 错误上屏条/[批43] 调度中心测试按钮 首次调用时 createElement 自建
                  "dev-admin-items",
                  "todos-undo-btn",  # 批203：待办卡头撤销钮（运行时 innerHTML 动态挂载，同 toast 类）
+                 "relay-cloud-card",   # 批204：云中继一键部署卡（首次渲染 createElement 后 card.id 赋值，同 toast 类）
+                 "soul-export-card",   # 批207：意识包导出卡（首次渲染 createElement 后 card.id 赋值，同 toast 类）
                  }   # [批52 乙] 14 项管理员设置容器，buildDevSwitchRow 首次展开时 createElement 自建
         # 2026-11-19：外观下拉由 console.js 在设置页运行时 createElement 后赋 id
         # （见 buildSettingsPane 的 themeSel.id = 'ui-pref-theme'），index.html 里没有静态节点。

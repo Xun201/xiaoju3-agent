@@ -1240,6 +1240,7 @@
            ============================================================ */
         :root {
             --v0-n900: #171717;
+    --line: #d4d4d4; --border: #d4d4d4; --color-panel: #ffffff; --color-text-main: #171717; --color-progress: #d4d4d4;
             --v0-n950: #0a0a0a;
             --v0-n800: #404040;
             --v0-n700: #525252;
@@ -1914,7 +1915,8 @@
            ============================================================ */
         html[data-appearance="dark"] {
             --v0-n950: #0b0d10;
-            --v0-n900: #e6e9ef;      /* v0 的「墨色」在深色下反转为浅灰白 */
+            --v0-n900: #e6e9ef;
+    --line: #3a4150; --border: #3a4150; --color-panel: #262b34; --color-text-main: #e6e9ef; --color-progress: #3a4150;      /* v0 的「墨色」在深色下反转为浅灰白 */
             --v0-n800: #cfd6e2;
             --v0-n700: #b6c0d0;
             --v0-n500: #9aa7bd;
@@ -2210,7 +2212,7 @@ html body #weather-desc {
 <!-- 待办卡片（2026-10-04 待办提取）：数据=GET /api/todos（console.js
              30 秒轮询），pending 点击标完成（POST /api/todos/<id>/done） -->
         <div class="stat-item dash-card todos-card">
-            <div class="stat-label">📋 待办 <span id="todos-count-text"></span><button id="todos-next-toggle" type="button" title="只在「现在能做的」之间切换（依赖骨架占位）" style="margin-left:6px;font-size:11px;border:1px solid var(--line,#ddd);background:transparent;border-radius:6px;padding:1px 6px;cursor:pointer;">接下来</button>
+            <div class="stat-label">📋 待办 <span id="todos-count-text"></span><button id="todos-next-toggle" type="button" title="只在「现在能做的」之间切换（依赖骨架占位）" style="margin-left:6px;font-size:11px;color:inherit;border:1px solid var(--v0-n300,#d4d4d4);background:transparent;border-radius:6px;padding:1px 6px;cursor:pointer;">接下来</button>
                 <span id="todos-edit-gear" class="todos-gear" title="编辑优先级（点切换锁定/解锁）"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span></div>
             <div class="todos-job" id="todos-job-line" hidden></div>
             <ul class="todos-list" id="todos-list"></ul>

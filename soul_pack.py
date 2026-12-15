@@ -55,6 +55,7 @@ SOUL_FILES = (
     "agent_state/history_qq.json",
     "agent_state/todos.db",
     "agent_state/relationship.db",
+    "agent_state/mood.db",
     "agent_state/preference.json",
     "agent_state/tunnel_identity.json",
     "agent_state/emergency_fuse.json",

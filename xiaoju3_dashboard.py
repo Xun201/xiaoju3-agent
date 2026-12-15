@@ -433,8 +433,12 @@ def _auth_gate():
                 _lsec = _m4_secret()
                 if (_lsec and _lid and _ldev and _lexp > int(time.time())
                         and _hm.compare_digest(
-                            _lsig, m4_derive_identity_sig(_lsec, _ldev, _lid, _lexp))):
+                            _lsig, m4_derive_identity_sig(_lsec, _ldev, _lid, _lexp))
+                        and not (_lid.startswith("CONSOLE-")
+                                 and _lid in _CONSOLE_REVOKED)):
                     _lan_ident = _lid
+                    if _lid.startswith("CONSOLE-"):
+                        g.console_device = _lid
             except Exception:
                 _lan_ident = ""
             if _lan_ident:
@@ -466,6 +470,17 @@ def _auth_gate():
     # ④ 其它一切来源 → 403（fail-closed，异常也拒）
     if request.path == "/health":
         return None
+    # [批206f②] /console 页面与静态资源豁免：B 机浏览器未配对时也要能
+    # 加载到配对门页面本身（API 仍受鉴权门约束，豁免不含任何 /api/ 路径）
+    if request.method == "GET" and (
+            request.path == "/console"
+            or request.path.startswith("/console/")
+            or request.path.startswith("/assets/")):
+        return None
+    # [批206f②] /api/console/pair 豁免：B 机输码换凭证的必经入口
+    # （自身靠 6 位码一次性 + TTL 300s 保护，无凭证也能安全调用）
+    if request.method == "POST" and request.path == "/api/console/pair":
+        return None
     if getattr(g, "relay", False):
         try:
             from agent_state import identity_manager as _idm
@@ -480,6 +495,30 @@ def _auth_gate():
                                  "或在电脑端控制台操作"}), 403
     if request.remote_addr in ("127.0.0.1", "::1"):
         return None
+    # [批206f②] Console 角色白名单层：B 机浏览器（另一台电脑）只读看板
+    # 与聊天收发；越权一律 403 + 人话。白名单写死常量，fail-closed。
+    console_dev = getattr(g, "console_device", None)
+    if console_dev:
+        _allowed_exact = {
+            ("GET", "/api/health"), ("GET", "/api/status"),
+            ("GET", "/api/history"), ("GET", "/api/todos"),
+            ("GET", "/api/devices"), ("GET", "/api/duty/today"),
+            ("GET", "/api/persona/state"), ("GET", "/api/route/status"),
+            ("GET", "/api/events"),
+            ("POST", "/api/chat"), ("POST", "/api/todos/collapsed_groups"),
+        }
+        _allowed_prefix = (("/api/history", ("GET",)),
+                           ("/console", ("GET",)),
+                           ("/assets/", ("GET",)))
+        _pair = (request.method, request.path)
+        if _pair in _allowed_exact or any(
+                request.path.startswith(px) and request.method in ms
+                for px, ms in _allowed_prefix):
+            return None
+        return jsonify({"code": 403,
+                        "error": "该操作需要电脑端身份——B 机浏览器（Console）"
+                                 "仅可查看看板与聊天，如需此操作请在电脑端"
+                                 "控制台执行"}), 403
     return jsonify({"code": 403,
                     "error": "需要已配对的设备身份——请先完成手机配对，"
                              "或在电脑端控制台操作"}), 403
@@ -616,11 +655,41 @@ def _relay_pending_adjudicate(user_msg):
 
 
 
+def _is_tailscale_ip(ip):
+    """100.64.0.0/10（CGNAT 段，Tailscale 所用）判定——纯函数，供测试锚。"""
+    try:
+        parts = [int(x) for x in ip.split(".")]
+    except (ValueError, AttributeError):
+        return False
+    return len(parts) == 4 and parts[0] == 100 and 64 <= parts[1] <= 127
+
+
+def _psutil_tailscale_ips():
+    """网卡枚举出全部 Tailscale 段地址（psutil 在 xiaoju3.spec:152；
+    库缺席/异常 → 空列表，绝不抛）。"""
+    try:
+        import psutil
+        import socket
+        out = []
+        for _iface, addr_list in (psutil.net_if_addrs() or {}).items():
+            for a in addr_list:
+                if a.family == socket.AF_INET and _is_tailscale_ip(a.address):
+                    if a.address not in out:
+                        out.append(a.address)
+        return out
+    except Exception:
+        return []
+
+
 def _local_lan_ips():
-    """局域网 IPv4 候选列表（UDP connect 技巧：不发包只查路由）——主选=
-    默认路由出口 IP；辅选=hostname 解析出的本机地址。Tailscale（100.x）
-    与局域网段都会出现在候选里，手机端逐个探活自动挑通的。"""
+    """本机候选地址列表（配对/直连用；返回结构与语义不变，仍是 IP 字符串列表）。
+
+    批T23：Tailscale（100.64.0.0/10）地址显式收集并**排最前**——手机端逐个
+    探活自动挑通，tailnet 优先；Tailscale 未开时收集结果与旧版完全一致。
+    """
+    tailscale = _psutil_tailscale_ips()
     ips = []
+    seen = set(tailscale)
     s = None
     try:
         import socket
@@ -628,7 +697,8 @@ def _local_lan_ips():
         try:
             s.connect(("8.8.8.8", 80))
             primary = s.getsockname()[0]
-            if primary and primary not in ips:
+            if primary and primary not in seen:
+                seen.add(primary)
                 ips.append(primary)
         except Exception:
             pass
@@ -637,8 +707,9 @@ def _local_lan_ips():
                           socket.getaddrinfo(socket.gethostname(), None,
                                              socket.AF_INET)}
             for a in sorted(host_addrs):
-                if (not a.startswith("127.") and a not in ips
+                if (not a.startswith("127.") and a not in seen
                         and not a.endswith(".1")):
+                    seen.add(a)
                     ips.append(a)
         except Exception:
             pass
@@ -647,7 +718,7 @@ def _local_lan_ips():
             s.close()
     if not ips:
         ips = ["127.0.0.1"]
-    return ips
+    return tailscale + ips
 
 
 # 🚨 紧急熔断（第一期 P2，2026-11-04 老板令）：一键切断云端连接 +
@@ -657,6 +728,13 @@ def _local_lan_ips():
 def api_fuse_status():
     import emergency_fuse
     return jsonify({"code": 200, "data": emergency_fuse.status()})
+
+
+@app.route('/api/archive/status', methods=['GET'])
+def api_archive_status():
+    """归档调度器状态（批T18）：上次跑的时间/成败/原因/补跑与否，全可读。"""
+    import archive_scheduler
+    return jsonify({"code": 200, "data": archive_scheduler.status()})
 
 
 # ==================== 托盘退出全链闭环（2026-11-05 老板令：假死修复）====================
@@ -713,6 +791,28 @@ def api_fuse_toggle():
     return jsonify({"code": 400, "error": "action 须为 trip/reset"})
 
 
+def _build_phone_entry(phone_paired, peer):
+    """手机条目构造（批T24）：online=中继侧有活跃会话（peer 含 device）。
+
+    配对与在线分开表述：配对了但没连接=「已配对（当前未连接）」，不是「未配对」；
+    中继在线=经云端中继在线（LAN 直连暂无独立心跳源，后续接入再分）。"""
+    online = bool(peer and peer.get("device"))
+    base = {"id": "phone-app", "name": "手机端", "kind": "phone",
+            "source": "pairing"}
+    if online:
+        since = float(peer.get("since") or 0)
+        base.update({"online": True, "net": "relay",
+                     "stale": max(0, int(time.time() - since)) if since else 0,
+                     "detail": "已配对，经云端中继在线"})
+        return base
+    base.update({"online": False, "stale": -1})
+    if phone_paired:
+        base.update({"net": "paired", "detail": "已配对（当前未连接）"})
+    else:
+        base.update({"net": "unpaired", "detail": "未配对"})
+    return base
+
+
 @app.route('/api/devices')
 def api_devices():
     """设备状态全景图（S1-2，2026-11-04 老板令）：三源合一。
@@ -755,22 +855,22 @@ def api_devices():
             "stale": -1, "detail": "模块未加载",
         })
 
-    # 手机（relay 配对配置）
+    # 手机（relay 配对配置 + 隧道会话实况）
     phone_paired = False
+    peer = None
     try:
+        import tunnel_client as _tc2
+        merged = _tc2._load_env(None)   # 与隧道线程同一条 env 链（批T25）
         for k in ("XIAOJU3_RELAY_URL", "XJ3_RELAY_URL"):
-            if (os.environ.get(k) or "").strip():
+            if (merged.get(k) or "").strip():
                 phone_paired = True
                 break
+        if (merged.get("XIAOJU3_TUNNEL_ENABLED") or "").strip() == "1":
+            phone_paired = True   # 批T25：中继开关开着=配对通道已建立
+        peer = _tc2.connected_peer()
     except Exception:
-        pass
-    devices.append({
-        "id": "phone-app", "name": "手机端", "kind": "phone",
-        "online": False, "source": "pairing",   # 连接态经隧道会话，暂无直连心跳
-        "net": "paired" if phone_paired else "unpaired",
-        "stale": -1,
-        "detail": "已配对（经云端中继）" if phone_paired else "未配对",
-    })
+        peer = None
+    devices.append(_build_phone_entry(phone_paired, peer))
 
     # 心跳设备（香橙派 L0 哨兵等）
     try:
@@ -958,6 +1058,9 @@ def api_relay_pairing():
         # account 缺省 xiaoju：手机端缺省账户（mobile.html RELAY.accountId）
         # 历史口径（tunnel_run.bat 已退役归档 _dev/attic——2026-11-02 架构改进程内自启）；配了 env 则双端同源解析。
         account = env.get("XIAOJU3_TUNNEL_ACCOUNT") or "xiaoju"
+        # 手机配对端点：设备号恒 PHONE- 前缀（Console 走专用端点
+        # /api/console/pairing_code，两通道分开；批T6 修 NameError——
+        # 此处原引用了不存在的 device_type 致端点恒 503）
         device_id = "PHONE-" + _secrets.token_hex(2).upper()
         token = tunnel_client.derive_register_token(secret, device_id)
         # S1-1 TTL（2026-11-04 老板批复：默认 7 天 + A 口径降级）：
@@ -1010,7 +1113,7 @@ def api_relay_pairing():
 _LAN_RELAY_PORT = {"port": 18443}   # start 记录、status 回读（单进程内）
 
 
-def _relay_pairing_payload(url):
+def _relay_pairing_payload(url, device_type="PC"):
     """按 /api/relay/pairing 同一口径签发配对载荷（指到给定 url）。
     家中继（/api/lan_relay/start）与云中继（/api/relay_cloud/pairing）
     共用同一签发实现——防三处口径漂移。master_secret 绝不进返回体。"""
@@ -1037,6 +1140,7 @@ def _relay_pairing_payload(url):
             "type": RELAY_PAIRING_PAYLOAD_TYPE,
             "url": url, "account": env.get("XIAOJU3_TUNNEL_ACCOUNT") or "xiaoju",
             "device_id": device_id, "token": token,
+            "device_type": device_type,
             "ttl_token": ttl_token, "ttl_exp": ttl_exp,
             "identity_id": _identity_id,
             "identity_sig": _identity_sig,
@@ -1190,6 +1294,190 @@ def api_lan_relay_status():
         return jsonify({"code": 200, "data": data})
     except Exception as e:
         return jsonify({"code": 503, "error": "状态读取失败：%s" % e}), 503
+
+
+    except Exception as e:
+        return jsonify({"code": 503, "error": "状态读取失败：%s" % e}), 503
+
+
+# ==================== 意识包一键导出（批207：一个意识两具身体 · 电脑端） ====================
+# 复用 soul_pack.export_consciousness（不另写加密）；后台线程导出不卡界面；
+# 口令只在 start 请求体里出现一次、传给后台线程后即从 job 字典外的一切
+# 结构中消失——绝不进日志、进度、返回体、落盘文件。
+_SOUL_EXPORT_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "xiaoju3_data", "soul_exports")
+_SOUL_EXPORT_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "xiaoju3_data", "soul_exports")
+_SOUL_EXPORT_JOBS = {}
+_SOUL_EXPORT_LOCK = threading.Lock()
+
+
+def _soul_export_worker(job, out_path, passphrase):
+    import time as _t
+    t0 = _t.time()
+    try:
+        import soul_pack as _sp
+
+        def on_progress(done, total_bytes):
+            with _SOUL_EXPORT_LOCK:
+                job["done_files"] = int(done)
+                job["total_bytes"] = int(total_bytes)
+
+        summary = _sp.export_consciousness(
+            out_path, passphrase, on_progress=on_progress)
+        with _SOUL_EXPORT_LOCK:
+            job.update({"state": "done", "ok": True,
+                        "files": summary.get("files", 0),
+                        "bytes": summary.get("bytes", 0),
+                        "pack_size": summary.get("pack_size", 0),
+                        "memory_files": summary.get("memory_files", 0),
+                        "env_keys": summary.get("env_keys", 0),
+                        "elapsed": round(_t.time() - t0, 1),
+                        "path": out_path})
+    except _sp.SoulPackError as e:
+        with _SOUL_EXPORT_LOCK:
+            job.update({"state": "failed", "ok": False,
+                        "error": str(e), "elapsed": round(_t.time() - t0, 1)})
+    except Exception as e:
+        with _SOUL_EXPORT_LOCK:
+            job.update({"state": "failed", "ok": False,
+                        "error": "导出失败：%r" % e, "elapsed": round(_t.time() - t0, 1)})
+
+
+def _soul_exports_dir():
+    """导出目录（模块常量 _SOUL_EXPORT_DIR——测试可覆写到临时目录）。"""
+    os.makedirs(_SOUL_EXPORT_DIR, exist_ok=True)
+    return _SOUL_EXPORT_DIR
+
+
+@app.route('/api/soul_export/start', methods=['POST'])
+@_relay_forbidden
+def api_soul_export_start():
+    """发起意识包导出（后台线程）。口令校验两次一致；不落盘不进日志。"""
+    body = request.get_json(silent=True) or {}
+    pw1 = str(body.get("passphrase") or "")
+    pw2 = str(body.get("passphrase2") or "")
+    if len(pw1) < 6:
+        return jsonify({"code": 400,
+                        "error": "口令至少 6 位——这个口令丢了就打不开包"}), 400
+    if pw1 != pw2:
+        return jsonify({"code": 400, "error": "两次输入的口令不一致"}), 400
+    import uuid as _uuid
+    job_id = _uuid.uuid4().hex[:12]
+    stamp = _datetime_now_stamp()
+    out_path = os.path.join(_soul_exports_dir(),
+                            "soul_%s.xj3soul" % stamp)
+    job = {"job_id": job_id, "state": "running", "ok": None,
+           "done_files": 0, "total_bytes": 0, "files": 0, "bytes": 0,
+           "pack_size": 0, "memory_files": 0, "env_keys": 0,
+           "elapsed": 0, "path": out_path, "error": ""}
+    with _SOUL_EXPORT_LOCK:
+        _SOUL_EXPORT_JOBS[job_id] = job
+    import soul_pack as _sp
+    t = threading.Thread(
+        target=_soul_export_worker,
+        args=(job, out_path, pw1), daemon=True,
+        name="xj3-soul-export-" + job_id)
+    t.start()
+    return jsonify({"code": 200, "data": {"job_id": job_id,
+                    "dir": _soul_exports_dir()}})
+
+
+def _datetime_now_stamp():
+    import time as _t
+    return _t.strftime("%Y%m%d-%H%M%S")
+
+
+@app.route('/api/soul_export/status')
+@_relay_forbidden
+def api_soul_export_status():
+    job_id = str(request.args.get("job_id") or "")
+    with _SOUL_EXPORT_LOCK:
+        job = _SOUL_EXPORT_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"code": 404, "error": "任务不存在"}), 404
+        snap = {k: job.get(k) for k in
+                ("state", "ok", "done_files", "total_bytes", "files",
+                 "bytes", "pack_size", "memory_files", "env_keys",
+                 "elapsed", "path", "error", "job_id")}
+        snap["done"] = (job.get("state") == "done")
+    return jsonify({"code": 200, "data": snap})
+
+
+@app.route('/api/soul_export/open_folder', methods=['POST'])
+@_relay_forbidden
+def api_soul_export_open_folder():
+    """在资源管理器里打开导出目录（本机控制台专属；中继来源一律拒）。"""
+    d = _soul_exports_dir()
+    os.makedirs(d, exist_ok=True)
+    try:
+        if os.name == "nt":
+            os.startfile(d)   # noqa: S606 —— 仅本机回环控制台触发
+            return jsonify({"code": 200, "data": {"opened": d}})
+        return jsonify({"code": 503, "error": "非 Windows 环境不支持自动打开"}), 503
+    except Exception as e:
+        return jsonify({"code": 503, "error": "打开失败：%s" % e}), 503
+
+
+# ==================== B 机浏览器接入（批206f②：Console 角色） ====================
+# B 机浏览器（另一台电脑）打开 A 机 5003 → 未配对显示配对门 → 输 6 位码
+# → 换 CONSOLE 凭证四件 → 之后带 X-XJ3-Identity-* 四头走 LAN 验签。
+# 身份层：identity_id=CONSOLE-xxyy（绝不等于 CREATOR_ID，绝不拿 creator 权限）。
+# 踢设备：/api/console/revoke 把 device_id 加进 _CONSOLE_REVOKED，身份注入
+# 时直接视同验签失败（下一个请求即 403）。
+_CONSOLE_PAIR_CODES = {}        # code -> {exp, identity_id, sig, identity_exp, device_id}
+_CONSOLE_REVOKED = set()
+
+
+def _console_pairing_code():
+    import secrets as _secrets
+    code = "".join(_secrets.choice("0123456789") for _ in range(6))
+    device_id = "CONSOLE-" + _secrets.token_hex(2).upper()
+    identity_id = device_id
+    exp = int(time.time()) + 300
+    sig = m4_derive_identity_sig(_m4_secret(), device_id, identity_id, exp)
+    _CONSOLE_PAIR_CODES[code] = {
+        "exp": exp, "device_id": device_id,
+        "identity_id": identity_id, "sig": sig}
+    return code, _CONSOLE_PAIR_CODES[code]
+
+
+@app.route('/api/console/pairing_code', methods=['POST'])
+@_relay_forbidden
+def api_console_pairing_code():
+    """回环控制台签发 B 机配对码（TTL 300s，一次性）。"""
+    code, info = _console_pairing_code()
+    return jsonify({"code": 200, "data": {"code": code,
+                    "device_id": info["device_id"], "exp": info["exp"]}})
+
+
+@app.route('/api/console/pair', methods=['POST'])
+def api_console_pair():
+    """B 机输码换 CONSOLE 凭证（豁免鉴权：本端点自身靠 6 位码一次性+TTL 保护）。"""
+    body = request.get_json(silent=True) or {}
+    code = str(body.get("code") or "").strip()
+    info = _CONSOLE_PAIR_CODES.pop(code, None)
+    if info is None or info.get("exp", 0) < int(time.time()):
+        return jsonify({"code": 403,
+                        "error": "配对码无效或已过期——请在电脑端控制台重新生成"}), 403
+    return jsonify({"code": 200, "data": {
+        "device_id": info["device_id"],
+        "identity_id": info["identity_id"],
+        "identity_sig": info["sig"],
+        "identity_exp": info["exp"],
+        "role": "Console"}})
+
+
+@app.route('/api/console/revoke', methods=['POST'])
+@_relay_forbidden
+def api_console_revoke():
+    """踢掉 Console 设备（回环控制台专属）。"""
+    body = request.get_json(silent=True) or {}
+    device_id = str(body.get("device_id") or "").strip()
+    if not device_id.startswith("CONSOLE-"):
+        return jsonify({"code": 400, "error": "device_id 必须是 CONSOLE- 前缀"}), 400
+    _CONSOLE_REVOKED.add(device_id)
+    return jsonify({"code": 200, "data": {"revoked": device_id}})
 
 
 # ==================== 云中继一键部署（批204：用户自己的 Ubuntu 服务器） ====================
@@ -2982,6 +3270,65 @@ def api_standing_orders():
                  "reason": so.get("reason") or "",
                  "sections": sections},
     })
+
+
+def _hitl_target_label(args):
+    """pending 脱敏目标标签：路径类参数只出末级目录/文件名（同
+    tools._audit_safe_item 的键集再放宽 dir/folder），绝不含完整路径——
+    手机确认卡与推送文案共用（卡与推送绝不带命令原文/完整参数红线）。"""
+    import re as _re
+    if not isinstance(args, dict):
+        return ""
+    for k, v in args.items():
+        if isinstance(v, str) and any(t in k.lower() for t in
+                ("path", "dir", "file", "target", "folder")):
+            v = v.strip().strip('"')
+            if v:
+                parts = [p for p in _re.split(r"[\\/]+", v) if p]
+                return (parts[-1] if parts else "")[:40]
+    return ""
+
+
+@app.route("/api/hitl/pending", methods=["GET"])
+def api_hitl_pending():
+    """手机确认卡数据源（阶段3）：只返回脱敏字段——工具名/目标末级名/
+    到期时间/args_digest(sha256前16)/nonce/ticket(五元组签名原料)。
+    绝不返回命令原文与完整参数（脱敏红线）；顺带 sweep 超时票。"""
+    import time as _time
+    import base64 as _b64
+    import tools
+    import hitl_token
+    try:
+        tools._hitl_manager().sweep_expired()
+    except Exception:
+        pass   # 巡检失败不阻塞清单返回（卡侧另有本地超时兜底）
+    now = _time.time()
+    items = []
+    for nonce, entry in list(tools._HITL_PENDING.items()):
+        sess = entry.get("sess")
+        if sess is None:
+            continue
+        # 只列预留态票；expired/已取消/已确认消费的一律出簿不返回
+        # （sweep 已置 CANCELLED 时 expired() 二次调用返 False，须再判 state）
+        if sess.expired(now=now) or sess.state != hitl_token.RESERVED:
+            tools._HITL_PENDING.pop(nonce, None)
+            continue
+        try:
+            ticket_b64 = _b64.b64encode(sess._ticket_bytes()).decode("ascii")
+        except Exception:
+            continue
+        items.append({
+            "nonce": sess.nonce.hex(),
+            "ticket": ticket_b64,
+            "tool": str(sess.tool)[:40],
+            "args_digest": str(getattr(sess, "args_digest", ""))[:16],
+            "target": _hitl_target_label(entry.get("args")),
+            "exp": int(sess.exp_ts),
+            "ttl_left": max(0, int(sess.exp_ts - now)),
+        })
+    items.sort(key=lambda x: x["exp"])
+    return jsonify({"code": 200,
+                    "data": {"items": items, "server_ts": int(now)}})
 
 
 @app.route("/api/hitl/confirm", methods=["POST"])
@@ -4868,6 +5215,25 @@ def api_route_status():
     return jsonify({"code": 200, "data": route_state.snapshot()})
 
 
+@app.route("/api/lease/status", methods=["GET"])
+def api_lease_status():
+    """拼桌子·第一批：控制台租约灰字的数据口（只读，零写入零加锁）。
+    返回当前跨端任务租约快照：谁持有、几点到期、还剩多少秒。"""
+    import time as _t
+    from agent_state import lease_manager as _lease
+    st = _lease.lease_status()
+    now = int(_t.time())
+    if not st:
+        return jsonify({"code": 200,
+                        "data": {"active": False,
+                                 "text": "当前无跨端任务租约（任务自由派发）"}})
+    remain = max(0, st["expires_at"] - now)
+    text = "当前派活租约：%s（%d 分钟后到期）" % (st["holder"], max(0, remain // 60))
+    return jsonify({"code": 200, "data": {"active": True, "holder": st["holder"],
+                                          "expires_at": st["expires_at"],
+                                          "remain_s": remain, "text": text}})
+
+
 @app.route("/api/stt/transcribe", methods=["POST"])
 @_relay_forbidden
 def api_stt_transcribe():
@@ -6673,6 +7039,14 @@ def serve():
         collab_hub.start_background()
     except Exception as _cb_e:
         print(f"⚠️ [collab] 协作总线启动失败（不影响主流程）: {_cb_e}")
+
+    # 🗄️ 归档调度器（批T18：归档/备份时间用户可设、默认 03:00、错过开机
+    # 后 10 分钟内补跑一次、状态可查 /api/archive/status；见 archive_scheduler.py）
+    try:
+        import archive_scheduler
+        archive_scheduler.start_background()
+    except Exception as _ar_e:
+        print(f"⚠️ [archive] 归档调度器启动失败（不影响主流程）: {_ar_e}")
 
     # 🌉 PC 隧道守护客户端（M2 任务①，2026-11-01）：手机经云中继加密穿隧回
     # 本机的数据面应答方——XIAOJU3_TUNNEL_ENABLED=1 才启动（缺省关=零行为

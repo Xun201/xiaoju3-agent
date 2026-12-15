@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """作息学习锚（批176 主线二）。
 
 锁死四件事：
@@ -57,7 +57,7 @@ class BuildProfileAnchors(unittest.TestCase):
         prof = R.build_profile(counts, day_count=1)
         self.assertFalse(prof["ok"], "样本不足必须判不成立")
         self.assertIn("保守", prof["reason"])
-        ok, why = R.should_interrupt(prof, hour=9)
+        ok, why = R.should_interrupt(prof, hour=9, log=False)
         self.assertFalse(ok, "没学到作息时绝不主动打扰")
         self.assertIn("还没学到", why)
 
@@ -78,10 +78,10 @@ class BuildProfileAnchors(unittest.TestCase):
         for h in range(11, 22):
             counts[h] = 100
         prof = R.build_profile(counts, day_count=10)
-        ok, why = R.should_interrupt(prof, hour=15)
+        ok, why = R.should_interrupt(prof, hour=15, log=False)
         self.assertTrue(ok)
         self.assertIn("15 点", why)
-        ok2, why2 = R.should_interrupt(prof, hour=10)   # 10 点不在硬静默窗，靠学习判静默
+        ok2, why2 = R.should_interrupt(prof, hour=10, log=False)   # 10 点不在硬静默窗，靠学习判静默
         self.assertFalse(ok2)
         self.assertIn("休息", why2)
 
@@ -102,7 +102,9 @@ class PersistenceAnchors(unittest.TestCase):
 
 
 class QuietWindowAnchors(unittest.TestCase):
-    """老板 2026-11-19 亲令：「23:00-8:00 别发东西」——硬规则，优先于学到的画像。"""
+    """静默窗语义。2026-11-19 硬规则「23:00-8:00 别发东西」原为最高优先；
+    **2026-12-10 老板拍板改判**：样本充足时学习窗覆盖固定 23-8（真接上），
+    样本不足/总开关关仍回落固定窗——见 test_learned_window_overrides_fixed。"""
 
     def test_parse_and_default(self):
         self.assertEqual(R.parse_quiet_window("23-8"), (23, 8))
@@ -116,14 +118,26 @@ class QuietWindowAnchors(unittest.TestCase):
         self.assertFalse(R.in_quiet_window(8, "23-8"), "8 点整必须恢复")
         self.assertFalse(R.in_quiet_window(15, "23-8"))
 
-    def test_quiet_window_overrides_learned_profile(self):
+    def test_learned_window_overrides_fixed_when_confident(self):
+        """2026-12-10 老板拍板：样本充足时学习窗覆盖固定 23-8（原锚
+        test_quiet_window_overrides_learned_profile 锁的是旧语义，随拍板更新）。
+        ① 样本充足且学窗判「午夜活跃」→ 凌晨 1 点允许（覆盖固定窗）
+        ② 总开关关 → 回落固定窗，凌晨 1 点仍不许发（11-19 红线验证保留）"""
         counts = [0] * 24
+        counts[0], counts[1], counts[23] = 50, 30, 50   # 学出「午夜活跃」（1 点日均 3 条 >静默阈值 2）
         for h in range(11, 22):
             counts[h] = 100
         prof = R.build_profile(counts, day_count=10)
-        ok, why = R.should_interrupt(prof, hour=1)
-        self.assertFalse(ok, "凌晨 1 点即使画像说活跃也不许发")
-        self.assertIn("静默时段", why)
+        self.assertIn(1, prof["active_hours"], "fixture 前置：1 点应学成活跃")
+        ok, why = R.should_interrupt(prof, hour=1, log=False)
+        self.assertTrue(ok, "样本充足时学窗判活跃=允许（覆盖固定 23-8）")
+        R.USE_LEARNED_QUIET_WINDOW = False
+        try:
+            ok2, why2 = R.should_interrupt(prof, hour=1, log=False)
+            self.assertFalse(ok2, "总开关关闭必须回落固定窗")
+            self.assertIn("静默时段", why2)
+        finally:
+            R.USE_LEARNED_QUIET_WINDOW = True
 
 
 class ProactiveQuietHoursAligned(unittest.TestCase):

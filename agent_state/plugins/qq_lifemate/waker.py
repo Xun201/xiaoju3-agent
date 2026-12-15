@@ -234,63 +234,121 @@ def adaptive_backoff_hours(db, unanswered):
 
 
 # ── [M5-1 自适应静默窗]（架构 3.4：睡眠/会议/专注期禁推，作息数据源=
-# 历史活跃时段） ──
-STUDY_HIST_DB_PATH_ENV = "XIAOJU3_LIFEMATE_HIST_DB"   # 测试注入键
+# 历史活跃时段）── 2026-12-10 接线：三段回落链 todos → 事件库 → 固定窗
+STUDY_HIST_DB_PATH_ENV = "XIAOJU3_LIFEMATE_HIST_DB"   # 测试注入键（只管 todos）
 QUIET_SAMPLE_MIN = 3       # 历史活跃样本 <3 天=数据不足，回落固定 quiet
 QUIET_SPAN_H = 2           # 学习出的静默窗起止=活跃首末时段各外扩 2h
 QUIET_FIXED = (QUIET_START, QUIET_END)   # 回落口径=既有 23-8
 
 
-def learned_quiet_window():
-    """从主记忆库活跃时段学静默窗：读 todos.created_at 的本地小时直方图
-    （活跃=主人让小橘干活的时间），找连续低活跃区间作静默窗。
-    样本 <QUIET_SAMPLE_MIN 天=数据不足 → (False, QUIET_FIXED)（回落
-    固定 23-8，绝不瞎学）。异常=同样回落（作息学习绝不阻断唤醒链）。"""
+def _agent_state_root():
+    """agent_state 目录（本文件在 plugins/qq_lifemate/ 下，上两级即根）。
+    不 import xiaoju3（防测试进程拉起主模块），生产/测试同一口径。"""
+    return os.path.abspath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+
+def learned_quiet_window(events_path=None):
+    """静默窗三段回落链（2026-12-10 接线，老板拍板「作息学习真接上」）：
+      ① 总开关关（rhythm_learn.USE_LEARNED_QUIET_WINDOW=False）→ 固定 23-8
+      ② todos 直方图（原路径；env 注入路径缺席=测试契约 → 不走③直接回落）
+      ③ todos 缺席（仅生产默认路径）→ rhythm_learn 读真实事件库
+         agent_events.jsonl 学窗
+      ④ 全部失败 → 固定 23-8
+    每次决策落 agent_state\\rhythm_window_log.jsonl（不许静默吞回落原因）。
+    异常=同样回落（作息学习绝不阻断唤醒链）。"""
     try:
-        import sqlite3 as _sq
-        path = os.environ.get(STUDY_HIST_DB_PATH_ENV, "")
-        if not path:
-            try:
-                from xiaoju3 import AGENT_STATE_DIR as _dir
-                path = os.path.join(_dir, "todos.db")
-            except Exception:
-                return False, QUIET_FIXED
-        if not path or not os.path.isfile(path):
-            return False, QUIET_FIXED
-        con = _sq.connect("file:{}?mode=ro".format(
-            path.replace("\\", "/")), uri=True, timeout=2.0)
-        rows = con.execute(
-            "SELECT created_at FROM todos").fetchall()
-        con.close()
-        days = set()
-        hours = [0] * 24
-        for (created,) in rows:
-            try:
-                dt = datetime.strptime(str(created)[:19],
-                                       "%Y-%m-%d %H:%M:%S")
-            except Exception:
-                continue
-            days.add(dt.strftime("%Y-%m-%d"))
-            hours[dt.hour] += 1
-        if len(days) < QUIET_SAMPLE_MIN:
-            return False, QUIET_FIXED   # 样本不足：回落固定窗
-        active_hours = [h for h, c in enumerate(hours) if c > 0]
-        if not active_hours:
-            return False, QUIET_FIXED
-        start, end = min(active_hours), max(active_hours)
-        # 静默窗=[活跃末+外扩, 活跃首-外扩]（跨零点形态）；活跃跨度
-        # ≥ QUIET_SPAN_H*2 的环补=窗宽为 0/过窄 → 无静默窗可学，回落固定
-        # （全天/近全天活跃=主人作息无规律，瞎学反而误杀白天推送）。
-        awake_span_h = (end - start) % 24   # 活跃环补宽度（小时）
-        if awake_span_h >= 24 - QUIET_SPAN_H * 2:
-            return False, QUIET_FIXED
-        q_start = (end + QUIET_SPAN_H) % 24
-        q_end = max(0, start - QUIET_SPAN_H)
-        if q_start == q_end:
-            return False, QUIET_FIXED   # 全天活跃=无静默窗，回落
-        return True, (q_start, q_end)
+        import rhythm_learn as _rl
     except Exception:
         return False, QUIET_FIXED
+    if not getattr(_rl, "USE_LEARNED_QUIET_WINDOW", False):
+        _rl.log_window_decision("fixed", "总开关关闭，回落固定 23-8")
+        return False, QUIET_FIXED
+
+    # ── ② 原路径：todos 直方图 ──
+    path = os.environ.get(STUDY_HIST_DB_PATH_ENV, "")
+    env_injected = bool(path)
+    if not path:
+        path = os.path.join(_agent_state_root(), "todos.db")
+    if path and os.path.isfile(path):
+        try:
+            learned = _learn_quiet_from_todos(path)
+        except Exception:
+            learned = None   # 读库异常：按学不出处理（绝不阻断唤醒链）
+        if learned is not None:
+            _rl.log_window_decision("learned_todos",
+                                    "todos 直方图学到窗 %s" % (learned,))
+            return True, learned
+        _rl.log_window_decision("fixed", "todos 数据不足/无规律，回落固定 23-8")
+        return False, QUIET_FIXED
+    if env_injected:
+        _rl.log_window_decision("fixed",
+                                "env 注入的 todos 路径缺席（测试契约），回落固定 23-8")
+        return False, QUIET_FIXED
+
+    # ── ③ 新回退（2026-12-10）：todos 缺席 → 真实事件库 agent_events.jsonl ──
+    # 测试环境哨兵（XIAOJU3_ENV=test，批206 隔离纪律）：测试不许读生产数据
+    # 文件——缺席即回落固定窗，与接线前行为一致（WakeGate 锚的前提）。
+    if os.environ.get("XIAOJU3_ENV", "").strip().lower() == "test":
+        _rl.log_window_decision("fixed",
+                                "测试环境不读真实事件库，回落固定 23-8")
+        return False, QUIET_FIXED
+    ev = events_path or os.path.join(_agent_state_root(), "agent_events.jsonl")
+    try:
+        prof = _rl.learn(events_path=ev, days=14)
+    except Exception as _e:
+        _rl.log_window_decision("fixed",
+                                "事件库学习异常 %s，回落固定 23-8" % type(_e).__name__)
+        return False, QUIET_FIXED
+    if prof.get("ok"):
+        span = _rl.window_span(prof.get("quiet_hours") or [])
+        if span:
+            _rl.log_window_decision("learned_events",
+                                    "事件库 %d 天学到窗 %s" % (prof.get("days", 0), span))
+            return True, span
+        _rl.log_window_decision("fixed", "事件库学到全天活跃（无静默窗），回落固定 23-8")
+        return False, QUIET_FIXED
+    _rl.log_window_decision("fixed",
+                            "事件库样本不足（%s），回落固定 23-8"
+                            % str(prof.get("reason", ""))[:40])
+    return False, QUIET_FIXED
+
+
+def _learn_quiet_from_todos(path):
+    """todos.created_at 直方图学静默窗。学到=返回 (起, 止)；学不出=None。"""
+    import sqlite3 as _sq
+    con = _sq.connect("file:{}?mode=ro".format(
+        path.replace("\\", "/")), uri=True, timeout=2.0)
+    rows = con.execute(
+        "SELECT created_at FROM todos").fetchall()
+    con.close()
+    days = set()
+    hours = [0] * 24
+    for (created,) in rows:
+        try:
+            dt = datetime.strptime(str(created)[:19],
+                                   "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            continue
+        days.add(dt.strftime("%Y-%m-%d"))
+        hours[dt.hour] += 1
+    if len(days) < QUIET_SAMPLE_MIN:
+        return None   # 样本不足
+    active_hours = [h for h, c in enumerate(hours) if c > 0]
+    if not active_hours:
+        return None
+    start, end = min(active_hours), max(active_hours)
+    # 静默窗=[活跃末+外扩, 活跃首-外扩]（跨零点形态）；活跃跨度
+    # ≥ QUIET_SPAN_H*2 的环补=窗宽为 0/过窄 → 无静默窗可学
+    # （全天/近全天活跃=主人作息无规律，瞎学反而误杀白天推送）。
+    awake_span_h = (end - start) % 24   # 活跃环补宽度（小时）
+    if awake_span_h >= 24 - QUIET_SPAN_H * 2:
+        return None
+    q_start = (end + QUIET_SPAN_H) % 24
+    q_end = max(0, start - QUIET_SPAN_H)
+    if q_start == q_end:
+        return None   # 全天活跃=无静默窗
+    return q_start, q_end
 
 
 def in_learned_quiet_hour(hour):

@@ -285,7 +285,7 @@ MAX_MESSAGES = int(os.environ.get("MAX_MESSAGES", "50"))
 
 # 版本号（单一事实源，安装器方案步 A1：/api/status 下发、前端徽标、
 # build_exe.bat 构建时抓取注入 spec/Inno——手写处仅此一处）
-XIAOJU3_VERSION = "2.5.4.8"
+XIAOJU3_VERSION = "2.5.4.15"   # 2026-12-10：疲劳提醒/例外升级三级/作息接线/租约灰字（第四位补丁规，免报批）
 # #222 测试版身份尾巴（2026-11-05）：TEST_BUILD 时版本串自动带 -test——
 # 日志/关于页/HTTP 头全带，排查时一眼分清在跟哪个版本说话。
 if str(os.environ.get("XIAOJU3_TEST_BUILD", "0")).strip().lower() \

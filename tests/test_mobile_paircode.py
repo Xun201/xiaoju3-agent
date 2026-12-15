@@ -127,20 +127,29 @@ class PairCodeStaticAnchorTests(unittest.TestCase):
 
     def test_adopt_reuse_anchor_static(self):
         """锚④adopt 复用：pairCodeConnect 内 adoptRelayPayload(JSON.stringify(
-        doc))（QR 同路零改动）+ adoptRelayPayload 本体未被本批改动（唯一
-        实现仍写四键+xj3_relay_on+0.8s reload）。"""
+        doc))（QR 同路零改动）+ adoptRelayPayload 本体写四键+xj3_relay_on+
+        就地重连（批204e 2026-12-05 老板实测去掉整页 reload——reload 要重跑
+        CHAIN 十几秒，「黄花菜都凉了」，改成就地 relayInit；旧 0.8s reload
+        锚已过时，2026-12-10 按批204e 更新）。"""
         conn = _code_only(_span(self.js, "function pairCodeConnect(code, relayAddr) {",
                                 "function renderRelaySection(inGate) {"))
         self.assertIn("adoptRelayPayload(JSON.stringify(doc))", conn)
         adopt = _code_only(_span(self.js, "function adoptRelayPayload(text) {",
                                  "/* ---- 中继模式卡（双宿主共用"))
+        # 批204e（2026-12-05 老板实测）：整页 reload 退役，改就地灌配置+
+        # 立即 relayInit 重连（reload 要重跑 CHAIN 十几秒，老板嫌慢）。
+        # 旧 0.8s reload 锚过时，2026-12-10 更新为就地连形态（断言不减弱：
+        # 四键+xj3_relay_on 仍逐条验，另增就地连正向锚与 reload 反锚）。
         for stmt in ("localStorage.setItem('xj3_relay_url', p.url)",
                      "localStorage.setItem('xj3_relay_device', p.deviceId)",
                      "localStorage.setItem('xj3_relay_token', p.token)",
                      "localStorage.setItem('xj3_relay_account', p.account)",
                      "localStorage.setItem('xj3_relay_on', '1')",
-                     "setTimeout(function () { window.location.reload(); }, 800);"):
-            self.assertIn(stmt, adopt, "adoptRelayPayload 本体被改（应零改动）：%s" % stmt)
+                     "RELAY.on = true;",
+                     "bridgeEnsure().then(function () {"):
+            self.assertIn(stmt, adopt, "adoptRelayPayload 领养链语句缺失：%s" % stmt)
+        self.assertNotIn("window.location.reload()", adopt,
+                         "批204e 后 adopt 不应再整页 reload（旧锚已过时）")
         self.assertEqual(self.js.count("function adoptRelayPayload(text) {"), 1)
         # 验收/冒烟口：两新函数挂 __xj3Mobile（唯一全局出口）
         for stmt in ("pairCodeUrl: pairCodeUrl,", "pairCodeConnect: pairCodeConnect,"):
@@ -413,9 +422,12 @@ class PairCodeRuntimeSmokeTests(unittest.TestCase):
 
     def test_pair_code_adopt_reuse_runtime(self):
         """锚④运行时：200 同构载荷 → 复用 adoptRelayPayload 领养四键+
-        xj3_relay_on=1+0.8s 后整体重生（reload）——与扫码完全同路。"""
+        xj3_relay_on=1+就地立即连（批204e 2026-12-05 老板实测去掉整页
+        reload——reload 重跑 CHAIN 十几秒太慢，改就地 relayInit）。
+        2026-12-10 按批204e 更新：旧断言 reloads>=1 过时，改为
+        reloads==0 + 领养四键/取码请求/状态 OK 正向锚（断言不减弱）。"""
         self._skip_if_no_node()
-        proc = _run_node("ok")   # wait=1500 > 60ms 驱动 + 800ms reload 窗
+        proc = _run_node("ok")   # wait=1500 > 60ms 驱动窗
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
         r = _parse_marker(proc)
         p = r["pair"]
@@ -430,7 +442,10 @@ class PairCodeRuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(store.get("xj3_relay_token"), "cd" * 32)
         self.assertEqual(store.get("xj3_relay_account"), "xiaoju")
         self.assertEqual(store.get("xj3_relay_on"), "1", "取码后未自动开启")
-        self.assertGreaterEqual(r["reloads"], 1, "领养后未整体重生（reload）")
+        # 批204e（2026-12-05）：领养成功不再整页 reload，改就地灌配置+relayInit
+        # 立即连（rMain.ok/四键/取码请求上面已逐条验=就地连正向证据）。
+        self.assertEqual(r["reloads"], 0,
+                         "批204e 后领养不整页 reload（就地连），不应有 reload")
 
 
 if __name__ == "__main__":

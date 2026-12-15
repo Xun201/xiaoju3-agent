@@ -52,6 +52,45 @@ def in_quiet_window(hour=None, spec=None):
     return hour >= start or hour < end     # 跨零点：23 点起，8 点止
 
 
+# ── 2026-12-10 接线（老板拍板「作息学习真接上」）──────────────────
+USE_LEARNED_QUIET_WINDOW = True   # 总开关：False=一律回落固定 23-8（一行回滚）
+WINDOW_LOG_FILE = "rhythm_window_log.jsonl"   # 决策审计：每次用哪个窗+原因
+
+
+def window_span(qset):
+    """静默小时集合 → 连续窗 (起, 止)（跨零点拼接）；空集返回 None。"""
+    if not qset:
+        return None
+    qs = sorted(qset)
+    spans = []
+    cur = [qs[0]]
+    for h in qs[1:]:
+        if h == cur[-1] + 1:
+            cur.append(h)
+        else:
+            spans.append(cur)
+            cur = [h]
+    spans.append(cur)
+    if len(spans) > 1 and spans[0][0] == 0 and spans[-1][-1] == 23:
+        spans[0] = spans[-1] + spans[0]
+        spans.pop()
+    best = max(spans, key=len)
+    return best[0], best[-1]
+
+
+def log_window_decision(source, reason, state_dir=None):
+    """「用哪个静默窗」的决策审计（接线要求：不许静默吞掉回落原因）。
+    每行 {ts, source, reason} 落 agent_state\\rhythm_window_log.jsonl。异常静默。"""
+    try:
+        p = os.path.join(os.path.dirname(_profile_path(state_dir)), WINDOW_LOG_FILE)
+        with open(p, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                "source": source, "reason": reason},
+                               ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
 def _profile_path(state_dir=None):
     if state_dir:
         base = state_dir
@@ -158,23 +197,44 @@ def load_profile(state_dir=None):
         return None
 
 
-def should_interrupt(profile, hour=None):
+def should_interrupt(profile, hour=None, log=True):
     """此刻该不该主动打扰？返回 (bool, 人话原因)。
 
-    判定顺序（老板令优先于学习结果）：
-      ① 硬静默时段（默认 23:00–8:00，老板 2026-11-19 亲令）→ 一律不打扰
-      ② 没有画像 / 画像无效 → 保守不打扰
-      ③ 学到该小时是静默 → 不打扰
-      ④ 其余 → 允许
+    判定顺序（老板 2026-12-10 拍板：样本充足时学习窗覆盖固定 23-8）：
+      ⓪ 总开关 USE_LEARNED_QUIET_WINDOW=False → 一律固定 23-8（一行回滚）
+      ① 画像有效且样本天数 ≥MIN_DAYS → **学习窗优先**（学出「该时段
+         活跃」就允许，哪怕落在旧固定窗 23-8 内）
+      ② 没有画像 / 样本不足 → 保守不打扰（2026-11-19 红线原样保留；
+         真抑制链的「回落固定窗」在 waker.learned_quiet_window）
+    每次决策落 rhythm_window_log.jsonl 一行（审计：学习窗/回落+原因）。
     """
     hour = time.localtime().tm_hour if hour is None else int(hour)
-    if in_quiet_window(hour):
+    if not USE_LEARNED_QUIET_WINDOW:
+        if log:
+            log_window_decision("fixed", "总开关关闭，回落固定 23-8")
         start, end = parse_quiet_window(os.environ.get(QUIET_WINDOW_ENV))
-        return False, "%d 点在你定的静默时段（%02d:00–%02d:00），不发东西" % (hour, start, end)
+        if in_quiet_window(hour):
+            return False, "%d 点在你定的静默时段（%02d:00–%02d:00），不发东西" % (hour, start, end)
+        if not profile or not profile.get("ok"):
+            return False, "还没学到你的作息，先不打扰你"
+        if hour in (profile.get("quiet_hours") or []):
+            return False, "%d 点这个时间你一般在休息或不在电脑前" % hour
+        return True, "%d 点是你平时在的时候" % hour
+    if profile and profile.get("ok") and int(profile.get("days") or 0) >= MIN_DAYS:
+        if hour in (profile.get("quiet_hours") or []):
+            if log:
+                log_window_decision("learned", "%d 点在学习静默窗内，不打扰" % hour)
+            return False, "%d 点这个时间你一般在休息或不在电脑前" % hour
+        if log:
+            log_window_decision("learned", "%d 点在学习活跃窗内，允许（覆盖固定 23-8）" % hour)
+        return True, "%d 点是你平时在的时候" % hour
+    if log:
+        log_window_decision("fixed", "无画像或样本不足（<%d 天），保守不打扰" % MIN_DAYS)
     if not profile or not profile.get("ok"):
         return False, "还没学到你的作息，先不打扰你"
-    if hour in (profile.get("quiet_hours") or []):
-        return False, "%d 点这个时间你一般在休息或不在电脑前" % hour
+    start, end = parse_quiet_window(os.environ.get(QUIET_WINDOW_ENV))
+    if in_quiet_window(hour):
+        return False, "%d 点在你定的静默时段（%02d:00–%02d:00），不发东西" % (hour, start, end)
     return True, "%d 点是你平时在的时候" % hour
 
 

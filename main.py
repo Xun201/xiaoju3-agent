@@ -1482,11 +1482,12 @@ def _game_monitor_loop():
                 _ollama_unload(hard=hard)
                 # 避让出口——通知主人（容错，绝不拖垮主链）。
                 try:
-                    import proactive as _pro
-                    _pro.notify_owner(
-                        "电脑现在吃紧（%s），本地模型我先卸了腾资源，不打扰你"
-                        % hits[0],
-                        kind="game_on", dedupe_key="game_on")
+                    # 2026-12-10 接线（老板拍板「接」）：走例外升级②攒批，
+                    # 同类避让合并成一条摘要（原 game_on 语义保留在文案里）
+                    from agent_state import escalation_tiers as _et
+                    _et.submit({"kind": "game_avoid_on",
+                                "text": "电脑现在吃紧（%s），本地模型我先卸了腾资源，不打扰你" % hits[0]},
+                               now=now)
                 except Exception as _ne:
                     print(f"🎮 [game_mode] 通知失败（不影响避让）: {_ne}")
             elif not hits and _game_mode_active:
@@ -1498,10 +1499,11 @@ def _game_monitor_loop():
                     print("🎮 [game_mode] 防抖 3min → 解除避让（可拉起）")
                     # 不在解除时主动拉起：本地模型按需拉，不做常驻预热。
                     try:
-                        import proactive as _pro
-                        _pro.notify_owner(
-                            "机器闲下来了，小橘重新待命",
-                            kind="game_off", dedupe_key="game_off")
+                        # 2026-12-10 接线：解除避让同走攒批（同类合并）
+                        from agent_state import escalation_tiers as _et
+                        _et.submit({"kind": "game_avoid_off",
+                                    "text": "机器闲下来了，小橘重新待命"},
+                                   now=now)
                     except Exception as _ne:
                         print(f"🎮 [game_mode] 通知失败（不影响避让）: {_ne}")
             elif hits and _game_mode_active:

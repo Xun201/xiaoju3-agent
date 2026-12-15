@@ -102,7 +102,9 @@ class CommandsReferenceSyncTests(unittest.TestCase):
     /sudo 反向锚：参考文档必留档、菜单必不出现。"""
 
     def _reference(self):
-        path = os.path.join(PROJECT_ROOT, "docs", "COMMANDS_REFERENCE.md")
+        # 2026-12-09 仓库迁移：文档挪入 docs\develop\（见 docs\迁移映射表_20261209.md
+        # L24），本锚路径随之更新；断言内容一字未动。
+        path = os.path.join(PROJECT_ROOT, "docs", "develop", "COMMANDS_REFERENCE.md")
         with open(path, "r", encoding="utf-8") as f:
             return f.read()
 

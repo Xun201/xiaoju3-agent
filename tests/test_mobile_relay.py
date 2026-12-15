@@ -108,10 +108,14 @@ class TunnelFetchAnchorTests(unittest.TestCase):
         block = _span(self.js, "function tunnelFetch(path, init) {",
                       "function relayDirectFetch(path, init) {")
         code = _code_only(block)
-        # M2.11 分级超时：探活 3s / 普通 5s（旧恒定 10s 退役）
+        # M2.11 分级超时：探活 3s / 普通 5s（旧恒定 10s 退役）；
+        # 2026-12-10 锚更新为现行写法——M2.11.12 起支持 init._xj3TimeoutMs
+        # 覆盖（调用方指定超时优先），无覆盖时才按 isProbe 分级。
+        # 旧锚 "var timeoutMs = isProbe ? 3000 : 5000;" 已过时（当前与改前
+        # 备份均为 0 命中，非本轮改动引起），按真实代码更新，断言不减弱。
         for token in ("op: 'http'", "method: method", "path: path",
                       "body_b64: bodyB64",
-                      "var timeoutMs = isProbe ? 3000 : 5000;"):
+                      "var timeoutMs = (init && init._xj3TimeoutMs) || (isProbe ? 3000 : 5000);"):
             self.assertIn(token, code)
         # M2.11.12 泄漏根治批：http_resp 结算改流式帧序列
         # （slotReq.resolve(tunnelStreamResponse(...))），旧 slotReq.resolve(msg)

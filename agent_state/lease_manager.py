@@ -338,6 +338,19 @@ def lease_holder(now=None):
     return None
 
 
+def lease_status(now=None):
+    """只读状态口（拼桌子·控制台租约灰字数据源）：返回当前租约快照或 None。
+    纯读不写——过期不做惰性回收（写路径专属 lease_holder），绝不碰锁文件。"""
+    now = now if now is not None else _now()
+    lease = _load().get("lease")
+    if not lease or lease.get("expires_at", 0) <= now:
+        return None
+    return {"holder": lease.get("holder", ""),
+            "expires_at": int(lease.get("expires_at", 0)),
+            "renew_count": int(lease.get("renew_count", 0)),
+            "issued_at": int(lease.get("issued_at", 0)) or None}
+
+
 # ==================== 派活权闸（M7-B 接线，批97；批98 fail-closed 收严） ====================
 # 高危 cap 族（HITL 系）：租约持有者派发这些=拒绝（确认权只属 creator/
 # 持私钥设备——hitl_token.confirm 唯一入口不认租约，红线①）。

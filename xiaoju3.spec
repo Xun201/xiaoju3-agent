@@ -213,6 +213,7 @@ datas=[
         'tunnel_client',
         'relay_crypto',
         'secret_vault',                    # #373 凭据管理器渠道（2026-11-10）：
+        'archive_scheduler',               # 批T18 归档调度器（函数内延迟 import，动态引用铁律）
                                            # tunnel_client 解析链/读分支函数内
                                            # 延迟 import——显式列防漏（同铁律）
         'aiohttp',

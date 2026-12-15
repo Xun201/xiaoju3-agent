@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """哇塞第一枪 · notify_owner 出口契约锚（2026-11-28）。
 
 静态契约 + 动态真值 + 负向实验（删掉限流守卫喂进去必须判红）——坑库 #48
@@ -6,6 +6,7 @@
 （XIAOJU3_PROACTIVE_DB_PATH env），不碰生产库；ONEBOT_API_URL 不配置
 =QQ 发送自动跳过，测试不发真消息。"""
 import inspect
+import agent_state.escalation_tiers  # noqa: F401（新锚需要源码）
 import os
 import re
 import tempfile
@@ -53,8 +54,13 @@ class TestNotifyOwnerAnchor(unittest.TestCase):
         self.assertIn("now", sig.parameters)
 
     def test_a_add_sense_note_routes_through_notify_owner(self):
+        """察觉结论必须经唯一出口到老板（2026-12-10 接线后：add_sense_note
+        走 escalation_tiers 攒批，攒批出口仍调 notify_owner(kind=sense)——
+        语义不变，路径经队列）。"""
         src = inspect.getsource(proactive.add_sense_note)
-        self.assertIn('notify_owner(text[:120], kind="sense")', src)
+        self.assertIn('_et.submit({"kind": "sense_note", "text": text[:120]}, now=now)', src)
+        esc_src = inspect.getsource(agent_state.escalation_tiers)
+        self.assertIn('kind="sense"', esc_src)   # 攒批出口仍是 care 桶语义
 
     def test_a_sse_event_name_is_owner_whisper(self):
         src = inspect.getsource(proactive.notify_owner)

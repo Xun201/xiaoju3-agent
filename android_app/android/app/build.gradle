@@ -4,11 +4,11 @@ android {
     namespace "com.xun.xiaoju3"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.xun.xiaoju3"
+        applicationId "com.xiaoju3.native"   // 2026-12-11 老板令：新原生 App 独立包名，与旧网页版并存不覆盖（versionCode 从 1 重打）
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1055                  // v1.0.0 版本重置（老板令 2026-11-08：versionName 重置、versionCode 永续递增 68→69）
-        versionName "1.0.4.15"
+        versionCode 3                        // 2026-12-11 第三根柱子：记忆页原生＋电脑→手机同步＋台账（只增不减）
+        versionName "0.0.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -34,6 +34,9 @@ repositories {
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
+    // 批206c：Argon2id/scrypt（意识包解密）——BouncyCastle，MIT 系许可证，
+    // 标准实现不手搓密码学；仅 SoulPackPlugin 使用。
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"

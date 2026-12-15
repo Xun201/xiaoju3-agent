@@ -456,9 +456,12 @@ def test_identity_persistence_fp_stable(tmp_path):
     assert bytes(sk1) == bytes(sk2)
     fp1, fp2 = fingerprint(bytes(sk1.public_key)), fingerprint(bytes(sk2.public_key))
     assert fp1 == fp2 and len(fp1) == 8
+    # 批T11：文件改为 DPAPI 加密态——不再断言明文 JSON 字段，改为断言
+    # 「加密态前缀 + 文件内无私钥明文」，持久性语义由上面双加载同指纹承载。
     with open(path, encoding="ascii") as f:
-        doc = json.load(f)
-    assert doc["fingerprint"] == fp1
+        raw = f.read()
+    assert raw.startswith(relay_crypto._DPAPI_MARKER)
+    assert "private_key" not in raw
 
 
 # ==================== A1 帧编解码往返 ====================

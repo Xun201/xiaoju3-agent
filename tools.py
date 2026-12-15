@@ -98,6 +98,34 @@ _LV4_TOOLS = tool_registry.level_set(4)
 #  提供——此处不再重复定义，保证 tools._DENY_OUTSIDE 与 file_tools 同一对象）
 
 
+def _so_gate_cond(tool_name, args):
+    """给法条 gate 的工具层事实：write_file 区分「新建」与「覆盖」
+    （老板 12-13：新建不管、覆盖要问——判据 os.path.exists）。"""
+    if tool_name != "write_file":
+        return None
+    a = args or {}
+    path = a.get("path") or a.get("file") or a.get("file_path") or a.get("target")
+    if not path:
+        return None
+    try:
+        import os as _os
+        return {"target_exists": _os.path.exists(path)}
+    except Exception:
+        return None
+
+
+def _audit_safe_item(tool_name, args):
+    """审计痕脱敏：只留 工具名＋路径（≤120 字），其余字段一律以「<省略>」占位
+    ——content/body/text/password/token/secret 等任何值永不落盘（隐私红线）。"""
+    a = args or {}
+    path = a.get("path") or a.get("file") or a.get("file_path") or a.get("target") or ""
+    out = {"tool": tool_name, "path": str(path)[:120]}
+    for k in a:
+        if k not in ("path", "file", "file_path", "target"):
+            out[k] = "<省略>"
+    return out
+
+
 def _deny_high_risk(tool_name, args):
     """风险分级拍板门（第一期 P1-2）：risk_class=high 且无 confirmed
     凭据时发协作台请示卡（@老板 → 前端 HITL 卡片渲染）并返回待拍板
@@ -109,13 +137,56 @@ def _deny_high_risk(tool_name, args):
     走 HITL 密码学两阶段（hitl_token 预留票据），其余高危工具维持协作台
     请示卡（UI 拍板链）；standing_orders 无效 → 保守回落全走旧链（凡事先问）。"""
     so_item = "%s %s" % (tool_name, _summarize_action(tool_name, args))
+    cond = _so_gate_cond(tool_name, args)
     try:
         import proactive
         so = proactive.load_standing_orders()
         so_valid = so.get("valid")
-        require_ask = proactive.standing_orders_require_ask(so_item)
+        tier = (proactive.standing_orders_tier(so_item, cond)
+                if so_valid else None)
+        forbidden = tier == "forbid"
+        require_ask = so_valid and (tier is None or tier == "require_ask")
     except Exception:
-        so_valid, require_ask = False, True   # 读不到=保守回落
+        so_valid, require_ask, forbidden, tier = False, True, False, None   # 读不到=保守回落
+    if so_valid and forbidden:
+        # 元规 9：禁止类不做、不问、不发卡；要放开只能老板手动改法条文件。
+        # 直接拒绝（❌），不进 HITL、不 reserve、不出确认卡。
+        return (
+            "❌ 这条属于自主边界里的「禁止」类，按元规 9 不做、不问：\n"
+            "· 工具：%s\n· 摘要：%s\n"
+            "· 要放开只能由老板本人手动修改法条文件"
+            "（agent_state\\standing_orders*.md），程序与界面都不会代改。"
+            % (tool_name, _summarize_action(tool_name, args)))
+    if so_valid and tier == "allow":
+        # 老板 12-13：法条判 allow 的高危工具真放行（不弹卡不 reserve），
+        # 审计痕必须留但必须脱敏——只记 工具/路径/档位/结论，内容永不落盘。
+        import json as _json
+        import time as _time
+        try:
+            _log_dir = r"F:\Orangepi_number3\_ops\logs"
+            os.makedirs(_log_dir, exist_ok=True)
+            rec = _audit_safe_item(tool_name, args)
+            rec.update({"ts": _time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "tier": "allow", "action": "放行(allow)"})
+            line = _json.dumps(rec, ensure_ascii=False)
+            if len(line) > 300:
+                line = line[:297] + "..."
+            with open(os.path.join(_log_dir, "gate_allow_audit.jsonl"), "a",
+                      encoding="utf-8") as _f:
+                _f.write(line + "\n")
+        except Exception as e:
+            print(f"⚠️ [gate] 放行 JSONL 留痕失败（不拦截，照常执行）: {e}")
+        try:
+            safe = _audit_safe_item(tool_name, args)
+            import hitl as _hitl
+            _hitl.get_audit().record("高危门禁放行(allow)",
+                                     "%s path=%s" % (safe["tool"], safe["path"][:100]),
+                                     "allow", "档位=allow，工具照常执行")
+        except ImportError:
+            pass   # 源码树运行无 hitl 模块（打包环境有）；JSONL 已留痕
+        except Exception as e:
+            print(f"⚠️ [gate] 放行审计库写入失败（不拦截）: {e}")
+        return None
     if so_valid and require_ask:
         # 架构 6.4：高危物理熔断走 HITL 密码学票据（两阶段+非对称验签），
         # 「用租约/请示卡代替票据」视为破坏熔断——预留即上锁不执行。
@@ -133,6 +204,23 @@ def _deny_high_risk(tool_name, args):
                 import base64 as _b64
                 ticket_b64 = _b64.b64encode(sess._ticket_bytes()).decode("ascii")
                 nonce_hex = sess.nonce.hex()
+                # 阶段3：授权请求 ntfy 推送（文案只写「小橘需要授权·目标末级名」，
+                # 参数原文/命令绝不进 payload——脱敏红线同 ntfy_push §5.2）。
+                try:
+                    import ntfy_push
+                    _tgt = ""
+                    for _k, _v in (args or {}).items():
+                        if isinstance(_v, str) and any(
+                                _t in _k.lower() for _t in (
+                                    "path", "dir", "file", "target", "folder")):
+                            _parts = [p for p in _v.replace("\\", "/").split("/")
+                                      if p]
+                            _tgt = (_parts[-1] if _parts else "")[:40]
+                            break
+                    ntfy_push.forward("hitl_pending",
+                                      {"tool": tool_name, "target": _tgt})
+                except Exception as _ntfy_err:
+                    print(f"⚠️ [hitl] 授权请求推送失败（不阻断）: {_ntfy_err}")
                 return (
                     "⏸️ 高危操作已按自主边界（standing_orders「必须先问」）"
                     "挂起，等待老板在手机端确认：\n"

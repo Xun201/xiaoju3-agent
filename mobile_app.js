@@ -55,7 +55,7 @@
      * 现行口径：本函数只记录构建号，绝不触碰任何 xj3_* 凭证（device_id/token/
      * identity/relay_url 全部跨版本保留）。要换主机或重新配对，走设置页
      * 「扫码配对 / 重连主机」（showPairGate）或「清除本页数据并刷新」。 */
-    var APP_VERSION = '小橘3号手机端 v1.0.4.15';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
+    var APP_VERSION = '小橘3号手机端 v1.0.4.25';   /* 手机独立版本号（2026-11-07 队长立宪：终端版本号互不相关，不跟 PC 走；2026-11-10 队长最终命名纪律：展示=「小橘3号手机端 v[版本]」，严禁拼接词后缀）；由 build_apk.py --version-name 在打包时改写并同步三源。构建号指纹同源于本常量（2026-11-19 起仅记录版本，不清凭证） */
     var INSTALL_KEY = 'xj3_install_ver';
     (function installDomainGate() {
         try {
@@ -140,6 +140,9 @@
         scrim.classList.add('is-shown');
         drawer.setAttribute('aria-hidden', 'false');
         menuBtn.setAttribute('aria-expanded', 'true');
+        if (typeof window.__xj3RefreshLease === 'function') {
+            window.__xj3RefreshLease();   /* 阶段4：开抽屉即刷租约灰字 */
+        }
     }
 
     function closeDrawer() {
@@ -1863,9 +1866,10 @@
             return Promise.reject(new Error('隧道未就绪（ws=' + (RELAY.ws ? 'open' : 'null')
                 + ' key=' + (RELAY.sessionKey ? 'yes' : 'no') + '）：' + path));
         }
-        /* ② 分级超时：探活 3s，普通 5s */
+        /* ② 分级超时：探活 3s，普通 5s；调用方可用 init._xj3TimeoutMs 覆盖
+         * （批T9：待办 147 条/295KB 经中继加密分片回投，5s 在弱网/重启重连窗口易超时 → 15s） */
         var isProbe = path.indexOf('/api/health') >= 0;
-        var timeoutMs = isProbe ? 3000 : 5000;
+        var timeoutMs = (init && init._xj3TimeoutMs) || (isProbe ? 3000 : 5000);
         return new Promise(function (resolve, reject) {
             RELAY.pending[id] = {
                 resolve: resolve,
@@ -3644,7 +3648,19 @@
         ensureIdentityBeforeHistory().then(function (ok) {
             if (ok === 'unknown') {
                 console.info('[history] 身份未知（探测失败）——等待可用通道后自动补拉');
-                showHistorySkeleton();
+                /* 12-11 本地化人话（老板口径「联网功能说人话不白屏」）：连不上电脑
+                 * 就直说，骨架不转圈假等；通道恢复后的自动补拉会清掉本提示。 */
+                clearHistorySkeleton();
+                var s0 = streamEl();
+                if (s0 && !s0.querySelector('.msg-row')) {
+                    var off = document.createElement('div');
+                    off.id = 'offlineHistoryNote';
+                    off.style.cssText = 'margin:24px 8px;padding:14px;border:1px solid var(--border,#e0e4ec);'
+                        + 'border-radius:12px;background:var(--bg-drawer,#fafafa);'
+                        + 'color:#6b7280;font-size:14px;line-height:1.7;';
+                    off.textContent = '这是联网功能，现在用不了——连上电脑后，聊天记录会自动出现在这里。';
+                    s0.appendChild(off);
+                }
                 return;
             }
             if (ok === false) {
@@ -3699,6 +3715,8 @@
                 /* 2026-12-03：缓存节点退役 + 快照最新 50 条供下次离线先行渲染 */
                 var _cached = document.querySelectorAll('.mCachedMsg');
                 for (var _ci = 0; _ci < _cached.length; _ci++) { _cached[_ci].remove(); }
+                var _offNote = document.getElementById('offlineHistoryNote');
+                if (_offNote) { _offNote.remove(); }   /* 12-11：离线提示随真历史到达退役 */
                 try { localStorage.setItem('xj3_history_cache_v1',
                     JSON.stringify(msgs.slice(-50))); } catch (_ce) { /* 配额满=忽略 */ }
                 historyAll = msgs;
@@ -3939,6 +3957,391 @@
         followIfPinned();
     }
 
+    /* ==================== 12b. HITL 待确认卡（阶段3：手机高危操作确认终端）
+     * 数据源：GET /api/hitl/pending（脱敏：工具名/目标末级名/到期/args_digest/
+     * nonce/ticket——绝无命令原文与完整参数）。允许=调既有 __xj3HitlConfirm
+     * 签名提交 /api/hitl/confirm（零新协议）；拒绝=本地拒（不签名），桌面侧
+     * 票据由超时链自动作废并留痕（agent_events）。四态：待决/展开/临期变色/
+     * 超时自动拒；撤回=清单里消失即卡转「已失效」。 */
+    var ICON_SHIELD = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>';
+    var ICON_CHEV = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+    var hitlCards = {};          /* nonce -> {settle} 存活待决卡 */
+    var hitlHandled = {};        /* nonce -> 1 已决（不再弹） */
+    var hitlPollTimer = null;
+    var HITL_CARD_TTL = 30000;   /* 卡 30 秒不决=自动拒绝（桌面票据另有超时链） */
+    var HITL_RING_C = 100.53;    /* 2πr, r=16 */
+
+    (function hitlSheetStyles() {
+        if (document.getElementById('hitlSheetStyle')) { return; }
+        var s = document.createElement('style');
+        s.id = 'hitlSheetStyle';
+        s.textContent =
+            '.hitl-sheet-root{position:fixed;left:0;right:0;bottom:0;z-index:1000001;display:flex;flex-direction:column;gap:8px;padding:0 10px 12px;pointer-events:none;}'
+            + '.hitl-sheet{pointer-events:auto;background:var(--bg-card,#fff);border-radius:16px;box-shadow:0 -4px 24px rgba(0,0,0,.18);padding:14px;animation:hitlUp .25s ease;}'
+            + '@keyframes hitlUp{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}'
+            + '.hitl-sheet-head{display:flex;align-items:center;gap:8px;color:#1a7f4b;}'
+            + '.hitl-sheet-title{font-weight:700;font-size:15px;flex:1;}'
+            + '.hitl-ring{position:relative;width:40px;height:40px;flex:0 0 auto;}'
+            + '.hitl-ring-bg{stroke:#e5e7eb;fill:none;}'
+            + '.hitl-ring-fg{stroke:#1a7f4b;stroke-linecap:round;fill:none;}'
+            + '.hitl-ring-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#1a7f4b;}'
+            + '.hitl-sheet.is-warn .hitl-ring-fg{stroke:#d97706;}'
+            + '.hitl-sheet.is-warn .hitl-ring-num{color:#d97706;}'
+            + '.hitl-sheet-tool{font-size:20px;font-weight:800;margin:10px 0 4px;word-break:break-all;}'
+            + '.hitl-sheet-prev{font-size:12px;color:#6b7280;cursor:pointer;text-decoration:underline dotted;margin-bottom:4px;display:flex;align-items:center;gap:4px;}'
+            + '.hitl-sheet-detail{display:none;font-family:ui-monospace,Consolas,monospace;font-size:11px;background:#f6f7f9;border-radius:8px;padding:8px;white-space:pre-wrap;word-break:break-all;margin:0 0 6px;}'
+            + '.hitl-sheet-target{font-size:12px;color:#374151;margin-bottom:10px;word-break:break-all;}'
+            + '.hitl-sheet-actions{display:flex;gap:10px;}'
+            + '.hitl-sheet-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:12px 0;font-size:16px;font-weight:700;border-radius:12px;border:2px solid transparent;background:transparent;}'
+            + '.hitl-sheet-btn--deny{border-color:#9ca3af;color:#374151;}'
+            + '.hitl-sheet-btn--allow{background:#1a7f4b;color:#fff;}'
+            + '.hitl-sheet-btn:disabled{opacity:.5;}'
+            + '.hitl-sheet-result{margin-top:10px;font-size:13px;color:#374151;}'
+            + '.hitl-sheet.is-settled{opacity:.88;}';
+        document.head.appendChild(s);
+    })();
+
+    function hitlSheetRoot() {
+        var root = document.getElementById('hitlSheetRoot');
+        if (!root) {
+            root = el('div', 'hitl-sheet-root');
+            root.id = 'hitlSheetRoot';
+            document.body.appendChild(root);
+        }
+        return root;
+    }
+
+    function buildHitlCard(item) {
+        var sheet = el('div', 'hitl-sheet');
+        sheet.setAttribute('role', 'alertdialog');
+        sheet.setAttribute('aria-label', '小橘请求授权');
+        var head = el('div', 'hitl-sheet-head');
+        head.innerHTML = ICON_SHIELD;
+        head.appendChild(el('span', 'hitl-sheet-title', '小橘请求授权'));
+        var ring = el('div', 'hitl-ring');
+        ring.innerHTML = '<svg viewBox="0 0 40 40" width="40" height="40">'
+            + '<circle class="hitl-ring-bg" cx="20" cy="20" r="16" stroke-width="4"></circle>'
+            + '<circle class="hitl-ring-fg" cx="20" cy="20" r="16" stroke-width="4" transform="rotate(-90 20 20)"></circle></svg>';
+        var ringFg = ring.querySelector('.hitl-ring-fg');
+        ringFg.style.strokeDasharray = String(HITL_RING_C);
+        var ringNum = el('span', 'hitl-ring-num', '30');
+        ring.appendChild(ringNum);
+        head.appendChild(ring);
+        sheet.appendChild(head);
+        sheet.appendChild(el('div', 'hitl-sheet-tool', String(item.tool || '未知工具')));
+        var prev = el('div', 'hitl-sheet-prev');
+        prev.innerHTML = ICON_CHEV + '<span>票据信息（脱敏，点开看）</span>';
+        var detail = el('pre', 'hitl-sheet-detail', '');
+        detail.textContent = 'tool: ' + String(item.tool || '') + '\n'
+            + 'args_digest: ' + String(item.args_digest || '') + '\n'
+            + 'target: ' + String(item.target || '（无路径类参数）') + '\n'
+            + 'exp: ' + new Date((item.exp || 0) * 1000).toLocaleTimeString() + '\n'
+            + 'nonce: ' + String(item.nonce || '').slice(0, 8) + '…';
+        prev.addEventListener('click', function () {
+            var open = detail.style.display !== 'none';
+            detail.style.display = open ? 'none' : 'block';
+        });
+        sheet.appendChild(prev);
+        sheet.appendChild(detail);
+        sheet.appendChild(el('div', 'hitl-sheet-target',
+            '目标位置：' + (item.target || '未提供（详见桌面）')));
+        var result = el('div', 'hitl-sheet-result', '');
+        var actions = el('div', 'hitl-sheet-actions');
+        var btnDeny = el('button', 'hitl-sheet-btn hitl-sheet-btn--deny');
+        btnDeny.type = 'button';
+        btnDeny.innerHTML = ICON_X + '<span>拒绝</span>';
+        var btnAllow = el('button', 'hitl-sheet-btn hitl-sheet-btn--allow');
+        btnAllow.type = 'button';
+        btnAllow.innerHTML = ICON_CHECK + '<span>允许</span>';
+        actions.appendChild(btnDeny);
+        actions.appendChild(btnAllow);
+        sheet.appendChild(actions);
+        sheet.appendChild(result);
+
+        var done = false;
+        var ttl = Math.min(HITL_CARD_TTL,
+            Math.max(3000, (item.ttl_left || 30) * 1000));
+        var start = Date.now();
+        var deadline = start + ttl;
+        var cdTimer = null;
+        function settle(text, out) {
+            if (done) { return; }
+            done = true;
+            if (cdTimer) { clearInterval(cdTimer); cdTimer = null; }
+            hitlHandled[item.nonce] = 1;
+            delete hitlCards[item.nonce];
+            btnAllow.disabled = true;
+            btnDeny.disabled = true;
+            result.textContent = text;
+            sheet.classList.add('is-settled');
+            sheet.classList.remove('is-warn');
+            setTimeout(function () {
+                if (sheet.parentNode) { sheet.parentNode.removeChild(sheet); }
+            }, 4000);
+        }
+        btnDeny.addEventListener('click', function () {
+            settle('🚫 已拒绝，该请求不会执行（桌面侧票据将超时作废并留痕）');
+        });
+        btnAllow.addEventListener('click', function () {
+            if (done) { return; }
+            var fn = window.__xj3HitlConfirm;
+            if (typeof fn !== 'function') {
+                result.textContent = '❌ 签名能力未就绪（旧包或浏览器形态），请到桌面确认';
+                return;
+            }
+            btnAllow.disabled = true;
+            result.textContent = '… 正在签名提交…';
+            Promise.resolve(fn(item.nonce, item.ticket)).then(function (j) {
+                if (j && j.ok === false) {
+                    btnAllow.disabled = false;
+                    result.textContent = '❌ 签名失败：' + String(j.error || '未知') + '，可重试';
+                    return;
+                }
+                if (j && j.code === 200 && j.data && j.data.state === 'executed') {
+                    settle('✅ 已允许，小橘正在执行');
+                } else {
+                    btnAllow.disabled = false;
+                    result.textContent = '❌ 桌面未放行：'
+                        + String((j && j.data && j.data.message)
+                            || ('code=' + (j && j.code))) + '，可重试';
+                }
+            }).catch(function (e) {
+                btnAllow.disabled = false;
+                result.textContent = '❌ 网络异常：'
+                    + String((e && e.message) || '请检查连接') + '，可重试';
+            });
+        });
+        function tick() {
+            if (done) { return; }
+            var left = deadline - Date.now();
+            if (left <= 0) {
+                settle('⏱ 30 秒未确认，已自动拒绝');
+                return;
+            }
+            if (left <= 10000) { sheet.classList.add('is-warn'); }
+            var ratio = Math.max(0, left / ttl);
+            ringFg.style.strokeDashoffset = String(HITL_RING_C * (1 - ratio));
+            ringNum.textContent = String(Math.ceil(left / 1000));
+        }
+        tick();
+        cdTimer = setInterval(tick, 250);
+        hitlSheetRoot().appendChild(sheet);
+        return { settle: settle, nonce: item.nonce };
+    }
+
+    function hitlPollOnce() {
+        if (typeof fetch !== 'function') { return; }
+        fetch(BASE + '/api/hitl/pending', { cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (j) {
+                var data = j && j.data;
+                if (!data || !data.items) { return; }
+                var alive = {};
+                data.items.forEach(function (it) { alive[it.nonce] = it; });
+                /* 撤回/失效检测：存活卡不在最新清单=桌面已处理或已超时 */
+                Object.keys(hitlCards).forEach(function (n) {
+                    if (!alive[n]) {
+                        var c = hitlCards[n];
+                        if (c && typeof c.settle === 'function') {
+                            c.settle('请求已失效（桌面已撤销或已处理）');
+                        }
+                    }
+                });
+                data.items.forEach(function (it) {
+                    if (hitlHandled[it.nonce] || hitlCards[it.nonce]) { return; }
+                    hitlCards[it.nonce] = buildHitlCard(it);
+                });
+            })
+            .catch(function () { /* 轮询失败静默：卡自带 30s 超时兜底 */ });
+    }
+
+    function startHitlPoll() {
+        if (hitlPollTimer) { return; }
+        hitlPollOnce();
+        hitlPollTimer = setInterval(hitlPollOnce, 3000);
+    }
+    startHitlPoll();
+
+    /* ==================== 12c. 租约灰字（阶段4：手机端「拼桌子」状态行）
+     * 落点=抽屉底部一行灰字（控制台侧 console.js:5118 已接，手机端此前空白；
+     * console.js 归属纪律：本 Bot 不改生产 console.js）。三态硬红线：
+     * 有租约/无租约/取不到（可重试）——不许白屏不许空行。 */
+    (function () {
+        function leaseStyles() {
+            if (document.getElementById('mLeaseStyle')) { return; }
+            var s = document.createElement('style');
+            s.id = 'mLeaseStyle';
+            s.textContent =
+                '.drawer-lease{font-size:12px;color:#9ca3af;padding:10px 16px;'
+                + 'border-top:1px solid var(--line,#eee);line-height:1.5;word-break:break-all;}'
+                + '.drawer-lease.is-busy{color:#d97706;}'
+                + '.drawer-lease button{background:none;border:1px solid #d1d5db;'
+                + 'border-radius:8px;color:#374151;font-size:12px;padding:2px 10px;margin-left:6px;}';
+            document.head.appendChild(s);
+        }
+        function leaseLine() {
+            var line = document.getElementById('mLeaseLine');
+            if (!line) {
+                line = el('div', 'drawer-lease');
+                line.id = 'mLeaseLine';
+                /* 抽屉底部=nav 之后追加；找不到 nav 就挂抽屉根（桩环境兜底） */
+                var nav = drawer.querySelector('.drawer-nav');
+                (nav || drawer).appendChild(line);
+            }
+            return line;
+        }
+        function refreshLease() {
+            var line = leaseLine();
+            if (typeof fetch !== 'function') { return; }
+            fetch(BASE + '/api/lease/status', { cache: 'no-store' })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (j) {
+                    var d = j && j.data;
+                    if (!d || typeof d.text !== 'string' || !d.text) { throw new Error('bad payload'); }
+                    line.textContent = d.text;
+                    line.classList.toggle('is-busy', !!(d && d.active));
+                })
+                .catch(function () {
+                    line.textContent = '租约状态取不到';
+                    var b = el('button', '', '重试');
+                    b.type = 'button';
+                    b.addEventListener('click', function () {
+                        line.textContent = '… 正在重新查询…';
+                        refreshLease();
+                    });
+                    line.appendChild(b);
+                });
+        }
+        window.__xj3RefreshLease = refreshLease;
+        function boot() {
+            leaseStyles();
+            refreshLease();
+            if (!window.__mLeaseTimer) {
+                window.__mLeaseTimer = setInterval(refreshLease, 60000);
+            }
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', boot);
+        } else {
+            boot();
+        }
+    })();
+
+    /* ==================== 12d. 疲劳弱提示（阶段4 轻量版：只观察不判定）
+     * 采集三样、全部本地（localStorage）、绝不外传、绝不记录按键内容：
+     * ① 聊天输入框按键间隔（只存毫秒数字，不碰 e.key/e.value）
+     * ② 本次会话可见累计时长  ③ 切出/切回次数（visibilitychange 只计数）
+     * 输出=弱观察文案（「比平时慢一些/切得很频繁」），禁止结论式判定
+     * （疲劳度百分比/你累了），一天最多 1 条，不打断对话、零弹窗。 */
+    (function () {
+        var LS_BASE = 'xj3_fatigue_baseline';
+        var LS_DAY = 'xj3_fatigue_lastday';
+        var typing = [];            /* 本会话按键间隔样本（ms 数字） */
+        var lastKey = 0;
+        var visCount = 0;           /* 切出/切回次数 */
+        var visMs = 0;              /* 可见累计时长 */
+        var lastVis = document.visibilityState === 'visible' ? Date.now() : 0;
+        var fired = false;
+
+        function loadBase() {
+            try { return JSON.parse(localStorage.getItem(LS_BASE) || '{}'); }
+            catch (e) { return {}; }
+        }
+        function median(arr) {
+            if (!arr.length) { return 0; }
+            var a = arr.slice().sort(function (x, y) { return x - y; });
+            var m = Math.floor(a.length / 2);
+            return a.length % 2 ? a[m] : Math.round((a[m - 1] + a[m]) / 2);
+        }
+        function today() {
+            var d = new Date();
+            return String(d.getFullYear()) + String(d.getMonth() + 1) + String(d.getDate());
+        }
+        /* 基线同日冻结：一天只滚动一次（当天首次 maybeCheck 时），当日判定
+         * 全程用冻结名——若每轮滚动，持续慢打字会把基线逐轮抬到当前值，
+         * 「今天比平时慢」在观察窗(30 分钟)内就永不成立（合成证明实测踩到）。 */
+        var dayKey = today();
+        function showTip(text) {
+            if (fired) { return; }
+            try {
+                if (localStorage.getItem(LS_DAY) === today()) { return; }
+                localStorage.setItem(LS_DAY, today());
+            } catch (e) { return; }
+            fired = true;
+            var tip = el('div', 'fatigue-tip', text);
+            tip.style.cssText = 'font-size:12px;color:#6b7280;background:#f6f7f9;'
+                + 'border-radius:10px;padding:8px 12px;margin:6px 10px;text-align:center;';
+            var feed = document.getElementById('mFeed') || document.body;
+            feed.insertBefore(tip, feed.firstChild);
+            setTimeout(function () {
+                if (tip.parentNode) { tip.parentNode.removeChild(tip); }
+            }, 60000);
+        }
+        function maybeCheck() {
+            if (fired) { return; }
+            var base = loadBase();
+            var med = median(typing);
+            var visMin = Math.round(visMs / 60000);
+            /* 触发门槛保守：样本足、明显偏离自己基线、当天首条。
+             * 注意顺序：先用「旧基线」判偏离，再滚动更新基线——
+             * 若先更新后判断，基线会被当次会话样本一路抬高，
+             * 持续慢打字永远追平基线，「比平时慢」永不触发（合成证明实测踩到）。 */
+            if (typing.length >= 30 && base.typing_median
+                    && med > base.typing_median * 1.5 && visMin >= 30) {
+                showTip('今天打字比平时慢一些，歇一会儿再继续');
+                return;
+            }
+            if (visCount >= 15 && base.switch_typical
+                    && visCount > base.switch_typical * 1.5) {
+                showTip('这一小时切进切出挺频繁，注意休息');
+                return;
+            }
+            if (typing.length >= 30 && med > 0 && base.baseline_day !== dayKey) {
+                base.typing_median = base.typing_median
+                    ? Math.round(base.typing_median * 0.8 + med * 0.2) : med;
+                base.baseline_day = dayKey;
+                base.updated = Date.now();
+                try { localStorage.setItem(LS_BASE, JSON.stringify(base)); } catch (e) { /* 忽略 */ }
+            }
+            if (visCount >= 4 && base.switch_day !== dayKey) {
+                base.switch_typical = base.switch_typical
+                    ? Math.round(base.switch_typical * 0.8 + visCount * 0.2) : visCount;
+                base.switch_day = dayKey;
+                try { localStorage.setItem(LS_BASE, JSON.stringify(base)); } catch (e) { /* 忽略 */ }
+            }
+        }
+        function bindTyping() {
+            var input = document.getElementById('mInput');
+            if (!input) { return; }
+            input.addEventListener('keydown', function () {
+                var now = Date.now();
+                if (lastKey && now - lastKey < 3000) { typing.push(now - lastKey); }
+                if (typing.length > 200) { typing.shift(); }   /* 只留最近样本 */
+                lastKey = now;
+            });
+        }
+        document.addEventListener('visibilitychange', function () {
+            var now = Date.now();
+            if (document.visibilityState === 'visible') {
+                visCount++;
+                lastVis = now;
+            } else if (lastVis) {
+                visMs += now - lastVis;
+                lastVis = 0;
+                maybeCheck();
+            }
+        });
+        setInterval(function () {
+            if (lastVis) { visMs += Date.now() - lastVis; lastVis = Date.now(); }
+            maybeCheck();
+        }, 300000);   /* 每 5 分钟静默自查，绝不弹窗打断 */
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', bindTyping);
+        } else {
+            bindTyping();
+        }
+    })();
+
     /* ==================== 6.5 面板系统（MA2.1：抽屉条目的真实去处） ====================
      * 待办=真实列表（/api/todos + done/reopen）；快捷指令=chip 直发；
      * 连接设置=连接信息+刷新+清缓存；关于=版本+免责。 */
@@ -3957,6 +4360,7 @@
         if (!panel) { return; }
         panel.hidden = false;
         var titles = { todo: '待办', quick: '快捷指令', mesh: '多端调度',
+                       ir: '家电控制',
                        settings: '连接设置', about: '关于',
                        pcfiles: '电脑文件' };
         panelTitle.textContent = titles[nav] || '';
@@ -3964,6 +4368,16 @@
         if (nav === 'todo') { renderTodoPanel(panelBody); }
         else if (nav === 'quick') { renderQuickPanel(panelBody); }
         else if (nav === 'mesh') { renderMeshPanel(panelBody); }
+        else if (nav === 'ir') {
+            /* 批T9：悬浮圆钮退役——IR 渲染器由文件尾 IrRemote IIFE 提供；
+             * 无红外插件（浏览器/桩环境）= 人话提示，绝不白板 */
+            if (typeof window.__xj3RenderIr === 'function') {
+                window.__xj3RenderIr(panelBody);
+            } else {
+                panelBody.appendChild(el('div', 'panel-hint',
+                    '这台手机没有红外硬件/插件——家电控制在带红外的手机上可用'));
+            }
+        }
         else if (nav === 'settings') { renderSettingsPanel(panelBody); }
         else if (nav === 'about') { renderAboutPanel(panelBody); }
         else if (nav === 'pcfiles') { renderPcFilesPanel(panelBody); }
@@ -4292,6 +4706,15 @@
     }
 
     var todoNextMobile = false;   /* 批203：「接下来」只读视图开关（面板会话级） */
+    function appendTodoRetry(body, msg) {
+        /* 批T9：加载失败不再是死端——失败文案 + 「点我重试」chip（重启窗口/
+         * 弱网瞬断一键恢复，不再只能杀 App 重开） */
+        body.appendChild(el('div', 'panel-hint', msg || '待办加载失败'));
+        var retry = el('button', 'quick-chip', '点我重试');
+        retry.type = 'button';
+        retry.addEventListener('click', function () { renderTodoPanel(body); });
+        body.appendChild(retry);
+    }
     function renderTodoPanel(body) {
         body.textContent = '加载中…';
         var chipRow = el('div', 'panel-hint');
@@ -4304,11 +4727,12 @@
         });
         chipRow.appendChild(chip);
         body.appendChild(chipRow);
-        fetch(BASE + (todoNextMobile ? '/api/todos?view=next' : '/api/todos')).then(function (r) { return r.json(); })
+        fetch(BASE + (todoNextMobile ? '/api/todos?view=next' : '/api/todos'),
+              { _xj3TimeoutMs: 15000 }).then(function (r) { return r.json(); })
             .then(function (res) {
                 body.textContent = '';
                 if (!res || res.code !== 200 || !res.data || !res.data.todos) {
-                    body.appendChild(el('div', 'panel-hint', '待办加载失败'));
+                    appendTodoRetry(body);
                     return;
                 }
                 var todos = res.data.todos || [];
@@ -4333,7 +4757,14 @@
                 });
                 body.appendChild(frag);
             })
-            .catch(function () { body.textContent = '待办加载失败（网络异常）'; });
+            .catch(function () {
+                /* 12-11 本地化人话：未连电脑=这是联网功能（老板口径），给重试 chip */
+                body.textContent = '';
+                var msg = (typeof isLinked === 'function' && isLinked())
+                    ? '待办加载失败（网络异常）'
+                    : '这是联网功能，现在用不了——连上电脑后恢复';
+                appendTodoRetry(body, msg);
+            });
     }
 
     /* ---- 快捷指令面板：chip 直发（对齐桌面 PLUGIN_QUICK_ACTIONS 可用子集）
@@ -4579,6 +5010,120 @@
             try { localStorage.clear(); sessionStorage.clear(); } catch (e) { /* 忽略 */ }
             location.reload();
         });
+        /* ---- 批206d：意识包（离线记忆；原生 SoulPack 插件；SAF 选文件
+         * 零存储权限——Android 10+ 禁止按绝对路径读 /sdcard，实测 EACCES） ---- */
+        var soulCard = el('div', 'panel-card');
+        soulCard.appendChild(el('div', 'panel-line', '意识包（离线记忆 · 原生插件）'));
+        var soulPickBtn = el('button', 'panel-btn', '选择意识包文件');
+        soulPickBtn.type = 'button';
+        soulCard.appendChild(soulPickBtn);
+        var soulPicked = el('div', 'panel-hint', '未选择文件');
+        soulCard.appendChild(soulPicked);
+        var soulPw = el('input', 'hitl-input');
+        soulPw.type = 'password';
+        soulPw.placeholder = '导出时设的口令（不保存）';
+        soulCard.appendChild(soulPw);
+        var soulMsg = el('div', 'panel-hint',
+            '点「选择意识包文件」→ 系统选择器里选电脑导出的 .xj3soul'
+            + ' → 输口令 → 导入。口令只用一次，不保存。');
+        soulCard.appendChild(soulMsg);
+        var soulBtn = el('button', 'panel-btn', '导入意识包');
+        soulBtn.type = 'button';
+        var pickedUri = null;
+        soulBtn.addEventListener('click', function () {
+            var sp = window.Capacitor && window.Capacitor.Plugins
+                && window.Capacitor.Plugins.SoulPack;
+            if (!sp) { toast('需在手机 APP 里使用（浏览器无原生存储）', true); return; }
+            if (!pickedUri || !soulPw.value) {
+                toast('先选文件再填口令', true);
+                return;
+            }
+            soulBtn.disabled = true;
+            soulMsg.textContent = '正在导入（流式解密，稍等）…';
+            sp.importPack({ uri: pickedUri, passphrase: soulPw.value })
+                .then(function (ret) {
+                    soulBtn.disabled = false;
+                    soulPw.value = '';
+                    soulMsg.textContent = '已导入 ' + ret.count + ' 条记忆'
+                        + (ret.earliest ? ('（' + ret.earliest + ' → ' + ret.latest + '）') : '')
+                        + '。原始包可自行删除，这里可随时清除已导入数据。';
+                })
+                .catch(function (e) {
+                    soulBtn.disabled = false;
+                    soulMsg.textContent = '导入失败：' + (e && e.message ? e.message : e);
+                });
+        });
+        soulPickBtn.addEventListener('click', function () {
+            var sp = window.Capacitor && window.Capacitor.Plugins
+                && window.Capacitor.Plugins.SoulPack;
+            if (!sp || !sp.pickPack) {
+                toast('需在手机 APP 里使用（浏览器无系统文件选择）', true);
+                return;
+            }
+            soulPickBtn.disabled = true;
+            sp.pickPack({}).then(function (ret) {
+                soulPickBtn.disabled = false;
+                if (ret && ret.canceled) {
+                    soulPicked.textContent = '未选择文件';
+                    return;
+                }
+                if (ret && ret.uri) {
+                    pickedUri = ret.uri;
+                    soulPicked.textContent = '已选择：' + (ret.name || 'soul.xj3soul');
+                    toast('文件已选，填口令后点「导入意识包」');
+                }
+            }).catch(function (e) {
+                soulPickBtn.disabled = false;
+                toast('选择失败：' + (e && e.message ? e.message : e), true);
+            });
+        });
+        soulCard.appendChild(soulBtn);
+        var soulSearchInp = el('input', 'hitl-input');
+        soulSearchInp.type = 'text';
+        soulSearchInp.placeholder = '关键词（离线搜已有记忆，不做语义）';
+        soulCard.appendChild(soulSearchInp);
+        var soulSearchBtn = el('button', 'panel-btn', '搜索记忆');
+        soulSearchBtn.type = 'button';
+        soulSearchBtn.addEventListener('click', function () {
+            var sp = window.Capacitor && window.Capacitor.Plugins
+                && window.Capacitor.Plugins.SoulPack;
+            if (!sp) { toast('需在手机 APP 里使用', true); return; }
+            if (!soulSearchInp.value.trim()) { toast('先填关键词', true); return; }
+            soulSearchBtn.disabled = true;
+            sp.searchMemory({ keyword: soulSearchInp.value.trim(), limit: 50 })
+                .then(function (ret) {
+                    soulSearchBtn.disabled = false;
+                    soulCard.querySelectorAll('.soul-hit').forEach(function (n) { n.remove(); });
+                    var sum = el('div', 'panel-hint soul-hit',
+                        '命中 ' + ret.count + ' 条'
+                        + (ret.truncated ? ('（已截断 ' + ret.truncated + ' 条）') : ''));
+                    soulCard.appendChild(sum);
+                    ret.hits.forEach(function (h) {
+                        var line = el('div', 'panel-hint soul-hit',
+                            (h.created_at || '') + ' ｜ ' + h.text);
+                        line.style.wordBreak = 'break-all';
+                        soulCard.appendChild(line);
+                    });
+                })
+                .catch(function (e) {
+                    soulSearchBtn.disabled = false;
+                    toast('检索失败：' + (e && e.message ? e.message : e), true);
+                });
+        });
+        soulCard.appendChild(soulSearchBtn);
+        var soulClear = el('button', 'panel-btn panel-btn--warn', '清除已导入意识');
+        soulClear.type = 'button';
+        soulClear.addEventListener('click', function () {
+            var sp = window.Capacitor && window.Capacitor.Plugins
+                && window.Capacitor.Plugins.SoulPack;
+            if (!sp) { return; }
+            sp.clearMemory({}).then(function () {
+                toast('已清除手机上的已导入记忆');
+                soulCard.querySelectorAll('.soul-hit').forEach(function (n) { n.remove(); });
+            });
+        });
+        soulCard.appendChild(soulClear);
+        body.appendChild(soulCard);
         body.appendChild(clear);
         var whyBtn = el('button', 'panel-btn', '为什么手机版只用云端');
         whyBtn.type = 'button';
@@ -5003,6 +5548,19 @@
                 nav.appendChild(meshBtn);
             } catch (e) { /* 桩环境/缺抽屉元素忽略，绝不白屏 */ }
         })();
+        /* 批T9：家电控制入口（抽屉——悬浮圆钮退役，老板令 2026-12-06；
+         * 红外是手机本地能力，不标 needs-server：离线可用） */
+        (function () {
+            try {
+                var nav2 = drawer.querySelector('.drawer-nav');
+                if (!nav2 || nav2.querySelector('[data-nav="ir"]')) { return; }
+                var irBtn = el('button', 'drawer-item');
+                irBtn.type = 'button';
+                irBtn.setAttribute('data-nav', 'ir');
+                irBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16"/><path d="M7 9h10"/><circle cx="12" cy="15" r="2"/><path d="M12 17v3"/></svg><span>家电控制</span>';
+                nav2.appendChild(irBtn);
+            } catch (e) { /* 桩环境/缺抽屉元素忽略，绝不白屏 */ }
+        })();
         bindDrawer();
         bindStream();
         bindComposer();
@@ -5051,6 +5609,11 @@
                 && document.body.getAttribute('data-caps') !== 'l2') {
                 console.log('[init] 2s 兜底弹配对门（未连接且无门）——批197 走状态机');
                 updateConnAndRender();
+            }
+            /* 12-11 本地化：2 秒还没连上电脑 → 启动文案改说离线实话（不再空等话术） */
+            if (typeof CONN !== 'undefined' && CONN.phase !== 'linked') {
+                var bt = document.getElementById('mBootText');
+                if (bt) { bt.textContent = '离线模式：连接电脑的功能暂不可用'; }
             }
         }, 2000);
         /* M2.10.9→M2.11：加载态 4s 安全兜底（队长令收紧）——任何路径卡死也不许困 loader */
@@ -5245,108 +5808,70 @@ window.__xj3HitlConfirm = function (nonceHex, ticketB64) {
 };
 
 
-/* ==================== 家电红外（格力空调）测试入口 ====================
- * 只在有红外插件的手机里出现；浏览器里静默跳过。
- * 点一下发一条格力空调码：手机自带红外 → 空调应「哔」一声。
- * 这是待验入口，验完再并进正式的家电面板。
- */
+/* ==================== 家电红外（格力空调）——抽屉「家电控制」面板 ====================
+ * 批T9（2026-12-06 老板令）：右下角悬浮「家电」圆钮退役——入口挪进侧边抽屉
+ * （init() 注入 data-nav="ir" → openPanel('ir') → 本渲染器）。
+ * 只在有红外插件的手机里生效（浏览器里抽屉项点了显示不可用提示）。
+ * 点一下发一条格力空调码：手机自带红外 → 空调应「哔」一声。不联网。 */
 (function () {
     var cap = window.Capacitor;
     var ir = cap && cap.Plugins && cap.Plugins.IrRemote;
-    if (!ir) return;
+    if (!ir) { return; }
 
-    var st = {power: false, mode: 1, temp: 26};
-    var box = document.createElement('div');
-    box.id = 'xj3IrBox';
-    box.style.cssText = 'position:fixed;right:10px;bottom:96px;z-index:9999;' +
-        'font:13px/1.4 -apple-system,sans-serif;color:#fff;';
-
-    var btn = document.createElement('button');
-    btn.textContent = '家电';
-    btn.style.cssText = 'width:52px;height:52px;border-radius:26px;border:0;' +
-        'background:rgba(20,20,24,.72);color:#fff;font-size:13px;' +
-        'box-shadow:0 2px 10px rgba(0,0,0,.35);';
-
-    var panel = document.createElement('div');
-    panel.style.cssText = 'display:none;position:absolute;right:60px;bottom:0;' +
-        'width:190px;padding:12px;border-radius:14px;background:rgba(24,24,28,.94);' +
-        'box-shadow:0 6px 22px rgba(0,0,0,.45);';
-
-    var title = document.createElement('div');
-    title.textContent = '格力空调';
-    title.style.cssText = 'font-weight:600;margin-bottom:8px;';
-    panel.appendChild(title);
-
-    var tempRow = document.createElement('div');
-    tempRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;' +
-        'margin-bottom:10px;';
-    var minus = document.createElement('button');
-    minus.textContent = '−';
-    var tempVal = document.createElement('span');
-    tempVal.textContent = st.temp + '℃';
-    tempVal.style.cssText = 'font-size:16px;font-weight:600;';
-    var plus = document.createElement('button');
-    plus.textContent = '+';
-    [minus, plus].forEach(function (b) {
-        b.style.cssText = 'width:34px;height:34px;border-radius:10px;border:0;' +
-            'background:rgba(255,255,255,.14);color:#fff;font-size:16px;';
-    });
-    tempRow.appendChild(minus);
-    tempRow.appendChild(tempVal);
-    tempRow.appendChild(plus);
-    panel.appendChild(tempRow);
-
-    var onBtn = document.createElement('button');
-    onBtn.textContent = '开 空 调';
-    var offBtn = document.createElement('button');
-    offBtn.textContent = '关 空 调';
-    [onBtn, offBtn].forEach(function (b) {
-        b.style.cssText = 'display:block;width:100%;height:40px;margin-top:8px;' +
-            'border-radius:10px;border:0;font-size:14px;';
-    });
-    onBtn.style.cssText += 'background:#2b7cff;color:#fff;';
-    offBtn.style.cssText += 'background:rgba(255,255,255,.14);color:#fff;';
-    panel.appendChild(onBtn);
-    panel.appendChild(offBtn);
-
-    var tip = document.createElement('div');
-    tip.style.cssText = 'margin-top:8px;font-size:11px;opacity:.7;';
-    tip.textContent = '手机对着空调，几米内';
-    panel.appendChild(tip);
-
-    box.appendChild(btn);
-    box.appendChild(panel);
-    document.body.appendChild(box);
-
-    function say(msg) {
-        tip.textContent = msg;
-        tip.style.opacity = '1';
-    }
-
-    function send(power) {
-        st.power = power;
-        say('发射中…');
-        ir.sendGree({power: power, mode: st.mode, temp: st.temp, fan: 0})
-            .then(function (r) {
-                say((r && r.hex ? '已发 ' + r.hex.slice(0, 8) + '…' : '已发射'));
-            })
-            .catch(function (e) {
-                say('失败：' + ((e && e.message) || e));
-            });
-    }
-
-    btn.addEventListener('click', function () {
-        var open = panel.style.display === 'block';
-        panel.style.display = open ? 'none' : 'block';
-    });
-    minus.addEventListener('click', function () {
-        if (st.temp > 16) st.temp--;
+    var st = { power: false, mode: 1, temp: 26 };
+    window.__xj3RenderIr = function (body) {
+        body.textContent = '';
+        var tip = document.createElement('div');
+        tip.className = 'panel-hint';
+        tip.textContent = '手机对着空调，几米内';
+        body.appendChild(tip);
+        function row() {
+            var r = document.createElement('div');
+            r.style.cssText = 'display:flex;align-items:center;justify-content:' +
+                'space-between;gap:10px;margin-top:12px;';
+            return r;
+        }
+        function btn(label, bg) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.style.cssText = 'flex:1;height:40px;border-radius:10px;border:0;' +
+                'font-size:14px;' + bg;
+            return b;
+        }
+        var tempRow = row();
+        var minus = btn('−', 'background:rgba(0,0,0,.08);color:inherit;');
+        var tempVal = document.createElement('span');
         tempVal.textContent = st.temp + '℃';
-    });
-    plus.addEventListener('click', function () {
-        if (st.temp < 30) st.temp++;
-        tempVal.textContent = st.temp + '℃';
-    });
-    onBtn.addEventListener('click', function () { send(true); });
-    offBtn.addEventListener('click', function () { send(false); });
+        tempVal.style.cssText = 'font-size:16px;font-weight:600;';
+        var plus = btn('+', 'background:rgba(0,0,0,.08);color:inherit;');
+        tempRow.appendChild(minus);
+        tempRow.appendChild(tempVal);
+        tempRow.appendChild(plus);
+        body.appendChild(tempRow);
+        var onBtn = btn('开 空 调', 'background:#2563eb;color:#fff;');
+        var offBtn = btn('关 空 调', 'background:rgba(0,0,0,.08);color:inherit;');
+        body.appendChild(onBtn);
+        body.appendChild(offBtn);
+        function say(msg) { tip.textContent = msg; }
+        function send(power) {
+            st.power = power;
+            say('发射中…');
+            ir.sendGree({ power: power, mode: st.mode, temp: st.temp, fan: 0 })
+                .then(function (r) {
+                    say(r && r.hex ? '已发 ' + r.hex.slice(0, 8) + '…' : '已发射');
+                })
+                .catch(function (e) {
+                    say('失败：' + ((e && e.message) || e));
+                });
+        }
+        minus.addEventListener('click', function () {
+            if (st.temp > 16) { st.temp--; tempVal.textContent = st.temp + '℃'; }
+        });
+        plus.addEventListener('click', function () {
+            if (st.temp < 30) { st.temp++; tempVal.textContent = st.temp + '℃'; }
+        });
+        onBtn.addEventListener('click', function () { send(true); });
+        offBtn.addEventListener('click', function () { send(false); });
+    };
 })();

@@ -11,18 +11,26 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <!-- 2026-12-11 甲案：原生骨架成为入口（0.0.1 起）；旧 Capacitor MainActivity
+             保留声明（过渡期），不再作为 LAUNCHER -->
+        <activity
+            android:name=".NativeSkeletonActivity"
+            android:label="小橘3号 · 原生"
+            android:launchMode="singleTask"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
-            android:exported="true">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            android:exported="false">
 
         </activity>
 
