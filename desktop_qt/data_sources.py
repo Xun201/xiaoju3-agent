@@ -941,6 +941,67 @@ def todo_recycle_preview(todo_id):
         return {"ok": False, "error": repr(e)}
 
 
+# ---- 截止日旁车（0.0.65 甲案，照 todo_recycle 先例）：todos.db schema
+# 一字不改；旁车 todo_due.json 记 todo_id → 截止日（YYYY-MM-DD）。
+# 损坏＝隔离坏件（.corrupt-时间戳）＋记录错误（不静默）；写前 .bak 旧旁车。
+_due_last_error = None
+
+
+def todo_due_last_error():
+    return _due_last_error
+
+
+def _due_path():
+    return os.path.join(os.path.dirname(TODOS_DB), "todo_due.json")
+
+
+def todo_due_all():
+    """全量截止日映射 {id(str): 'YYYY-MM-DD'}；文件缺失＝空（首用正常）。"""
+    global _due_last_error
+    _due_last_error = None
+    p = _due_path()
+    if not os.path.isfile(p):
+        return {}
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        due = d.get("due", {}) if isinstance(d, dict) else {}
+        if not isinstance(due, dict):
+            raise ValueError("due 字段不是映射")
+        return {str(k): str(v) for k, v in due.items()}
+    except Exception as e:
+        _due_last_error = "截止日旁车损坏，已隔离旧文件：%s" % repr(e)[:80]
+        try:
+            os.replace(p, p + ".corrupt-%d" % int(time.time()))
+        except Exception:
+            pass
+        print("[todo_due] " + _due_last_error)
+        return {}
+
+
+def todo_due_set(todo_id, due):
+    """设/清截止日（due=None 清）。写前 .bak 旧旁车（带时间戳）。"""
+    p = _due_path()
+    if os.path.isfile(p):
+        try:
+            shutil.copyfile(p, p + ".bak-%d" % int(time.time()))
+        except Exception:
+            pass
+    due_map = todo_due_all()
+    tid = str(int(todo_id))
+    if due:
+        due_map[tid] = str(due)
+    else:
+        due_map.pop(tid, None)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"version": 1,
+                   "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "due": due_map}, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, p)
+    return {"ok": True}
+
+
 def todo_move_to_recycle(todo_id):
     """删→回收站：整行快照进旁车 JSON（软删），todos 表该行移除。"""
     tid = int(todo_id)

@@ -18,8 +18,28 @@ import re
 import urllib.request
 import xml.etree.ElementTree as ET
 
-_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))          # desktop_qt
-_REPO = os.path.dirname(_REPO_ROOT)
+def _repo_from(here):
+    r"""给定模块所在目录 → 仓库根（0.0.66 打包路径修复）：源码态上一级有
+    交付中心直接用；冻结态上一级是包目录 → data_sources 同款解析
+    （env XJ3_REPO_ROOT → 常见盘探测 → 兜底 F:\Orangepi_number3）。"""
+    up = os.path.dirname(here)
+    if os.path.isdir(os.path.join(up, "交付中心")):
+        return up
+    try:
+        import data_sources as _ds
+        r = _ds._repo_root()
+        if os.path.isdir(os.path.join(r, "交付中心")):
+            return r
+    except Exception:
+        pass
+    return up
+
+
+def _repo():
+    return _repo_from(os.path.dirname(os.path.abspath(__file__)))
+
+
+_REPO = _repo()
 OUT_DIR = os.path.join(_REPO, "交付中心", "简报")
 INBOX_DIR = os.path.join(_REPO, "交付中心", "简报素材", "inbox")
 STATE_PATH = os.path.join(OUT_DIR, "briefing_state.json")
@@ -66,13 +86,27 @@ def _today():
     return datetime.date.today().strftime("%Y%m%d")
 
 
+_STATE_LAST_ERROR = None
+
+
+def state_last_error():
+    """状态文件读不到/损坏的原因（0.0.66：不静默，UI 要显原因）。"""
+    return _STATE_LAST_ERROR
+
+
 def load_state():
+    global _STATE_LAST_ERROR
+    _STATE_LAST_ERROR = None
     try:
         with open(STATE_PATH, encoding="utf-8") as f:
             st = json.load(f)
         if not isinstance(st, dict):
             st = {}
-    except Exception:
+    except FileNotFoundError:
+        _STATE_LAST_ERROR = "状态文件不存在：%s" % STATE_PATH
+        st = {}
+    except Exception as e:
+        _STATE_LAST_ERROR = "状态文件损坏：%s" % repr(e)[:60]
         st = {}
     if st.get("date") != _today():
         st = {"date": _today(), "calls": 0, "status": "none"}

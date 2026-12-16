@@ -5,7 +5,7 @@ import math
 
 from PySide6.QtCore import (QAbstractAnimation, QPoint, Property, Qt, QVariantAnimation,
                             Signal)
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QPushButton, QWidget
 
 from fx.motion import SPRING_MS, spring_curve
@@ -82,20 +82,29 @@ class RadialOverlay(QWidget):
         self.setGeometry(window.rect())
         c = self._center()
         n = len(items)
+        # 0.0.73：按钮尺寸按最长文字实量（QFontMetrics）——3 字「传文件」
+        # 曾被固定 52px 圆钮裁字（老板实拍）；全钮统一尺寸、文字居中
+        fnt = QFont()
+        fnt.setPixelSize(12)
+        fm = QFontMetrics(fnt)
+        size = max([BTN_SIZE] + [fm.horizontalAdvance(lbl) + 26
+                                 for lbl, _k in items])
+        self._btn_size = size
         self._buttons = []
         for i, (label, key) in enumerate(items):
             btn = QPushButton(label, self)
-            btn.setFixedSize(BTN_SIZE, BTN_SIZE)
+            btn.setFixedSize(size, size)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(
                 "QPushButton { background:#2a2f39; border:1px solid #343a46;"
-                " border-radius:%dpx; color:#e5e7eb; font-size:12px; }"
-                "QPushButton:hover { background:#323845; }" % (BTN_SIZE // 2))
+                " border-radius:%dpx; color:#e5e7eb; font-size:12px;"
+                " padding:0px; }"
+                "QPushButton:hover { background:#323845; }" % (size // 2))
             ang = math.radians(ARC_FROM + (ARC_TO - ARC_FROM) * i / max(1, n - 1))
-            home = QPoint(int(c.x() + RADIUS * math.cos(ang) - BTN_SIZE / 2.0),
-                          int(c.y() + RADIUS * math.sin(ang) - BTN_SIZE / 2.0))
+            home = QPoint(int(c.x() + RADIUS * math.cos(ang) - size / 2.0),
+                          int(c.y() + RADIUS * math.sin(ang) - size / 2.0))
             btn._home = home
-            btn.move(c.x() - BTN_SIZE // 2, c.y() - BTN_SIZE // 2)
+            btn.move(c.x() - size // 2, c.y() - size // 2)
             btn.setVisible(False)
             btn.clicked.connect(lambda _c=False, k=key: self._pick(k))
             self._buttons.append(btn)

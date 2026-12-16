@@ -64,7 +64,7 @@ try:
     CACHE_PATH = os.path.join(_USER_DATA_DIR, "ui_cache.json")
 except Exception:
     pass   # 用户目录不可写时回退程序目录（极端环境保命，正常路径走不到）
-APP_VERSION = "0.0.64 · Qt 原生"   # 0.0.64 = 天气卡「H/L」改中文（老板实测看不懂缩写）：今日高低改「最高 3° ／ 最低 1°」；全屏扫过无其他露屏英文缩写（km/h、° 为计量单位保留）   # 0.0.63 = 天气卡乙案重排＋c9 每日简报卡（老板「均按推荐」）：天气卡头部并一行/大温度/今日H-L/体感湿度风指标条/五天高低温两行堆叠（取整不再换行，低温 #9aa7bd≈6.0:1）；简报=量子位/HN/TechCrunch 实测源→判重→预筛→双评分→摘要→聚簇 Top8，每日 60 次调用上限+预算熔断，开机/跨天补跑，素材 inbox 可投喂   # 0.0.62 = 悬停提示（QToolTip）深色修复（老板实测「黑字看不清」）：tooltip/确认框深底浅字＋输入框占位字随主题；24 处 setToolTip 一起生效   # 0.0.61 = 对比度补全（老板实测「没改上」）：深色下所有文字类暗色硬编码提亮（#6b7280→#98a2b3 提示/组头计数/回收站/空态、#8b93a1→#a9b1c1 HITL 卡/页签/阵型切换文字），图形笔画与 unknown 语义点保留暗色（注释在案）   # 0.0.60 = 深色对比度修复（老板实测「字太黑看不清」）：提示/次要/标签/来源灰字/状态栏/图标全部提亮（#6b7688→#98a2b3、#8b93a1→#a9b1c1），QMenuBar/QMenu 显式浅色字＋item 规则；对比度数字见 fx71   # 0.0.59 = 老板「甲」落地：全局命令面板 Ctrl+P（跳卡/切页签/设置/回顶/音色/朗读/工作区）＋多套工作区切换（workspaces_v1：左栏宽/卡序/页签，含自动「当前」）；数值行（内存/磁盘/电池/GPU）一律单行   # 0.0.56 = 云端大脑接入（本地 Ollama 优先，不通自动切 DeepSeek 云＝旧版同 Key 同口径；回复标「大脑来源：本地/云端」灰字）   # 0.0.55 = 删死代码三件
+APP_VERSION = "0.0.75 · Qt 原生"   # 0.0.75 = 漏洞审查拍板修复（只修 2 条 medium，别的不扩）：①chat_page usage/本地轮记录失败不再静默——计数＋billing_errors.log 错误日志（无 Key 无内容）②Ledger._save/rounds 追加失败同样计数＋日志；账本损坏先另存 .bak-损坏-时间戳再重置不静默丢；fx96 探针（只读目录写失败被记/损坏留 .bak/正常路径不变/金额逻辑不变）   # 0.0.74 = 小鲸鱼记账批（官方价目 api-docs.deepseek.com/zh-cn/quick_start/pricing/ 2026-12-16 抓取；学 MeteorNOX accounting 思路代码零搬运）：①天气卡数据源标识中文化（qweather→和风天气、open-meteo→开放气象源，只动展示层）②cloud_chat 逐轮 usage 落本地账（usage_rounds.jsonl）＋本地轮只记轮次不算钱 ③系统状态卡余额行（官方 /user/balance，60 秒自动＋⟳ 手动，1e-8 整数单元）④今日已用＝观测差（北京日界/缺口>10 分记不完整/上升记充值不冲销）⑤云端回复桌宠气泡「本轮消耗 ¥…」 ⑥余额预警＋今日预算阈值（桌宠右键设置，存 ui_cache ds_warn_cfg）⑦桌宠泡泡队列加 余额/今日已用/峰谷 三行；fx95 探针   # 0.0.73 = 老板实拍两显示 bug：①径向菜单「传文件」3 字被 52px 圆钮裁字——按钮尺寸改按最长文字 QFontMetrics 实量（全钮统一、padding:0）②今天页天气行去掉括号里英文数据源名（open-meteo），数据源标识只在左栏天气卡右上角保留；fx93 探针（六钮文字 bounding 全量＋互不重叠＋出屏检查＋今天页行无英文数据源＋离屏截图）   # 0.0.72 = 老板实拍「缩小窗口后又放大回去」修复：侦查实锤唯一会动窗口的程序点＝run_qt 3 秒 boot_guard（见 minimized 就 showNormal+raise 反手弹回）；守门语义收紧——用户 3 秒内主动最小化＝尊重不弹回、已显示只夹持不抢焦点、仅「根本没显示」才救；fx92 探针（尺寸五档保持＋页签切换保持＋守门三动作）；离屏侦查 fx91 实证五档/页签/最小化全稳   # 0.0.71 = 小鲸鱼交互批（学 MIT 的 MeteorNOX 小鲸鱼挂件做法，代码素材零搬运按行为 Qt 重写）：①删「抖动」（老板令）——出错反馈改气泡＋轻按压 Q 弹 ②按压 Q 弹：按下缩 0.94 脚底锚点、点击松手 Q 弹回 1.0 ③点按推进泡泡队列：真实数据（今日到期数/简报状态）＋随机语句，走完收起下次从头 ④拖拽四边吸附（顶=关）＋贴左水平镜像带动画；fx89 探针＋fx85 出错语义随改   # 0.0.70 = 老板实拍「直接点桌宠没反应」修复：①点击判拖动改位移²阈值 4 逻辑像素（1px 抖动曾吞掉点击）＋真点击桌宠轻弹一下作可见反馈 ②单实例唤前台加固：第二实例发 show 前先 AllowSetForegroundWindow 转前台授权，收到 show 最小化先还原＋QApplication.alert 任务栏闪烁兜底；fx87 真实事件序列探针（QTest press/move/release）   # 0.0.69 = 桌宠状态联动第一批（老板认可的 5 张姿势图 v2）：老板发消息=思考、云端干活=敲键盘、回复到=招手、出错=跳图＋横向抖动、到期/提醒=开心跳＋≤50字气泡（4 秒自消、鼠标事件全穿透不抢焦点）；动画 QVariantAnimation（呼吸/弹跳/抖动，保引用防 GC）；素材 assets\pet_poses\ 五张 RGBA；fx85 探针＋六态预览   # 0.0.68 = 老板实拍回归修复（「刚修好一行字，bug 又回去了」）：0.0.67 把内存数值行改折行＝推翻 0.0.59 单行口径——数值行全部回到单行（xj3_single_line），文案压缩成「已用/总量GB 百分比」短写法适配 300 宽；磁盘/GPU 同口径；fx82 加三档宽单行＋零越界断言（折行即 FAIL）   # 0.0.66 = 打包路径真 bug 修复（秘书抓屏实证：今天页简报块明明 ok 却显示「还没生成」）：briefing/chat_page 的仓库根解析在冻结态 __file__ 落包内 _internal → 改走 data_sources 同款解析（env XJ3_REPO_ROOT→常见盘探测→兜底）；简报状态读不到/损坏显原因不静默；chat_page 同根修复＝打包版云端大脑恢复读 .env Key   # 0.0.65 = 工作台第一批（老板拍板 1B/2A/5）：右区「今天」页（日期天气/今日到期/简报 Top3/系统摘要，开机默认落这页）；待办「今天到期」置顶标红（截止日旁车 todo_due.json，schema 零改动，行内设/清截止日不弹模态）；轻桌宠甲案（官方立绘小人+无边框透明窗+待机/招手/睡觉+红点提醒，托盘可开关）   # 0.0.64 = 天气卡「H/L」改中文（老板实测看不懂缩写）：今日高低改「最高 3° ／ 最低 1°」；全屏扫过无其他露屏英文缩写（km/h、° 为计量单位保留）   # 0.0.63 = 天气卡乙案重排＋c9 每日简报卡（老板「均按推荐」）：天气卡头部并一行/大温度/今日H-L/体感湿度风指标条/五天高低温两行堆叠（取整不再换行，低温 #9aa7bd≈6.0:1）；简报=量子位/HN/TechCrunch 实测源→判重→预筛→双评分→摘要→聚簇 Top8，每日 60 次调用上限+预算熔断，开机/跨天补跑，素材 inbox 可投喂   # 0.0.62 = 悬停提示（QToolTip）深色修复（老板实测「黑字看不清」）：tooltip/确认框深底浅字＋输入框占位字随主题；24 处 setToolTip 一起生效   # 0.0.61 = 对比度补全（老板实测「没改上」）：深色下所有文字类暗色硬编码提亮（#6b7280→#98a2b3 提示/组头计数/回收站/空态、#8b93a1→#a9b1c1 HITL 卡/页签/阵型切换文字），图形笔画与 unknown 语义点保留暗色（注释在案）   # 0.0.60 = 深色对比度修复（老板实测「字太黑看不清」）：提示/次要/标签/来源灰字/状态栏/图标全部提亮（#6b7688→#98a2b3、#8b93a1→#a9b1c1），QMenuBar/QMenu 显式浅色字＋item 规则；对比度数字见 fx71   # 0.0.59 = 老板「甲」落地：全局命令面板 Ctrl+P（跳卡/切页签/设置/回顶/音色/朗读/工作区）＋多套工作区切换（workspaces_v1：左栏宽/卡序/页签，含自动「当前」）；数值行（内存/磁盘/电池/GPU）一律单行   # 0.0.56 = 云端大脑接入（本地 Ollama 优先，不通自动切 DeepSeek 云＝旧版同 Key 同口径；回复标「大脑来源：本地/云端」灰字）   # 0.0.55 = 删死代码三件
 
 # 色值逐字抄 index.html CSS 变量（基线文档：界面一致性基线_20261210.md）
 # 另含 hint / danger 两键（原三态容器的空态/出错色用，随主题切换——workBoddy
@@ -572,6 +572,78 @@ class _BriefGenThread(QThread):
                                                  str(e)[:120])})
 
 
+class _TodayView(QWidget):
+    """右区「今天」页（0.0.65 老板 1B）：打开/切到这页时经 _refresh_cb 拉新。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._refresh_cb = None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(18, 14, 18, 14)
+        v.setSpacing(8)
+
+        def _lb(txt="", color="#c9ced8", size=12, wrap=True):
+            lb = QLabel(txt)
+            lb.setWordWrap(wrap)
+            lb.setStyleSheet("color:%s; font-size:%dpx; background:transparent;"
+                             "border:none;" % (color, size))
+            return lb
+
+        self.date_lb = _lb("", "#e6e9ef", 20, wrap=False)
+        v.addWidget(self.date_lb)
+        self.wx_lb = _lb("", "#9aa7bd", 12)
+        v.addWidget(self.wx_lb)
+
+        def _head(txt):
+            h = QLabel(txt)
+            h.setProperty("xj3_single_line", True)
+            h.setStyleSheet("color:#8f99a9; font-size:10px; letter-spacing:2px;"
+                            "background:transparent;")
+            return h
+
+        v.addSpacing(6)
+        v.addWidget(_head("今天到期"))
+        self.due_body = _lb()
+        v.addWidget(self.due_body)
+        v.addSpacing(4)
+        v.addWidget(_head("每日简报"))
+        self.brief_body = _lb()
+        v.addWidget(self.brief_body)
+        v.addSpacing(4)
+        v.addWidget(_head("系统状态"))
+        self.sys_body = _lb(wrap=False)
+        v.addWidget(self.sys_body)
+        self.note_lb = QLabel("")
+        self.note_lb.setWordWrap(True)
+        self.note_lb.setStyleSheet("color:#d97706; font-size:10px;"
+                                   "background:transparent;")
+        self.note_lb.setVisible(False)
+        v.addWidget(self.note_lb)
+        v.addStretch(1)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._refresh_cb:
+            self._refresh_cb(self)
+
+
+from PySide6.QtWidgets import QTextBrowser
+
+
+class _BriefView(QTextBrowser):
+    """右区「简报」页（0.0.67 修：切到本页自动加载今日简报，
+    不再只认左栏卡的「看全文」——老板实拍页签点进去是空白）。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._load_cb = None
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._load_cb:
+            self._load_cb(self)
+
+
 class _TtsGenThread(QThread):
     """0.0.51 edge-tts 在线生成 mp3（子线程跑 asyncio，20 秒超时不挂窗）。
     失败把原因原样上抛——上层弹「联网语音用不了（原因）」，不静默。"""
@@ -701,6 +773,30 @@ class MainWindow(QMainWindow):
             except Exception as _te:
                 self._tray_error = "托盘未启用：%s" % _te
                 self._tray = None
+
+        # 0.0.65：轻桌宠（甲案）——默认显示右下角；托盘可开关；数据回调解耦
+        self._pet = None
+        if not os.environ.get("XJ3_QT_OFFSCREEN") == "1":
+            try:
+                import desk_pet
+                self._pet = desk_pet.DeskPet(
+                    on_open=self._pet_open_main,
+                    get_status=self._pet_status,
+                    on_move=self._pet_save_pos,
+                    get_billing=self._pet_billing,
+                    on_warn_settings=self._pet_warn_settings,
+                    cache=self._cache)
+                self._pet.show()
+            except Exception as _pe:
+                self._pet = None
+                print("[desk_pet] 初始化失败：%r" % (_pe,))
+
+        # ---- 0.0.74 DeepSeek 余额 60 秒自动刷新（离屏不拉网）----
+        if not os.environ.get("XJ3_QT_OFFSCREEN") == "1":
+            self._billing_timer = QTimer(self)
+            self._billing_timer.timeout.connect(self._billing_refresh_async)
+            self._billing_timer.start(60000)
+            QTimer.singleShot(2500, self._billing_refresh_async)
 
         # 2026-12-13 老板令根治「窗口被布局记忆压小」：不再恢复/保存 win_geometry_hex
         # （ui_cache 里旧几何 837 高曾被还原导致内容被裁——0.0.17 起窗口几何=固定设计值）
@@ -878,7 +974,7 @@ class MainWindow(QMainWindow):
         for ck, cn in card_names.items():
             cmds.append(("跳转到卡片：%s" % cn,
                          lambda ck=ck: self._scroll_to_card_key(ck)))
-        for i, tname in enumerate(("对话", "待办", "状态", "简报")):
+        for i, tname in enumerate(("对话", "待办", "状态", "简报", "今天")):
             cmds.append(("切换右区页签：%s" % tname,
                          lambda i=i: self._gooey.setCurrent(i)))
         cmds.append(("打开设置", self._show_settings))
@@ -961,7 +1057,7 @@ class MainWindow(QMainWindow):
             self._cache["card_order_v2"] = list(order)
             self._apply_card_order(list(order))
         tab = data.get("right_tab")
-        if isinstance(tab, int) and 0 <= tab <= 3:
+        if isinstance(tab, int) and 0 <= tab <= 4:
             self._gooey.setCurrent(tab)
         self._cache["sidebar_w_v2"] = sw
         save_cache(self._cache)
@@ -1296,9 +1392,19 @@ class MainWindow(QMainWindow):
         self._right_stack.setCurrentWidget(self._todo_detail)
 
     def eventFilter(self, obj, ev):
-        """0.0.39：左栏待办行（悬停显删除／按住拖到右侧）＋右面板拖放接收。"""
+        """0.0.39：左栏待办行（悬停显删除／按住拖到右侧）＋右面板拖放接收。
+        0.0.67：行宽变化时按可用宽动态省略（300 窄栏不裁字）。"""
         t = ev.type()
         if getattr(obj, "_todo_tid", None) is not None:
+            if t == QEvent.Type.Resize and getattr(obj, "_full", None):
+                lb2 = getattr(obj, "_lb", None)
+                if lb2 is not None:
+                    from PySide6.QtGui import QFontMetrics
+                    fm = QFontMetrics(lb2.font())
+                    avail = max(60, obj.width() - 150)
+                    lb2.setText(fm.elidedText(obj._full,
+                                              Qt.TextElideMode.ElideRight,
+                                              avail))
             if t == QEvent.Type.Enter and getattr(obj, "_del_btn", None) \
                     is not None:
                 obj._del_btn.setVisible(True)
@@ -1513,10 +1619,15 @@ class MainWindow(QMainWindow):
         w["err"].setVisible(not ok)
         w["retry"].setVisible(not ok)
         if ok:
-            # 0.0.63 乙案：城市在按钮、来源+模式在右——同一行一眼见城市（45a8 不破）
+            # 0.0.65 乙案：城市在按钮、来源+模式在右——同一行一眼见城市（45a8 不破）
             city = r.get("city") or city
             w["city"].setText("📍 %s ▾" % city)
-            w["src"].setText("%s · %s" % (r.get("source", "?"), mode_txt))
+            # 0.0.74：数据源标识中文化（只动展示层；映射未列出的原样）
+            _src_cn = {"qweather": "和风天气", "open-meteo": "开放气象源",
+                       "wttr": "备用气象源"}.get(str(r.get("source", "?")),
+                                                 str(r.get("source", "?")))
+            w["src"].setText("%s · %s" % (_src_cn, mode_txt))
+            self._wx_last = r   # 0.0.65：今天页复用最近一次天气结果（不额外联网）
             # 0.0.49 老板令取证：实际渲染的数据源行原文落盘（每次覆盖，
             # 无窗口纯文件写；老板肉眼所见＝这行原文）
             try:
@@ -1641,6 +1752,13 @@ class MainWindow(QMainWindow):
 
     def _brief_open_full(self):
         """右区「简报」页签渲染今日全文；没有就给引导文案，不空白。"""
+        self._brief_load_into(self._brief_view)
+        self._gooey.setCurrent(3)
+
+    def _brief_load_into(self, view):
+        """把今日简报全文装进指定视图；没有就给引导文案，不空白。
+        0.0.67 起页签 showEvent 也走这里（自动加载）。看过＝记今日已读
+        （桌宠红点的简报未读依据）。"""
         mod = getattr(self, "_brief", None)
         if mod is None:
             return
@@ -1656,8 +1774,9 @@ class MainWindow(QMainWindow):
         if not txt:
             txt = ("# 每日 AI 简报\n\n今天的简报还没生成。\n\n"
                    "点左栏「每日简报」卡的「立即生成」，或等每天早上自动生成。")
-        self._brief_view.setPlainText(txt)
-        self._gooey.setCurrent(3)
+        view.setPlainText(txt)
+        self._cache["brief_read_date"] = time.strftime("%Y-%m-%d")
+        save_cache(self._cache)
 
     def _brief_run_async(self, manual=True):
         """后台跑管线（QThread）；期间卡上显示生成中，完成回主线程刷新。"""
@@ -1712,6 +1831,342 @@ class MainWindow(QMainWindow):
         self._brief_apply_state()
         if mod.should_autorun(st):
             self._brief_maybe_autorun()
+
+    def _todo_due_change(self, tid, act):
+        """行内设/清截止日（0.0.65 旁车）：写旁车→置顶/回位＋红标切换。"""
+        import data_sources as _ds
+        due = act.data()
+        r = _ds.todo_due_set(tid, due)
+        if not r.get("ok"):
+            self._toasts.push("截止日没写上：%s" % r.get("error", "未知"))
+            return
+        _today = time.strftime("%Y-%m-%d")
+        w = None
+        for rw in self._cards["c2"].findChildren(QWidget):
+            if getattr(rw, "_todo_tid", None) == int(tid) \
+                    and hasattr(rw, "_due_chip"):
+                w = rw
+                break
+        if w is None:
+            return
+        chip = w._due_chip
+        btn = w._due_btn
+        lay = w.parentWidget().layout() if w.parentWidget() else None
+        if due:
+            chip.setText("已过期" if due < _today else "今天到期")
+            chip.setVisible(True)
+            btn.setText(due[5:] if len(due) >= 5 else due)
+            anchor = getattr(w, "_top_anchor", None)
+            if lay is not None and anchor is not None:
+                lay.removeWidget(w)
+                lay.insertWidget(max(0, lay.indexOf(anchor)), w)
+            w.setVisible(True)
+            self._toasts.push("#%d 已设截止日 %s（到期会置顶标红）" % (tid, due))
+        else:
+            chip.setVisible(False)
+            btn.setText("截止")
+            anchor = getattr(w, "_reinsert_after", None)
+            if lay is not None and anchor is not None:
+                idx_a = lay.indexOf(anchor)
+                lay.removeWidget(w)
+                lay.insertWidget(idx_a + 1, w)
+            self._toasts.push("#%d 已清除截止日" % tid)
+
+    def _pet_status(self):
+        """桌宠红点数据源：今日到期未完成数＋今日简报已生成未读。"""
+        import data_sources as _dsx
+        today = time.strftime("%Y-%m-%d")
+        n_due = 0
+        try:
+            due_map = _dsx.todo_due_all()
+            rows = (_dsx.todos_source() or {}).get("rows") or []
+            ids = {int(t[0]) for t in rows}
+            n_due = sum(1 for k, d in due_map.items()
+                        if d <= today and int(k) in ids)
+        except Exception:
+            n_due = 0
+        unread = False
+        st = getattr(self, "_brief", None)
+        if st is not None:
+            unread = (st.load_state().get("status") == "ok"
+                      and self._cache.get("brief_read_date")
+                      != time.strftime("%Y-%m-%d"))
+        tab = 4 if n_due else (3 if unread else 4)
+        return {"due": n_due, "brief_unread": unread, "tab": tab}
+
+    def _pet_notify(self, kind, text=None):
+        """0.0.69 桌宠状态联动入口：kind=think/typing/done/error/celebrate。
+        离屏（XJ3_QT_OFFSCREEN=1）或初始化失败时 _pet=None，静默空操作。"""
+        p = getattr(self, "_pet", None)
+        if p is None:
+            return None
+        try:
+            return p.notify(kind, text=text)
+        except Exception:
+            return None
+
+    def _pet_phase(self, phase):
+        self._pet_notify("typing" if phase == "typing" else "think")
+
+    def _pet_chat_result(self, r):
+        kind = (r or {}).get("kind")
+        if kind == "reply":
+            self._pet_notify("done")
+            # 0.0.74：云端轮桌宠气泡报本轮消耗（本地轮不算钱不显示 0）
+            try:
+                import chat_page as _cp
+                import deepseek_billing as _bl
+                u = dict(getattr(_bl, "LAST_CLOUD_USAGE", {}) or {})
+                if (r.get("source") or "") == "cloud" and u:
+                    cu = _bl.round_cost_units(u, r.get("model") or "")
+                    if cu:
+                        self._pet_notify("done", "本轮消耗 %s 元"
+                                         % _bl.yuan_str(cu))
+                today = _bl.ledger().today()
+                cfg = self._cache.get("ds_warn_cfg") or {}
+                for w in _bl.warn_checks(cfg, self._bl_total_safe(),
+                                         today.get("consumed", 0)):
+                    day = time.strftime("%Y-%m-%d")
+                    if getattr(self, "_budget_warned_day", "") != day:
+                        self._budget_warned_day = day
+                        self._pet_notify("celebrate", w)
+            except Exception:
+                pass
+        elif kind == "error":
+            self._pet_notify("error", "出错了，点重试再发一次")
+
+    def _bl_total_safe(self):
+        """最近一次余额观测（单元）；没观测过返回 None＝余额预警不误触。"""
+        import deepseek_billing as _bl
+        st = getattr(self, "_billing_state", None)
+        if st and st.get("balance") not in (None, "", "没配置云端 Key"):
+            try:
+                return _bl.to_units(st["balance"].lstrip("¥"))
+            except Exception:
+                return None
+        return None
+
+    def _pet_billing(self):
+        """桌宠泡泡队列取余额/今日已用/峰谷（真实数据；没拉到返回 None）。"""
+        st = getattr(self, "_billing_state", None)
+        if not st:
+            return None
+        import deepseek_billing as _bl
+        return {"balance": "¥" + st.get("balance", "暂无"),
+                "used": "¥" + st.get("used", "暂无"),
+                "peak": _bl.peak_of()}
+
+    def _billing_refresh_async(self, force=False):
+        """官方 /user/balance 刷新（后台线程网络，主线程 QTimer 轮询收果）。"""
+        if getattr(self, "_billing_running", False):
+            return
+        try:
+            import chat_page as _cp
+            key = _cp.cloud_key()
+        except Exception:
+            key = None
+        if not key:
+            self._bal_val.setText("没配置云端 Key")
+            return
+        self._billing_running = True
+        self._bal_val.setText("刷新中…")
+        import threading
+
+        def _work():
+            import deepseek_billing as _bl
+            self._billing_result = _bl.fetch_balance(key)
+
+        threading.Thread(target=_work, daemon=True).start()
+        self._billing_poll = QTimer(self)
+        self._billing_poll.timeout.connect(self._billing_poll_tick)
+        self._billing_poll.start(200)
+
+    def _billing_poll_tick(self):
+        r = getattr(self, "_billing_result", None)
+        if r is None:
+            return
+        poll = getattr(self, "_billing_poll", None)
+        if poll is not None:
+            poll.stop()
+        self._billing_running = False
+        self._billing_result = None
+        self._billing_apply(r)
+
+    def _billing_apply(self, r):
+        """余额落地：账本观测差→今日已用；行文本；预警/预算/待核对提醒。"""
+        import deepseek_billing as _bl
+        if not r.get("ok"):
+            self._bal_val.setText("读不到：%s" % str(r.get("error"))[:28])
+            return
+        try:
+            ev = _bl.ledger().observe_balance(r["total"])
+        except Exception as e:
+            ev = {"event": "none", "delta": 0, "error": str(e)[:30]}
+        today = _bl.ledger().today()
+        peak = _bl.peak_of()
+        self._billing_state = {"balance": _bl.yuan_str(r["total"]),
+                               "used": _bl.yuan_str(today.get("consumed", 0)),
+                               "peak": peak}
+        self._bal_val.setText("¥%s · 今日 ¥%s · %s"
+                              % (self._billing_state["balance"],
+                                 self._billing_state["used"], peak))
+        if ev.get("event") == "topup":
+            self._pet_notify("celebrate",
+                             "待核对余额调整（充值/赠金 %s 元）"
+                             % _bl.yuan_str(ev.get("delta", 0)))
+        cfg = self._cache.get("ds_warn_cfg") or {}
+        for w in _bl.warn_checks(cfg, r["total"],
+                                 today.get("consumed", 0)):
+            self._pet_notify("celebrate", w)
+
+    def _pet_warn_settings(self):
+        """余额预警/预算阈值（桌宠右键进入；存 ui_cache ds_warn_cfg）。"""
+        from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout,
+                                       QHBoxLayout, QLineEdit, QPushButton)
+        cfg = dict(self._cache.get("ds_warn_cfg") or {})
+        dlg = QDialog(self)
+        dlg.setWindowTitle("余额提醒设置")
+        ed_bal = QLineEdit(str(cfg.get("balance_yuan") or ""))
+        ed_bud = QLineEdit(str(cfg.get("budget_yuan") or ""))
+        ed_bal.setPlaceholderText("如 5（余额低于此值提醒；留空=不提醒）")
+        ed_bud.setPlaceholderText("如 1（今日已用超此值提醒；留空=不提醒）")
+        ck = QCheckBox("启用提醒")
+        ck.setChecked(bool(cfg.get("enabled")))
+        form = QFormLayout(dlg)
+        form.addRow("余额阈值（元）", ed_bal)
+        form.addRow("今日预算（元）", ed_bud)
+        form.addRow(ck)
+        bb = QHBoxLayout()
+        okb = QPushButton("保存")
+        okb.setStyleSheet("QPushButton { background:#2f6fed; border:none;"
+                          " border-radius:6px; color:#fff; padding:6px 14px; }")
+        cancelb = QPushButton("取消")
+        bb.addStretch(1)
+        bb.addWidget(cancelb)
+        bb.addWidget(okb)
+        form.addRow(bb)
+
+        def _save():
+            self._cache["ds_warn_cfg"] = {
+                "balance_yuan": ed_bal.text().strip(),
+                "budget_yuan": ed_bud.text().strip(),
+                "enabled": ck.isChecked()}
+            save_cache(self._cache)
+            self._toasts.push("余额提醒设置已保存")
+            dlg.accept()
+
+        okb.clicked.connect(_save)
+        cancelb.clicked.connect(dlg.reject)
+        dlg.exec()
+
+    def _pet_open_main(self, tab):
+        """点桌宠＝呼出主窗并落到对应页（用户主动点击，允许激活）。"""
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if getattr(self, "_gooey", None) is not None:
+            self._gooey.setCurrent(int(tab))
+
+    def _pet_save_pos(self, x, y):
+        self._cache["desk_pet_pos_v1"] = [int(x), int(y)]
+        save_cache(self._cache)
+
+    def _pet_toggle_view(self):
+        p = getattr(self, "_pet", None)
+        if p is None:
+            self._toasts.push("轻桌宠没起来（初始化失败）")
+            return
+        p.setVisible(not p.isVisible())
+        tr = getattr(self, "_tray", None)
+        if tr is not None and getattr(tr, "_act_pet", None) is not None:
+            tr._act_pet.setText("轻桌宠：隐藏" if p.isVisible()
+                                else "轻桌宠：显示")
+
+    @staticmethod
+    def _int_deg(v):
+        try:
+            return "%d" % int(round(float(v)))
+        except Exception:
+            return "?"
+
+    def _today_refresh(self, view):
+        """今天页拉新（切页/开页触发）：全部本地只读；天气复用天气卡最近结果（不联网）。"""
+        import data_sources as _dsx
+        wk = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        t = time.localtime()
+        view.date_lb.setText("%d 年 %d 月 %d 日 · %s"
+                             % (t.tm_year, t.tm_mon, t.tm_mday, wk[t.tm_wday]))
+        w = getattr(self, "_wx_last", None)
+        if w and w.get("ok"):
+            d0 = (w.get("days") or [{}])[0]
+            # 0.0.73：去掉括号里的数据源名（老板「莫名其妙的英文」）——
+            # 数据源标识只在左栏天气卡右上角保留
+            view.wx_lb.setText("%s° %s · %s ｜ 最高 %s° 最低 %s°"
+                               % (w.get("temp", "?"), w.get("desc", ""),
+                                  w.get("city", ""),
+                                  self._int_deg(d0.get("max")),
+                                  self._int_deg(d0.get("min"))))
+        else:
+            view.wx_lb.setText("天气拿不到（可在左栏天气卡点「重试」）")
+        today = time.strftime("%Y-%m-%d")
+        due_map = _dsx.todo_due_all()
+        lines = []
+        todo = _dsx.todos_source()
+        if todo.get("ok"):
+            for tid, pri, content in todo.get("rows") or []:
+                d = due_map.get(str(tid))
+                if d and d <= today:
+                    tag = "今天到期" if d == today else "已过期(%s)" % d[5:]
+                    lines.append('<span style="color:#ef5f5b;">%s</span>'
+                                 ' · #%d [%s] %s'
+                                 % (tag, tid, pri or "-", str(content)[:30]))
+        if lines:
+            view.due_body.setText("<br>".join(lines[:8]))
+        else:
+            view.due_body.setText("今天没有到期事项（可在左栏待办卡给条目设截止日）")
+        err = _dsx.todo_due_last_error()
+        if err:
+            view.note_lb.setText(err)
+            view.note_lb.setVisible(True)
+        else:
+            view.note_lb.setVisible(False)
+        st = getattr(self, "_brief", None)
+        s = st.load_state() if st else {"status": "none"}
+        sname = s.get("status")
+        if sname == "ok":
+            tops = s.get("top") or []
+            bl = ["%s（%s）" % (x.get("title", "")[:26], x.get("source", ""))
+                  for x in tops[:3]] or ["（Top3 为空）"]
+            view.brief_body.setText("已生成 %s\n· " % s.get("generated_at", "")
+                                    + "\n· ".join(bl))
+        elif sname == "running":
+            view.brief_body.setText("生成中…")
+        elif sname == "failed":
+            view.brief_body.setText("生成失败：%s（可点左栏简报卡重试）"
+                                    % str(s.get("error", ""))[:40])
+        elif sname == "quota":
+            view.brief_body.setText("今日额度已用完，明天自动再生成")
+        else:
+            view.brief_body.setText("今日简报还没生成（左栏卡可立即生成）")
+            _bf = getattr(self, "_brief", None)
+            brief_err = _bf.state_last_error() if _bf else None
+            if brief_err:
+                view.brief_body.setText("今日简报还没生成（%s）"
+                                        % brief_err[:60])
+        try:
+            sr = _dsx.system_status_detailed()
+            if sr.get("ok"):
+                d0 = (sr.get("disks") or [{}])[0]
+                view.sys_body.setText(
+                    "CPU %d%% ｜ 内存 %d%% ｜ 磁盘 %s %d%%"
+                    % (sr.get("cpu_pct", 0), sr.get("mem_pct", 0),
+                       (d0.get("label", "C") if isinstance(d0, dict) else "C"),
+                       (d0.get("pct", 0) if isinstance(d0, dict) else 0)))
+            else:
+                view.sys_body.setText("系统状态拿不到：%s"
+                                      % str(sr.get("error", ""))[:40])
+        except Exception as e:
+            view.sys_body.setText("系统状态拿不到：%s" % type(e).__name__)
 
     # ================= 0.0.51 语音：edge-tts 三音色（老板点名） =================
     _TTS_VOICES = (("晓晓", "zh-CN-XiaoxiaoNeural"),
@@ -2114,38 +2569,106 @@ class MainWindow(QMainWindow):
             checks = []
             row_fx = []   # (box, lb, rw, eff) —— 划线/淡出联动
             # 0.0.33：按优先级分组（P0→P3→其他），GroupHeader 可点展开/收起
+            # 0.0.65：截止日旁车——未完成且截止日 ≤ 今天 → 「今天到期」组置顶标红
             from fx.grouped_todo import GroupHeader
             grp_state = self._cache.get("todo_groups_v2") or {}
             prio_order = ["P0", "P1", "P2", "P3"]
+            _today = time.strftime("%Y-%m-%d")
+            due_map = _ds.todo_due_all()
+            due_err = _ds.todo_due_last_error()
+
+            def _due_of(tid):
+                d = due_map.get(str(tid))
+                if not d:
+                    return None
+                if d < _today:
+                    return "已过期"
+                if d == _today:
+                    return "今天到期"
+                return "未到期"
+
+            c2_body = [host_row]
+            if due_err:
+                due_err_lb = QLabel(due_err)
+                due_err_lb.setWordWrap(True)
+                due_err_lb.setStyleSheet("color:#d97706; font-size:10px;"
+                                         "background:transparent;")
+                c2_body.append(due_err_lb)
             groups_by = {}
+            row_due = {}
             for i, (tid, pri, content) in enumerate(todo_rows):
-                p = pri if pri in prio_order else "其他"
-                groups_by.setdefault(p, []).append(i)
-            group_order = [p for p in prio_order if p in groups_by]
+                d = _due_of(tid)
+                row_due[i] = d
+                if d in ("今天到期", "已过期"):
+                    groups_by.setdefault("今天到期", []).append(i)
+                else:
+                    p = pri if pri in prio_order else "其他"
+                    groups_by.setdefault(p, []).append(i)
+            group_order = []
+            if "今天到期" in groups_by:
+                group_order.append("今天到期")
+            group_order += [p for p in prio_order if p in groups_by]
             if "其他" in groups_by:
                 group_order.append("其他")
-            c2_body = [host_row]
             for gp in group_order:
                 idx_list = groups_by[gp]
-                expanded = grp_state.get(gp, 0) == 1
+                expanded = grp_state.get(gp, 1 if gp == "今天到期" else 0) == 1
                 hdr = GroupHeader(gp, len(idx_list), expanded)
                 hdr._group_prio = gp
                 hdr.toggled.connect(
                     lambda p, body=c2_body: _toggle_group(p, body))
                 c2_body.append(hdr)
+                _prev_w = hdr   # 0.0.65：清除截止日回位锚点（组内前一件）
                 for idx in idx_list:
                     tid, pri, content = todo_rows[idx]
                     box = FillCheck(16)
                     box.set_counts(0, 1, animate=False)
                     full = "#%d [%s] %s" % (tid, pri or "-", str(content)[:40])
-                    lb = StrikeLabel(_elide(full, 230))
+                    lb = StrikeLabel(_elide(full, 130))
+                    lb.setMinimumWidth(1)   # 0.0.68：允许布局把标签压窄（窄栏动态省略的前提，否则 min 锁死 230 永远撑破 300）
                     lb.setToolTip(full)
                     lb.setStyleSheet("color:#c9ced8; font-size:12px; background:transparent;")
+                    # 0.0.65：截止日红标（今天到期/已过期；红 #ef5f5b 深底可读）
+                    _d = row_due[idx]
+                    chip = QLabel(_d or "")
+                    chip.setProperty("xj3_single_line", True)
+                    chip.setStyleSheet("color:#ef5f5b; font-size:10px;"
+                                       "background:rgba(239,95,91,0.12);"
+                                       "border-radius:7px; padding:1px 7px;")
+                    chip.setVisible(_d in ("今天到期", "已过期"))
                     row = QHBoxLayout()
                     row.setContentsMargins(0, 0, 0, 0)
                     row.setSpacing(6)
                     row.addWidget(box)
                     row.addWidget(lb, 1)
+                    row.addWidget(chip)
+                    # 0.0.65：行内设/清截止日（菜单直选，不弹模态）
+                    due_btn = QPushButton("截止")
+                    due_btn.setFixedHeight(20)
+                    due_btn.setFixedWidth(44)
+                    due_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    due_btn.setToolTip("设/清截止日：到期未完成会置顶标红")
+                    due_btn.setStyleSheet(
+                        "QPushButton { background:rgba(255,255,255,0.08);"
+                        " border:none; border-radius:6px; color:#c9ced8;"
+                        " font-size:10px; }"
+                        "QPushButton:hover { background:rgba(255,255,255,0.16); }")
+                    due_menu = QMenu(due_btn)
+                    due_menu.setStyleSheet(
+                        "QMenu { background:#22262e; border:1px solid #2f3540; }"
+                        "QMenu::item { padding:5px 14px; color:#c9ced8; }"
+                        "QMenu::item:selected { background:#2f6fed; color:#ffffff; }")
+                    _tmr = time.strftime("%Y-%m-%d",
+                                         time.localtime(time.time() + 86400))
+                    for _mtxt, _mval in (("设为今天", _today),
+                                         ("设为明天", _tmr),
+                                         ("清除截止日", None)):
+                        _ma = due_menu.addAction(_mtxt)
+                        _ma.setData(_mval)
+                    due_menu.triggered.connect(
+                        lambda act, t=int(tid): self._todo_due_change(t, act))
+                    due_btn.setMenu(due_menu)
+                    row.addWidget(due_btn)
                     # 0.0.39：行尾删除入口（悬停显形，走回收站流程）
                     del_btn = QPushButton("删除")
                     del_btn.setFixedHeight(20)
@@ -2168,6 +2691,12 @@ class MainWindow(QMainWindow):
                     rw._group_prio = gp
                     rw._todo_tid = int(tid)
                     rw._del_btn = del_btn
+                    rw._due_chip = chip
+                    rw._due_btn = due_btn
+                    rw._lb = lb
+                    rw._full = full
+                    rw._top_anchor = hdr          # 置顶＝插到自己组头之前（今天到期组在最前）
+                    rw._reinsert_after = _prev_w  # 清除后回到组内原位（前一件之后）
                     rw.installEventFilter(self)
                     eff = QGraphicsOpacityEffect(rw)
                     eff.setOpacity(1.0)
@@ -2177,6 +2706,7 @@ class MainWindow(QMainWindow):
                     row_fx.append((box, lb, rw, eff))
                     if not expanded:
                         rw.setVisible(False)
+                    _prev_w = rw   # 0.0.65：组内回位锚点推进
 
             def _sync(_c=False):
                 sel = 0
@@ -2292,7 +2822,7 @@ class MainWindow(QMainWindow):
                                   "磁盘 C": "#eab308", "电池": "#2fa24c"}
             for label, val, pct in [
                 ("CPU 占用", "%d%%" % sys_r["cpu_pct"], sys_r["cpu_pct"]),
-                ("内存", "%.1fGB / %.1fGB (%d%%)" % (sys_r["mem_used"], sys_r["mem_total"], sys_r["mem_pct"]), sys_r["mem_pct"]),
+                ("内存", "%.1f/%.1fGB %d%%" % (sys_r["mem_used"], sys_r["mem_total"], sys_r["mem_pct"]), sys_r["mem_pct"]),
                 # 0.0.39：无电池台式机 pct=None（不画条），真电池才画条
                 # 0.0.40：磁盘行独立成多盘 ▼ 切换（照旧控制台 disks[] 行为），见 GPU 行后
                 ("电池", sys_r["battery"], sys_r.get("battery_pct")),
@@ -2300,7 +2830,9 @@ class MainWindow(QMainWindow):
                 lb = QLabel(label)
                 lb.setStyleSheet("color:#a9b1c1; font-size:11px; background:transparent;")
                 val_lb = QLabel(val)
-                val_lb.setProperty("xj3_single_line", True)   # 0.0.59：数值行一律单行（老板实测：内存曾被折两行）
+                # 0.0.68：数值行回到单行（0.0.67 改折行＝回归，老板圈红）；
+                # 文案已压缩成「已用/总量GB 百分比」短写法，300 宽放得下
+                val_lb.setProperty("xj3_single_line", True)
                 val_col = "#1a7f4b"
                 if pct is None:
                     val_col = "#a9b1c1"
@@ -2368,14 +2900,17 @@ class MainWindow(QMainWindow):
                     "QPushButton:hover { color:#c9ced8;"
                     " background:rgba(255,255,255,0.05); }")
                 dval = QLabel("")
-                dval.setProperty("xj3_single_line", True)   # 0.0.59：磁盘数值行单行
+                # 0.0.68：磁盘数值行同回单行（文案在刷新处压缩）
+                dval.setProperty("xj3_single_line", True)
                 dval.setStyleSheet("color:#e5e7eb; font-size:13px;"
                                    "background:transparent; border:none;")
-                dv = QHBoxLayout()
+                dv = QVBoxLayout()
                 dv.setContentsMargins(0, 0, 0, 0)
-                dv.setSpacing(6)
-                dv.addWidget(dl, 1)
-                dv.addWidget(dval)
+                dv.setSpacing(4)
+                # 0.0.68：300 窄栏「按钮＋数值」同排放不下 → 拆上下两行：
+                # 第一行＝磁盘切换按钮，第二行＝数值
+                dv.addWidget(dl, 0)
+                dv.addWidget(dval, 0)
                 hl2 = QWidget()
                 hl2.setLayout(dv)
                 hl2.setStyleSheet("background:transparent; border:none;")
@@ -2395,7 +2930,7 @@ class MainWindow(QMainWindow):
                         return
                     d = dsel[0]
                     dl.setText("磁盘 (%s) ▾" % d["name"])
-                    dval.setText("%.0fGB / %.0fGB (%d%%)"
+                    dval.setText("%.0f/%.0fGB %d%%"
                                  % (d["used"], d["total"], d["pct"]))
                     c = "#e0433f" if d["pct"] > 95 else "#eab308"
                     dbar.setValue(d["pct"])
@@ -2445,7 +2980,7 @@ class MainWindow(QMainWindow):
             if g.get("ok"):
                 gl = QLabel("GPU 温度  %d℃ · 占用 %d%%"
                             % (g["temp"], g.get("util", 0)))
-                gl.setProperty("xj3_single_line", True)   # 0.0.59：GPU 行单行
+                gl.setProperty("xj3_single_line", True)   # 0.0.68：GPU 行回单行（实测 300 宽放得下）
             else:
                 gl = QLabel("GPU 温度  " + g.get("error", "不可用"))
             gl.setStyleSheet("color:#98a2b3; font-size:12px; background:transparent;")
@@ -2454,6 +2989,34 @@ class MainWindow(QMainWindow):
             err = QLabel("系统状态拿不到：%s" % sys_r.get("error", ""))
             err.setStyleSheet("color:#98a2b3; background:transparent;")
             sys_lbls.append(err)
+        # ---- 0.0.74 DeepSeek 余额/今日已用行（官方 /user/balance，
+        # 60 秒自动刷新＋⟳ 手动；数据进桌宠泡泡队列与预警）----
+        _bl_row = QWidget()
+        _blv = QHBoxLayout()
+        _blv.setContentsMargins(0, 0, 0, 0)
+        _bl_lb = QLabel("DeepSeek 余额")
+        _bl_lb.setStyleSheet("color:#a9b1c1; font-size:11px;"
+                             "background:transparent;")
+        self._bal_val = QLabel("待刷新")
+        self._bal_val.setProperty("xj3_single_line", True)
+        self._bal_val.setStyleSheet("color:#e5e7eb; font-size:12px;"
+                                    "background:transparent;")
+        _bl_btn = QPushButton("⟳")
+        _bl_btn.setFixedSize(20, 18)
+        _bl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        _bl_btn.setToolTip("立即刷新余额（官方 /user/balance）")
+        _bl_btn.setStyleSheet(
+            "QPushButton { background:transparent; border:none;"
+            " color:#a9b1c1; font-size:12px; padding:0; }"
+            "QPushButton:hover { color:#e5e7eb; }")
+        _blv.addWidget(_bl_lb, 1)
+        _blv.addWidget(self._bal_val)
+        _blv.addWidget(_bl_btn)
+        _bl_row.setLayout(_blv)
+        _bl_row.setStyleSheet("background:transparent;")
+        sys_lbls.append(_bl_row)
+        self._bal_btn = _bl_btn
+        self._bal_btn.clicked.connect(self._billing_refresh_async)
         c4 = _glass_card("c4", "系统状态", "状态", sys_lbls)
 
         # ---- 卡 5 MESH 调度（真数据 mesh_tasks.json）----
@@ -2811,7 +3374,8 @@ class MainWindow(QMainWindow):
         self._brief_rows = []
         for _i in range(3):
             rl = QLabel("")
-            rl.setProperty("xj3_single_line", True)
+            # 0.0.67：Top3 允许折行——300 窄栏不再被长标题撑爆
+            rl.setWordWrap(True)
             rl.setStyleSheet("color:#c9ced8; font-size:12px;"
                              "background:transparent; border:none;")
             rl.setVisible(False)
@@ -2992,6 +3556,10 @@ class MainWindow(QMainWindow):
 
         # ---- 消息流（ChatPage 真链路：本地 Ollama+记忆召回+去网上查）----
         self._chat_page = ChatPage(theme_name="dark")
+        # 0.0.69 桌宠状态联动：真实聊天信号 → 桌宠姿势（离屏无桌宠时空操作）
+        self._chat_page.sent_sig.connect(lambda: self._pet_notify("think"))
+        self._chat_page.phase_sig.connect(self._pet_phase)
+        self._chat_page._done.connect(self._pet_chat_result)
         if mode == "empty":
             self._chat_page.set_empty("还没聊过（空态演示）——在下面输入框说一句话试试")
         elif mode == "error":
@@ -3003,18 +3571,25 @@ class MainWindow(QMainWindow):
         self._right_stack.addWidget(self._chat_page)
         self._right_stack.addWidget(todo_view)
         self._right_stack.addWidget(status_view)
-        # 0.0.63：右区第 4 页「简报」（形态 A 全文页；c9 卡「看全文」跳进来）
-        from PySide6.QtWidgets import QTextBrowser
-        self._brief_view = QTextBrowser()
+        # 0.0.63：右区第 4 页「简报」（形态 A 全文页）；0.0.67：切到本页自动加载
+        self._brief_view = _BriefView()
+        self._brief_view._load_cb = lambda view: self._brief_load_into(view)
         self._brief_view.setStyleSheet(
             "QTextBrowser { background:#1b1e24; border:none;"
             " color:#e6e9ef; font-size:13px; padding:16px; }")
         self._right_stack.addWidget(self._brief_view)
+        # 0.0.65：右区第 5 页「今天」（老板 1B：打开第一眼）——开页时经
+        # showEvent 拉新；数据全复用现有数据源（待办/天气/系统/简报状态）
+        self._today_view = _TodayView()
+        self._today_view._refresh_cb = lambda view: self._today_refresh(view)
+        self._right_stack.addWidget(self._today_view)
         # 0.0.39：待办详情页（拖左栏行到右侧打开；不在页签里，由拖放进入）
         self._todo_detail = self._build_todo_detail()
         self._right_stack.addWidget(self._todo_detail)
-        self._gooey = GooeyTabBar(["对话", "待办", "状态", "简报"],
+        self._gooey = GooeyTabBar(["对话", "待办", "状态", "简报", "今天"],
                                   self._right_stack)
+        # 0.0.65：开机默认落在「今天」（老板拍板 1B＝打开第一眼；点对话即回）
+        self._gooey.setCurrent(4)
         bh.insertWidget(0, self._gooey)
         rv.addWidget(self._right_stack, 1)
         split.addWidget(right)      # 2026-12-13 确诊缺失行：右区整块挂进 central（拆分器右格）
@@ -3695,5 +4270,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, e):
         super().showEvent(e)
+
+
 
 

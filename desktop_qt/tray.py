@@ -68,6 +68,12 @@ class TrayIcon(QSystemTrayIcon):
         self._act_reset.triggered.connect(window._reset_default_layout)
         self._act_theme = QAction("主题切换", m)
         self._act_theme.triggered.connect(self._switch_theme)
+        # 0.0.65：轻桌宠开关（主窗存在桌宠时才显示这项）
+        self._act_pet = None
+        if hasattr(window, "_pet_toggle_view"):
+            self._act_pet = QAction("轻桌宠：隐藏", m)
+            self._act_pet.triggered.connect(window._pet_toggle_view)
+            m.addAction(self._act_pet)
         self._act_quit = QAction("退出", m)
         self._act_quit.triggered.connect(self._quit)
         for a in (self._act_toggle, self._act_reset, self._act_theme, self._act_quit):

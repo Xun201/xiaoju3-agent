@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
 import data_sources as ds
 from fx.fill_tristate import FillCheck
 from fx.copy_flash import CopyFlashButton
+import deepseek_billing
 from fx.radial_menu import RadialPlusButton
 from fx.split_action import SplitSendButton
 
@@ -54,8 +55,27 @@ CLOUD_URL = os.environ.get("XJ3_QT_CLOUD_URL") \
 CLOUD_MODEL = "deepseek-chat"
 CLOUD_TIMEOUT = 30           # 秒；与旧版 xiaoju3.py:537-543 同口径
 CLOUD_RETRIES = 2            # 坑库规矩：有限次数（≤2），不无限重试
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_ENV_PATH = os.path.join(_REPO_ROOT, ".env")
+def _env_path_from(here):
+    """给定模块所在目录 → 仓库 .env 路径（0.0.66 打包路径修复）：
+    env XJ3_REPO_ROOT → 源码态上一级 → 常见盘探测 → 兜底。"""
+    env = os.environ.get("XJ3_REPO_ROOT")
+    if env and os.path.isfile(os.path.join(env, ".env")):
+        return os.path.join(env, ".env")
+    p = os.path.join(os.path.dirname(here), ".env")
+    if os.path.isfile(p):
+        return p
+    for cand in (r"F:\Orangepi_number3", r"C:\Orangepi_number3"):
+        p = os.path.join(cand, ".env")
+        if os.path.isfile(p):
+            return p
+    return os.path.join(os.path.dirname(here), ".env")
+
+
+def _env_path():
+    return _env_path_from(os.path.dirname(os.path.abspath(__file__)))
+
+
+_ENV_PATH = _env_path()
 
 # ---- 0.0.58 路由甲（老板拍板）：明显联网类问题直接走云端；本地模型自己
 # 答「这是联网功能/无法提供」也算切换信号。词表是短语子串匹配（不含裸
@@ -129,6 +149,20 @@ def cloud_chat(messages):
             content = str((choice.get("message") or {}).get("content") or "").strip()
             if not content:
                 raise RuntimeError("云端返回了空回复")
+            # 0.0.74：逐轮 usage 落本地账（真实接口字段；缺字段如实缺，
+            # 不编造），供本轮消耗/今日已用/统计共用
+            usage = data.get("usage")
+            if isinstance(usage, dict) and usage:
+                try:
+                    deepseek_billing.ledger().record_round(
+                        time.time(), "cloud", CLOUD_MODEL, usage,
+                        deepseek_billing.round_cost_units(usage, CLOUD_MODEL))
+                except Exception as e:
+                    # 0.0.75：不再静默——计数＋错误日志（无 Key 无内容）
+                    deepseek_billing.note_write_failure(
+                        "usage 记录失败：%s" % str(e)[:60])
+                deepseek_billing.LAST_CLOUD_USAGE.clear()
+                deepseek_billing.LAST_CLOUD_USAGE.update(usage)
             return content, CLOUD_MODEL
         except Exception as e:
             last_err = "%s: %s" % (type(e).__name__, e)
@@ -224,6 +258,8 @@ class ChatPage(QWidget):
     """对话主区：历史气泡 + 思考中提示 + 输入行 + 三态错误条。"""
 
     _done = Signal(dict)
+    sent_sig = Signal()          # 0.0.69 桌宠联动：老板发出消息（主线程发）
+    phase_sig = Signal(str)      # 0.0.69 桌宠联动：worker 路由到云端干活
     radial_picked = Signal(str)   # 0.0.28 径向菜单动作（宿主接通知）
 
     def __init__(self, theme_name="dark", parent=None):
@@ -541,6 +577,7 @@ class ChatPage(QWidget):
         self._add_bubble("user", text)
         self.messages.append({"role": "user", "content": text})
         self._set_busy(True)
+        self.sent_sig.emit()   # 0.0.69 桌宠：老板发出消息→思考态
         threading.Thread(target=self._worker, args=(list(self.messages),),
                          daemon=True).start()
 
@@ -577,6 +614,7 @@ class ChatPage(QWidget):
             recall = ds.recall_memories(self._last_user_text, max_n=RECALL_MAX)
             t0 = time.perf_counter()
             full = [{"role": "system", "content": _build_system(recall)}] + msgs
+            self.phase_sig.emit("typing")   # 0.0.69 桌宠：云端干活→敲键盘态
             content, model = cloud_chat(full)
             return {"kind": "reply", "text": content,
                     "elapsed": time.perf_counter() - t0, "model": model,
@@ -696,6 +734,15 @@ class ChatPage(QWidget):
                              note=r.get("note"))
             self.messages.append({"role": "assistant", "content": r.get("text") or ""})
             self._set_memref(r.get("recall"))
+            try:
+                # 0.0.74：本地轮只记轮次（无 usage 不算钱，界面不显示 0 冒充消耗）
+                if (r.get("source") or "local") == "local":
+                    deepseek_billing.ledger().record_round(
+                        time.time(), "local",
+                        r.get("model") or OLLAMA_MODEL, None, None)
+            except Exception as e:
+                deepseek_billing.note_write_failure(
+                    "本地轮记录失败：%s" % str(e)[:60])
             if getattr(self, "_copy_reply_once", False):
                 self._copy_reply_once = False
                 QApplication.clipboard().setText(r.get("text") or "")
