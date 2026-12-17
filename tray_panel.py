@@ -472,7 +472,9 @@ def main():
                            "winid": int(panel.winId()),
                            "visible": panel.isVisible(),
                            "ts": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
-            QTimer.singleShot(2500, app.quit)
+            quit_ms = int(os.environ.get(
+                "XJ3_TRAY_PANEL_TEST_QUIT_MS", "2500"))
+            QTimer.singleShot(quit_ms, app.quit)
         QTimer.singleShot(1200, _mark)
     sys.exit(app.exec())
 

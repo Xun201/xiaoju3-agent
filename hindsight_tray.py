@@ -590,6 +590,102 @@ def ollama_start(wait_seconds=30.0):
 
 # ───────────────────────── 托盘（菜单＋灯＋监测线程） ─────────────────────────
 
+_PANEL_EXE_BAD = ("powershell", "cmd", "pwsh", "conhost", "dwm")
+
+
+def panel_process_matches(name, cmdline, script_norm=None):
+    """面板进程判定（纯函数，2026-12-17 修「点不开」误判）：
+    只认 ①可执行文件名是 python/pythonw（任意解释器，含 venv）；
+    ②命令行里存在一段【规范化后恰等于 tray_panel.py 绝对路径】的脚本参数；
+    排除 powershell/cmd/pwsh 与带 -c/-Command/-m 的调用。
+    cmdline 兼容两种形态：列表（psutil）或整串（CIM 兜底）。
+    （旧版用「命令行整串含 tray_panel.py」误把编辑器/测试命令当面板——实锤。）"""
+    name = (name or "").lower()
+    if not (name.startswith("python") or name.startswith("py")):
+        return False
+    if name.startswith(_PANEL_EXE_BAD):
+        return False
+    if isinstance(cmdline, str):
+        toks = cmdline.replace('"', " ").lower().split()
+    else:
+        toks = [str(x).lower() for x in (cmdline or [])]
+    if any(x.strip() in ("-c", "-command", "-m") for x in toks[:3]):
+        return False
+    if script_norm is None:
+        script_norm = os.path.normcase(os.path.normpath(PANEL_SCRIPT))
+    for x in toks:
+        if x and os.path.normcase(os.path.normpath(x)) == script_norm:
+            return True
+    return False
+
+
+def find_panel_window(pid):
+    """按 PID 找面板的可见主窗（标题=后台支撑件状态）。返回 hwnd 或 None。"""
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    out = []
+
+    EWCB = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    def cb(h, _l):
+        p = wt.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if int(p.value) == int(pid) and u.IsWindowVisible(h):
+            buf = ctypes.create_unicode_buffer(128)
+            u.GetWindowTextW(h, buf, 128)
+            if "后台支撑件状态" in buf.value:
+                out.append(int(h))
+        return True
+
+    u.EnumWindows(EWCB(cb), 0)
+    return out[0] if out else None
+
+
+def _panel_processes_fallback():
+    """psutil 不可用时的兜底（venv 等场景）：PowerShell CIM 一次取回
+    python 系进程的 (pid, name, cmdline)。绝不静默返回空。"""
+    cmd = ("Get-CimInstance Win32_Process "
+           "-Filter \"Name LIKE 'python%'\" | "
+           "Select-Object ProcessId,Name,CommandLine | "
+           "ConvertTo-Json -Compress")
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", cmd],
+        creationflags=CREATE_NO_WINDOW, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=15).stdout
+    data = json.loads(out or "[]")
+    if isinstance(data, dict):
+        data = [data]
+    return [(int(d["ProcessId"]), d.get("Name") or "",
+             d.get("CommandLine") or "") for d in data]
+
+
+def find_panel_process():
+    """找真面板进程。返回 (匹配 pid 列表, 可见面板 hwnd 或 None)。
+    venv 的 pythonw 是跳板：真面板窗口常在另一个解释器 pid 名下
+    （实锤 32320 启动器 vs 4344 真身），所以要收全部匹配 pid 再按组找窗。"""
+    script_norm = os.path.normcase(os.path.normpath(PANEL_SCRIPT))
+    pids = []
+    try:
+        import psutil
+        for p in psutil.process_iter(["pid", "name", "cmdline"]):
+            if panel_process_matches(p.info.get("name"),
+                                     p.info.get("cmdline"), script_norm):
+                pids.append(int(p.info["pid"]))
+    except ImportError:
+        try:
+            procs = _panel_processes_fallback()
+        except Exception:
+            procs = []
+        for pid, name, cl in procs:
+            if panel_process_matches(name, cl, script_norm):
+                pids.append(pid)
+    hwnd = None
+    for pid in pids:
+        hwnd = find_panel_window(pid)
+        if hwnd:
+            break
+    return pids, hwnd
+
 def _icon_image(color):
     """画彩色圆点状态灯（32×32）。绿/黄/红/灰。"""
     from PIL import Image, ImageDraw
@@ -736,15 +832,32 @@ def run_tray():
 
     def on_panel(icon, item):
         _click_log("on_panel entered")
-        try:
-            import psutil
-            for p in psutil.process_iter(["cmdline"]):
-                cl = " ".join(p.info["cmdline"] or [])
-                if "tray_panel.py" in cl:
-                    _click_log("panel already running -> skip spawn")
-                    return
-        except Exception:
-            _click_log("single-instance scan failed", exc=True)
+        pids, hwnd = find_panel_process()
+        if pids:
+            _click_log("panel alive pids=%s hwnd=%s" % (pids, hwnd))
+            if hwnd:
+                try:
+                    u = ctypes.windll.user32
+                    if u.IsIconic(ctypes.c_void_p(hwnd)):
+                        u.ShowWindow(ctypes.c_void_p(hwnd), 9)   # SW_RESTORE
+                    if not u.SetForegroundWindow(ctypes.c_void_p(hwnd)):
+                        # 前台锁被拒：ALT 脉冲解锁再试一次
+                        u.keybd_event(0x12, 0, 0, 0)
+                        u.keybd_event(0x12, 0, 2, 0)
+                        u.SetForegroundWindow(ctypes.c_void_p(hwnd))
+                    _click_log("panel window brought to front hwnd=%s" % hwnd)
+                except Exception:
+                    _click_log("bring-to-front failed", exc=True)
+                return
+            _click_log("panel alive but window gone (pids=%s) -> kill all and respawn"
+                       % pids)
+            for pid in pids:
+                try:
+                    import psutil
+                    psutil.Process(pid).kill()
+                except Exception:
+                    pass
+            time.sleep(0.5)
         pyw = VENV_PYW if os.path.exists(VENV_PYW) else sys.executable
         try:
             subprocess.Popen([pyw, PANEL_SCRIPT], cwd=REPO,
