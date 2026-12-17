@@ -35,7 +35,9 @@ class StatusTests(unittest.TestCase):
 
     def test_status_text_present_for_all(self):
         for key in ("green", "red", "gray"):
-            self.assertIn(key, ht._STATUS_TEXT)
+            # 锚演进（2026-12-17）：v2 已把 _STATUS_TEXT 改名 _OVERALL_TEXT，
+            # 旧锚没跟上（与本窗口置顶改动无关的既有失败），修正到现行名
+            self.assertIn(key, ht._OVERALL_TEXT)
 
 
 class StopFlagTests(unittest.TestCase):

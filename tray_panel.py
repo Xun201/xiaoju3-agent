@@ -21,12 +21,13 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hindsight_tray import (STATE_PATH, OPS_LOGS, CREATE_NO_WINDOW,  # noqa: E402
                             ATTACHED_TO_XIAOJU)
+import window_pin  # noqa: E402
 
 from PySide6.QtCore import (QPropertyAnimation, Property, Qt, QTimer)  # noqa: E402
 from PySide6.QtGui import QColor, QPainter  # noqa: E402
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout,  # noqa: E402
-                               QLabel, QMessageBox, QPushButton, QVBoxLayout,
-                               QWidget)
+                               QLabel, QMessageBox, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 DOT = {"green": "#22c55e", "yellow": "#eab308", "red": "#ef4444",
        "gray": "#9ca3af", "ok": "#22c55e", "bad": "#ef4444",
@@ -148,7 +149,7 @@ class Panel(QDialog):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("后台支撑件状态")
-        self.setFixedSize(500, 444)
+        self.setFixedSize(500, 620)
         self.root = QVBoxLayout(self)
         self.root.setContentsMargins(MARGIN, 12, MARGIN, 10)
         self.root.setSpacing(8)
@@ -205,6 +206,27 @@ class Panel(QDialog):
             grid.addWidget(lab, i, 0)
             self.task_lbls.append(lab)
         self.root.addLayout(grid)
+
+        # ── 窗口置顶区（2026-12-17 老板定：集成在红绿灯，能选哪个窗口在最上面）──
+        self.lbl_pin_head = QLabel("窗口置顶（选一个窗口保持最上层；换选自动放开旧的）")
+        self.lbl_pin_head.setStyleSheet("color:#6b7280;font-size:11px;")
+        self.root.addWidget(self.lbl_pin_head)
+        self.pin_scroll = QScrollArea()
+        self.pin_scroll.setWidgetResizable(True)
+        self.pin_scroll.setMinimumHeight(96)
+        self.pin_scroll.setMaximumHeight(150)
+        self.pin_host = QWidget()
+        self.pin_lay = QVBoxLayout(self.pin_host)
+        self.pin_lay.setContentsMargins(0, 0, 0, 0)
+        self.pin_lay.setSpacing(3)
+        self.pin_scroll.setWidget(self.pin_host)
+        self.root.addWidget(self.pin_scroll, 1)
+        self.lbl_pin_hint = QLabel(
+            "点「置顶」不改大小/位置/焦点、不抢前台；同一时刻只置顶一个；"
+            "托盘退出时自动全部取消。")
+        self.lbl_pin_hint.setWordWrap(True)
+        self.lbl_pin_hint.setStyleSheet("color:#6b7280;font-size:11px;")
+        self.root.addWidget(self.lbl_pin_hint)
         self.root.addStretch(1)
 
         if ATTACHED_TO_XIAOJU:
@@ -233,6 +255,7 @@ class Panel(QDialog):
 
     # ---------- 渲染（状态只认真实文件） ----------
     def reload(self):
+        self.refresh_pins()
         snap = load_snap()
         if snap is None:
             self.lbl_overall.setText("还没有数据")
@@ -306,6 +329,69 @@ class Panel(QDialog):
                                       % ("#dc2626" if bad else "#374151"))
                 else:
                     lab.setText("")
+
+    # ---------- 窗口置顶（2026-12-17 新区） ----------
+    def refresh_pins(self):
+        """枚举可见窗口 → 行列表（程序名+标题+置顶/取消按钮；单选已置顶芯片）。"""
+        reg = window_pin.load_reg() or {}
+        reg_hwnd = int(reg.get("hwnd") or 0)
+        while self.pin_lay.count():
+            it = self.pin_lay.takeAt(0)
+            w = it.widget()
+            if w:
+                w.deleteLater()
+        rows = window_pin.filter_rows(window_pin.enumerate_windows())
+        if not rows:
+            empty = QLabel("没发现可置顶的窗口（有标题的可见窗口才列出）——点「刷新」重试。")
+            empty.setWordWrap(True)
+            empty.setStyleSheet("font-size:11px;color:#6b7280;")
+            self.pin_lay.addWidget(empty)
+            return
+        for r in rows:
+            roww = QWidget()
+            rl = QHBoxLayout(roww)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(6)
+            exe_lab = QLabel((r.get("exe") or "?")[:16])
+            exe_lab.setFixedWidth(110)
+            exe_lab.setStyleSheet("font-size:11px;color:#6b7280;")
+            title = r.get("title") or ""
+            tit_lab = QLabel(title[:28] + ("…" if len(title) > 28 else ""))
+            tit_lab.setToolTip(title)
+            tit_lab.setStyleSheet("font-size:11px;color:#374151;")
+            rl.addWidget(exe_lab)
+            rl.addWidget(tit_lab, 1)
+            pinned = int(r["hwnd"]) == reg_hwnd
+            if pinned:
+                chip = QLabel("已置顶")
+                chip.setStyleSheet(
+                    "QLabel { color:#2563eb; background:rgba(37,99,235,.12);"
+                    " border-radius:8px; padding:1px 8px; font-size:11px; }")
+                rl.addWidget(chip)
+            btn = QPushButton("取消置顶" if pinned else "置顶")
+            btn.setFixedHeight(20)
+            btn.setMinimumWidth(72)
+            btn.setStyleSheet(
+                "QPushButton { background:#2a2f39; color:#374151;"
+                " border:1px solid #343a46; border-radius:6px;"
+                " padding:1px 10px; font-size:11px; }"
+                "QPushButton:hover { background:#323845; }")
+            btn.clicked.connect(lambda _c=False, h=int(r["hwnd"]),
+                                t=r.get("title") or "", p=int(r["pid"]),
+                                is_pin=pinned: self._pin_action(h, t, p, is_pin))
+            rl.addWidget(btn)
+            self.pin_lay.addWidget(roww)
+        self.pin_lay.addStretch(1)
+
+    def _pin_action(self, hwnd, title, pid, is_pinned):
+        if is_pinned:
+            ok, msg = window_pin.unpin_window(hwnd)
+        else:
+            ok, msg = window_pin.pin_window(hwnd, title, pid)
+        self.lbl_pin_hint.setText(
+            "点「置顶」不改大小/位置/焦点、不抢前台；同一时刻只置顶一个；"
+            "托盘退出时自动全部取消。（%s）" % msg)
+        self.refresh_pins()
 
     # ---------- 开关动作 ----------
     def _on_switch(self, key, target):

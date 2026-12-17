@@ -35,6 +35,12 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import window_pin
+except Exception:
+    window_pin = None   # 置顶取消是锦上添花，缺模块也不拦托盘退出
+
 # ───────────────────────── 常量 ─────────────────────────
 HEALTH_URL = os.environ.get("XIAOJU3_HINDSIGHT_HEALTH", "http://127.0.0.1:9077/health")
 BAT_PATH = os.environ.get("XIAOJU3_HINDSIGHT_BAT", r"F:\Hindsight\start.bat")
@@ -755,6 +761,12 @@ def run_tray():
                 f.write(str(int(time.time())))
         except Exception:
             pass
+        try:
+            if window_pin is not None:
+                n = window_pin.unpin_all()
+                _click_log("退出：取消置顶 %d 个窗口" % n)
+        except Exception:
+            _click_log("退出：取消置顶失败", exc=True)
         stop_service()
         icon.stop()
 
