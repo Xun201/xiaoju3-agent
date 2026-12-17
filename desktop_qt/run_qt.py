@@ -151,7 +151,12 @@ def main():
     w = mw.MainWindow(cache=mw.load_cache())
     if offscreen:
         w.setAttribute(Qt.WA_DontShowOnScreen, True)
-    w.show()
+    # 0.0.85 --minimized（开机自启形态）：主窗不 show、不 raise、不抢焦点，
+    # 后台只留托盘/桌宠路径；桌面快捷方式（无参数）或第二实例仍可唤起主窗
+    # （单实例 _apply_show_command 同款路径）。离屏取证仍走 show（不上屏）。
+    minimized = "--minimized" in sys.argv
+    if offscreen or not minimized:
+        w.show()
 
     # 0.0.45：show 后标题栏会把客户区往下顶——夹持改用 frameGeometry
     # （move() 定位的是框架；按框架溢出量反向移动才真夹得住，0.0.43 的
@@ -168,13 +173,14 @@ def main():
         except Exception:
             pass
 
-    _clamp_into_view()
-    w.repaint()   # 0.0.43：同步整窗重绘（启动首曝偶发底栏区域未绘制＝白带，fx54 实抓）
-    w.raise_()
-    w.activateWindow()
+    if not minimized:
+        _clamp_into_view()
+        w.repaint()   # 0.0.43：同步整窗重绘（启动首曝偶发底栏区域未绘制＝白带，fx54 实抓）
+        w.raise_()
+        w.activateWindow()
     shown_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
-    if not offscreen:
+    if not offscreen and not minimized:
         # 0.0.42/0.0.45 启动自检（老板令：不许启动就看不见）：3 秒时主窗必须
         # 可见且非最小化、框架底不超可用区；并再补一轮重绘压白带竞态。
         QTimer.singleShot(3000, lambda: _boot_guard(w, _clamp_into_view))

@@ -38,6 +38,8 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDockWidget,
 
 from chat_page import ChatPage
 from fx.accordion import FxAccordionSection
+import proactive_kernel
+import service_kernel
 from fx.auto_hide_scroll import AutoHideScroll
 from fx.command_palette import CommandPalette
 from fx.fill_tristate import FillCheck
@@ -64,11 +66,25 @@ try:
     CACHE_PATH = os.path.join(_USER_DATA_DIR, "ui_cache.json")
 except Exception:
     pass   # 用户目录不可写时回退程序目录（极端环境保命，正常路径走不到）
-APP_VERSION = "0.0.75 · Qt 原生"   # 0.0.75 = 漏洞审查拍板修复（只修 2 条 medium，别的不扩）：①chat_page usage/本地轮记录失败不再静默——计数＋billing_errors.log 错误日志（无 Key 无内容）②Ledger._save/rounds 追加失败同样计数＋日志；账本损坏先另存 .bak-损坏-时间戳再重置不静默丢；fx96 探针（只读目录写失败被记/损坏留 .bak/正常路径不变/金额逻辑不变）   # 0.0.74 = 小鲸鱼记账批（官方价目 api-docs.deepseek.com/zh-cn/quick_start/pricing/ 2026-12-16 抓取；学 MeteorNOX accounting 思路代码零搬运）：①天气卡数据源标识中文化（qweather→和风天气、open-meteo→开放气象源，只动展示层）②cloud_chat 逐轮 usage 落本地账（usage_rounds.jsonl）＋本地轮只记轮次不算钱 ③系统状态卡余额行（官方 /user/balance，60 秒自动＋⟳ 手动，1e-8 整数单元）④今日已用＝观测差（北京日界/缺口>10 分记不完整/上升记充值不冲销）⑤云端回复桌宠气泡「本轮消耗 ¥…」 ⑥余额预警＋今日预算阈值（桌宠右键设置，存 ui_cache ds_warn_cfg）⑦桌宠泡泡队列加 余额/今日已用/峰谷 三行；fx95 探针   # 0.0.73 = 老板实拍两显示 bug：①径向菜单「传文件」3 字被 52px 圆钮裁字——按钮尺寸改按最长文字 QFontMetrics 实量（全钮统一、padding:0）②今天页天气行去掉括号里英文数据源名（open-meteo），数据源标识只在左栏天气卡右上角保留；fx93 探针（六钮文字 bounding 全量＋互不重叠＋出屏检查＋今天页行无英文数据源＋离屏截图）   # 0.0.72 = 老板实拍「缩小窗口后又放大回去」修复：侦查实锤唯一会动窗口的程序点＝run_qt 3 秒 boot_guard（见 minimized 就 showNormal+raise 反手弹回）；守门语义收紧——用户 3 秒内主动最小化＝尊重不弹回、已显示只夹持不抢焦点、仅「根本没显示」才救；fx92 探针（尺寸五档保持＋页签切换保持＋守门三动作）；离屏侦查 fx91 实证五档/页签/最小化全稳   # 0.0.71 = 小鲸鱼交互批（学 MIT 的 MeteorNOX 小鲸鱼挂件做法，代码素材零搬运按行为 Qt 重写）：①删「抖动」（老板令）——出错反馈改气泡＋轻按压 Q 弹 ②按压 Q 弹：按下缩 0.94 脚底锚点、点击松手 Q 弹回 1.0 ③点按推进泡泡队列：真实数据（今日到期数/简报状态）＋随机语句，走完收起下次从头 ④拖拽四边吸附（顶=关）＋贴左水平镜像带动画；fx89 探针＋fx85 出错语义随改   # 0.0.70 = 老板实拍「直接点桌宠没反应」修复：①点击判拖动改位移²阈值 4 逻辑像素（1px 抖动曾吞掉点击）＋真点击桌宠轻弹一下作可见反馈 ②单实例唤前台加固：第二实例发 show 前先 AllowSetForegroundWindow 转前台授权，收到 show 最小化先还原＋QApplication.alert 任务栏闪烁兜底；fx87 真实事件序列探针（QTest press/move/release）   # 0.0.69 = 桌宠状态联动第一批（老板认可的 5 张姿势图 v2）：老板发消息=思考、云端干活=敲键盘、回复到=招手、出错=跳图＋横向抖动、到期/提醒=开心跳＋≤50字气泡（4 秒自消、鼠标事件全穿透不抢焦点）；动画 QVariantAnimation（呼吸/弹跳/抖动，保引用防 GC）；素材 assets\pet_poses\ 五张 RGBA；fx85 探针＋六态预览   # 0.0.68 = 老板实拍回归修复（「刚修好一行字，bug 又回去了」）：0.0.67 把内存数值行改折行＝推翻 0.0.59 单行口径——数值行全部回到单行（xj3_single_line），文案压缩成「已用/总量GB 百分比」短写法适配 300 宽；磁盘/GPU 同口径；fx82 加三档宽单行＋零越界断言（折行即 FAIL）   # 0.0.66 = 打包路径真 bug 修复（秘书抓屏实证：今天页简报块明明 ok 却显示「还没生成」）：briefing/chat_page 的仓库根解析在冻结态 __file__ 落包内 _internal → 改走 data_sources 同款解析（env XJ3_REPO_ROOT→常见盘探测→兜底）；简报状态读不到/损坏显原因不静默；chat_page 同根修复＝打包版云端大脑恢复读 .env Key   # 0.0.65 = 工作台第一批（老板拍板 1B/2A/5）：右区「今天」页（日期天气/今日到期/简报 Top3/系统摘要，开机默认落这页）；待办「今天到期」置顶标红（截止日旁车 todo_due.json，schema 零改动，行内设/清截止日不弹模态）；轻桌宠甲案（官方立绘小人+无边框透明窗+待机/招手/睡觉+红点提醒，托盘可开关）   # 0.0.64 = 天气卡「H/L」改中文（老板实测看不懂缩写）：今日高低改「最高 3° ／ 最低 1°」；全屏扫过无其他露屏英文缩写（km/h、° 为计量单位保留）   # 0.0.63 = 天气卡乙案重排＋c9 每日简报卡（老板「均按推荐」）：天气卡头部并一行/大温度/今日H-L/体感湿度风指标条/五天高低温两行堆叠（取整不再换行，低温 #9aa7bd≈6.0:1）；简报=量子位/HN/TechCrunch 实测源→判重→预筛→双评分→摘要→聚簇 Top8，每日 60 次调用上限+预算熔断，开机/跨天补跑，素材 inbox 可投喂   # 0.0.62 = 悬停提示（QToolTip）深色修复（老板实测「黑字看不清」）：tooltip/确认框深底浅字＋输入框占位字随主题；24 处 setToolTip 一起生效   # 0.0.61 = 对比度补全（老板实测「没改上」）：深色下所有文字类暗色硬编码提亮（#6b7280→#98a2b3 提示/组头计数/回收站/空态、#8b93a1→#a9b1c1 HITL 卡/页签/阵型切换文字），图形笔画与 unknown 语义点保留暗色（注释在案）   # 0.0.60 = 深色对比度修复（老板实测「字太黑看不清」）：提示/次要/标签/来源灰字/状态栏/图标全部提亮（#6b7688→#98a2b3、#8b93a1→#a9b1c1），QMenuBar/QMenu 显式浅色字＋item 规则；对比度数字见 fx71   # 0.0.59 = 老板「甲」落地：全局命令面板 Ctrl+P（跳卡/切页签/设置/回顶/音色/朗读/工作区）＋多套工作区切换（workspaces_v1：左栏宽/卡序/页签，含自动「当前」）；数值行（内存/磁盘/电池/GPU）一律单行   # 0.0.56 = 云端大脑接入（本地 Ollama 优先，不通自动切 DeepSeek 云＝旧版同 Key 同口径；回复标「大脑来源：本地/云端」灰字）   # 0.0.55 = 删死代码三件
+APP_VERSION = "0.0.85 · Qt 原生"   # 0.0.85 = 甲方案落地：隐藏封话题约束——封话题清单（说了就算数的记忆 memory_control.json）并入 system prompt 尾部（词只进 system 层、界面/消息零显示）；紧急旗标 inject_OFF.flag 秒关；XIAOJU3_SEAL_CONTROL_PATH 可测   # 0.0.84 = Chatbox 行为学习三内核（只学思路零搬运）：C1 上下文压缩——未摘要历史≥16 条（≈8 轮）滚动摘要一次（本地 4B 生成、零云端）＋最近 2 轮原文，摘要失败保底全量直发绝不丢上下文（XJ3_QT_CTX_OFF 可关）；C2 消息排队＋打断——busy 不再锁输入（进队列回复完自动续发）、打断按钮真断本地流（半轮不进上下文不进记忆池）、云端轮尽力边界如实标注；C3 本地模型自动发现——Ollama /api/tags 下拉切换（默认 qwen3:4b-instruct 不变），选择落 ui_cache 新键 qt_chat_model   # 0.0.83 = EvoFlow 三条收尾：①cloud_fn/local_fn 多工具请求出 type='plan'（tool_kernel.plan_steps 人话步骤；plan_cb 确认/取消/超时如实回）②工具结果卡可展开（目标/成败/改动摘要，内联 SVG，悬停只提底色不出圈）③启动就绪按 check_all() 的 v['ok'] 判断、仅 kb 未起提示去托盘红绿灯；顺删 0.0.78 每日直灌定时器的整段重复   # 0.0.82 = 删桌面「启动知识库.lnk」＋删桌宠右键「启动知识库」入口（老板改令：桌面不搞这个，启动交给托盘红绿灯）；KB 8090 仍只报不可用不自动拉起（甲）   # 0.0.81 = 知识库联动启动入口：桌宠右键加「启动知识库」（无窗口拉起 WeKnora-lite＋等健康 ≤40 秒＋Ollama 没跑如实提示）；桌面快捷方式「启动知识库.lnk」→ hindsight_tray --start-kb；service_kernel 补进 PYZ（前版假绿修复）   # 0.0.80 = 内核④稳定性第一期：新增 service_kernel.py（探测 Hindsight 9077/Ollama 11434/KB 8090 健康状态；挂了无窗口自动拉起指数退避≤3 次；状态变化落日志；降级可感知可查）＋fx100 时钟边界修复＋fx101 探针；内核②③④三件全部完成   # 0.0.79 = 内核③主动感知第一期：新增 proactive_kernel.py（事件提交→抗打扰→桌宠出口→JSONL 日志；静默 23-08/紧急绕行、普通日预算 3/紧急 2、同类去抖 1h、重复事件去重、sys 持续高负载连续 3 采样才发、连续用电脑 3h 提醒歇 10 分钟 GetLastInputInfo 零云端）；billing 余额/预算/到期提醒改走总线不再直发（消除双发）；fx100 探针（假时钟）   # 0.0.78 = 内核②记忆/知识库第一期：①8090 知识库接进对话召回——kb_client.py（本地账号登录只读 env/从 .env WEKNORA_*，绝不打印；hybrid-search top3；3.5s 短超时＋60s 失败冷却；不可用不影响回答），<knowledge> 围栏随轮注入系统提示（明示参考非指令），与 <memory> 分标签 ②记忆写入走既有缓冲池链路（同格式 agent_state\memory_buffer.json，规则抽取老板原话、过滤寒暄/工具原文/密钥串；每日空闲拉起 hindsight_batch_import --run 批量直灌，水位幂等＋失败重试上限，绝不直接写 PG）③凭据缺→装机补 .env 两行 WEKNORA_*（.bak，不入 git）；fx99 探针（假注入/无命中/超时/401/长度上限/记忆过滤/去重/隔离）   # 0.0.77 = 老板拍板「本地也接工具＋统一格式」：侦查实证（Ollama 0.40.16＋qwen3:4b-instruct 本机 /api/chat 原生 tool_calls 实测通过；DeepSeek 官方 Chat Completions tools/tool_calls 同构——报告 Tool调用格式统一侦查_20261216.md）→ 云端与本地两条路径统一走 OpenAI 兼容原生 tools/tool_calls（spec_openai 注册表直出）；本地原生失败自动降级文本 JSON 协议并标记 _local_tools_mode（如实降级）；tool_kernel 循环支持原生 assistant_msg＋role:"tool" 回填；fx98 探针（云端/本地原生、本地降级、payload 含 tools、role:tool 回填）   # 0.0.76 = 内核①工具执行第一期：desktop_qt 新增 tool_kernel.py（6 工具白名单：待办查/增、文件列/读/写、系统状态＋记忆召回；只读自动放行、写类 HITL 确认卡（Event 握手 worker 问主线程弹）、路径防穿越、单工具 20s 超时）；对话统一工具循环（云端/本地同一条循环、文本 JSON 协议、上限 4 次、进度上状态行＋桌宠敲键盘态）；fx97 探针（只读自动/写批准/拒绝/白名单外/缺参/穿越/上限/超时/异常/解析）   # 0.0.75 = 漏洞审查拍板修复（只修 2 条 medium，别的不扩）：①chat_page usage/本地轮记录失败不再静默——计数＋billing_errors.log 错误日志（无 Key 无内容）②Ledger._save/rounds 追加失败同样计数＋日志；账本损坏先另存 .bak-损坏-时间戳再重置不静默丢；fx96 探针（只读目录写失败被记/损坏留 .bak/正常路径不变/金额逻辑不变）   # 0.0.74 = 小鲸鱼记账批（官方价目 api-docs.deepseek.com/zh-cn/quick_start/pricing/ 2026-12-16 抓取；学 MeteorNOX accounting 思路代码零搬运）：①天气卡数据源标识中文化（qweather→和风天气、open-meteo→开放气象源，只动展示层）②cloud_chat 逐轮 usage 落本地账（usage_rounds.jsonl）＋本地轮只记轮次不算钱 ③系统状态卡余额行（官方 /user/balance，60 秒自动＋⟳ 手动，1e-8 整数单元）④今日已用＝观测差（北京日界/缺口>10 分记不完整/上升记充值不冲销）⑤云端回复桌宠气泡「本轮消耗 ¥…」 ⑥余额预警＋今日预算阈值（桌宠右键设置，存 ui_cache ds_warn_cfg）⑦桌宠泡泡队列加 余额/今日已用/峰谷 三行；fx95 探针   # 0.0.73 = 老板实拍两显示 bug：①径向菜单「传文件」3 字被 52px 圆钮裁字——按钮尺寸改按最长文字 QFontMetrics 实量（全钮统一、padding:0）②今天页天气行去掉括号里英文数据源名（open-meteo），数据源标识只在左栏天气卡右上角保留；fx93 探针（六钮文字 bounding 全量＋互不重叠＋出屏检查＋今天页行无英文数据源＋离屏截图）   # 0.0.72 = 老板实拍「缩小窗口后又放大回去」修复：侦查实锤唯一会动窗口的程序点＝run_qt 3 秒 boot_guard（见 minimized 就 showNormal+raise 反手弹回）；守门语义收紧——用户 3 秒内主动最小化＝尊重不弹回、已显示只夹持不抢焦点、仅「根本没显示」才救；fx92 探针（尺寸五档保持＋页签切换保持＋守门三动作）；离屏侦查 fx91 实证五档/页签/最小化全稳   # 0.0.71 = 小鲸鱼交互批（学 MIT 的 MeteorNOX 小鲸鱼挂件做法，代码素材零搬运按行为 Qt 重写）：①删「抖动」（老板令）——出错反馈改气泡＋轻按压 Q 弹 ②按压 Q 弹：按下缩 0.94 脚底锚点、点击松手 Q 弹回 1.0 ③点按推进泡泡队列：真实数据（今日到期数/简报状态）＋随机语句，走完收起下次从头 ④拖拽四边吸附（顶=关）＋贴左水平镜像带动画；fx89 探针＋fx85 出错语义随改   # 0.0.70 = 老板实拍「直接点桌宠没反应」修复：①点击判拖动改位移²阈值 4 逻辑像素（1px 抖动曾吞掉点击）＋真点击桌宠轻弹一下作可见反馈 ②单实例唤前台加固：第二实例发 show 前先 AllowSetForegroundWindow 转前台授权，收到 show 最小化先还原＋QApplication.alert 任务栏闪烁兜底；fx87 真实事件序列探针（QTest press/move/release）   # 0.0.69 = 桌宠状态联动第一批（老板认可的 5 张姿势图 v2）：老板发消息=思考、云端干活=敲键盘、回复到=招手、出错=跳图＋横向抖动、到期/提醒=开心跳＋≤50字气泡（4 秒自消、鼠标事件全穿透不抢焦点）；动画 QVariantAnimation（呼吸/弹跳/抖动，保引用防 GC）；素材 assets\pet_poses\ 五张 RGBA；fx85 探针＋六态预览   # 0.0.68 = 老板实拍回归修复（「刚修好一行字，bug 又回去了」）：0.0.67 把内存数值行改折行＝推翻 0.0.59 单行口径——数值行全部回到单行（xj3_single_line），文案压缩成「已用/总量GB 百分比」短写法适配 300 宽；磁盘/GPU 同口径；fx82 加三档宽单行＋零越界断言（折行即 FAIL）   # 0.0.66 = 打包路径真 bug 修复（秘书抓屏实证：今天页简报块明明 ok 却显示「还没生成」）：briefing/chat_page 的仓库根解析在冻结态 __file__ 落包内 _internal → 改走 data_sources 同款解析（env XJ3_REPO_ROOT→常见盘探测→兜底）；简报状态读不到/损坏显原因不静默；chat_page 同根修复＝打包版云端大脑恢复读 .env Key   # 0.0.65 = 工作台第一批（老板拍板 1B/2A/5）：右区「今天」页（日期天气/今日到期/简报 Top3/系统摘要，开机默认落这页）；待办「今天到期」置顶标红（截止日旁车 todo_due.json，schema 零改动，行内设/清截止日不弹模态）；轻桌宠甲案（官方立绘小人+无边框透明窗+待机/招手/睡觉+红点提醒，托盘可开关）   # 0.0.64 = 天气卡「H/L」改中文（老板实测看不懂缩写）：今日高低改「最高 3° ／ 最低 1°」；全屏扫过无其他露屏英文缩写（km/h、° 为计量单位保留）   # 0.0.63 = 天气卡乙案重排＋c9 每日简报卡（老板「均按推荐」）：天气卡头部并一行/大温度/今日H-L/体感湿度风指标条/五天高低温两行堆叠（取整不再换行，低温 #9aa7bd≈6.0:1）；简报=量子位/HN/TechCrunch 实测源→判重→预筛→双评分→摘要→聚簇 Top8，每日 60 次调用上限+预算熔断，开机/跨天补跑，素材 inbox 可投喂   # 0.0.62 = 悬停提示（QToolTip）深色修复（老板实测「黑字看不清」）：tooltip/确认框深底浅字＋输入框占位字随主题；24 处 setToolTip 一起生效   # 0.0.61 = 对比度补全（老板实测「没改上」）：深色下所有文字类暗色硬编码提亮（#6b7280→#98a2b3 提示/组头计数/回收站/空态、#8b93a1→#a9b1c1 HITL 卡/页签/阵型切换文字），图形笔画与 unknown 语义点保留暗色（注释在案）   # 0.0.60 = 深色对比度修复（老板实测「字太黑看不清」）：提示/次要/标签/来源灰字/状态栏/图标全部提亮（#6b7688→#98a2b3、#8b93a1→#a9b1c1），QMenuBar/QMenu 显式浅色字＋item 规则；对比度数字见 fx71   # 0.0.59 = 老板「甲」落地：全局命令面板 Ctrl+P（跳卡/切页签/设置/回顶/音色/朗读/工作区）＋多套工作区切换（workspaces_v1：左栏宽/卡序/页签，含自动「当前」）；数值行（内存/磁盘/电池/GPU）一律单行   # 0.0.56 = 云端大脑接入（本地 Ollama 优先，不通自动切 DeepSeek 云＝旧版同 Key 同口径；回复标「大脑来源：本地/云端」灰字）   # 0.0.55 = 删死代码三件
 
 # 色值逐字抄 index.html CSS 变量（基线文档：界面一致性基线_20261210.md）
 # 另含 hint / danger 两键（原三态容器的空态/出错色用，随主题切换——workBoddy
 # 差异清单「必须改」第 1 条：不能写死在控件里）
+def _startup_readiness_text(sr):
+    """0.0.83 EvoFlow③：check_all() 的 {name:{'ok','detail'}} → 就绪文案。
+    按 v['ok'] 判断；kb 未起才追加「去托盘红绿灯启动」（KB 不自动拉起，甲）。"""
+    parts = []
+    for name, v in (sr or {}).items():
+        ok = bool(v.get("ok")) if isinstance(v, dict) else bool(v)
+        cn = {"hindsight": "记忆", "ollama": "本地模型",
+              "kb": "知识库"}.get(name, name)
+        parts.append("%s %s" % (cn, "✓" if ok else "✗"))
+        if name == "kb" and not ok:
+            parts.append("知识库 未起（去托盘红绿灯启动）")
+    return "服务就绪：" + " · ".join(parts)
+
+
 THEMES = {
     "dark": {
         "bg": "#16181d", "bg_chat": "#1b1e24", "card": "#22262e",
@@ -797,6 +813,51 @@ class MainWindow(QMainWindow):
             self._billing_timer.timeout.connect(self._billing_refresh_async)
             self._billing_timer.start(60000)
             QTimer.singleShot(2500, self._billing_refresh_async)
+
+        # ---- 0.0.79 主动感知内核（离屏跳过；cfg 从 ui_cache proactive_cfg）----
+        if not os.environ.get("XJ3_QT_OFFSCREEN") == "1":
+            self._pk = proactive_kernel.ProactiveKernel(
+                cfg=self._cache.get("proactive_cfg"),
+                notify_fn=lambda imp, txt: self._pet_notify(
+                    "celebrate" if imp != "紧急" else "error", txt),
+                log_path=os.path.join(
+                    os.environ.get("LOCALAPPDATA") or "",
+                    "小橘3号", "proactive_events.jsonl"))
+            self._sys_check_count = 0
+
+        # ---- 0.0.80 稳定性内核（离屏跳过）----
+        if not os.environ.get("XJ3_QT_OFFSCREEN") == "1":
+            self._svc = service_kernel.ServiceKernel(
+                auto_start=bool(self._cache.get("svc_auto_start", True)),
+                log_path=os.path.join(
+                    os.environ.get("LOCALAPPDATA") or "",
+                    "小橘3号", "service_health.log"))
+            self._svc_timer = QTimer(self)
+            self._svc_timer.timeout.connect(lambda: self._svc.ensure_all())
+            self._svc_timer.start(60 * 1000)
+
+            # ---- 0.0.81 EvoFlow③：启动 3 秒后检查服务就绪 → toast 提示 ----
+            # 0.0.83：check_all() 返回 {name:{'ok','detail'}}，按 v['ok'] 判断
+            # （前版把 dict 当 bool 恒真全显 ✓）；仅 kb 未起才追加托盘提示
+            def _startup_readiness():
+                try:
+                    self._toasts.push(
+                        _startup_readiness_text(self._svc.check_all()))
+                except Exception:
+                    pass
+            QTimer.singleShot(3000, _startup_readiness)
+
+        # ---- 0.0.78 记忆批量直灌：每 30 分钟检查一次（水位幂等，一天一次）----
+        # 0.0.83：删掉半成品会话留下的整段重复（同一 30 分钟定时器建了两个）
+        if not os.environ.get("XJ3_QT_OFFSCREEN") == "1":
+            try:
+                self._chat_page._mem_daily_tick()   # 开机即查一次
+            except Exception:
+                pass
+            self._mem_daily_timer = QTimer(self)
+            self._mem_daily_timer.timeout.connect(
+                lambda: self._chat_page._mem_daily_tick())
+            self._mem_daily_timer.start(30 * 60 * 1000)
 
         # 2026-12-13 老板令根治「窗口被布局记忆压小」：不再恢复/保存 win_geometry_hex
         # （ui_cache 里旧几何 837 高曾被还原导致内容被裁——0.0.17 起窗口几何=固定设计值）
@@ -1908,6 +1969,15 @@ class MainWindow(QMainWindow):
     def _pet_phase(self, phase):
         self._pet_notify("typing" if phase == "typing" else "think")
 
+    def _chat_model_changed(self, name):
+        """0.0.84 C3：模型选择落 ui_cache 新键 qt_chat_model（装机链整文件
+        快照→还原覆盖该键；不碰其余偏好）。"""
+        try:
+            self._cache["qt_chat_model"] = str(name)
+            save_cache(self._cache)
+        except Exception:
+            pass
+
     def _pet_chat_result(self, r):
         kind = (r or {}).get("kind")
         if kind == "reply":
@@ -2017,7 +2087,11 @@ class MainWindow(QMainWindow):
         cfg = self._cache.get("ds_warn_cfg") or {}
         for w in _bl.warn_checks(cfg, r["total"],
                                  today.get("consumed", 0)):
-            self._pet_notify("celebrate", w)
+            if getattr(self, "_pk", None):
+                self._pk.submit("balance", "提醒", w,
+                                dedup_key="balance:" + w[:20])
+            else:
+                self._pet_notify("celebrate", w)
 
     def _pet_warn_settings(self):
         """余额预警/预算阈值（桌宠右键进入；存 ui_cache ds_warn_cfg）。"""
@@ -2058,6 +2132,103 @@ class MainWindow(QMainWindow):
         okb.clicked.connect(_save)
         cancelb.clicked.connect(dlg.reject)
         dlg.exec()
+
+    def _chat_hitl_ask(self, req):
+        """0.0.76 工具高危确认：worker 问 → 主线程弹 HITL 卡（简单模式
+        True/False），结果经 _chat_page._hitl_resolve 回写（信号参数可能
+        被拷贝，不能依赖槽改原 dict）。"""
+        try:
+            import hitl as _hitl
+            ok = _hitl.ask_hitl(self, req.get("op_type", "写操作"),
+                                req.get("target", ""),
+                                req.get("consequence", ""), level="高")
+        except Exception:
+            ok = False
+        page = getattr(self, "_chat_page", None)
+        if page is not None and hasattr(page, "_hitl_resolve"):
+            page._hitl_resolve(ok)
+        else:
+            req["approved"] = bool(ok)
+            ev = req.get("event")
+            if ev is not None:
+                ev.set()
+
+    def _kb_toggle_from_pet(self):
+        """0.0.81 桌宠右键「启动知识库」：无窗口拉起 WeKnora-lite，等健康
+        ≤40 秒。已在跑则提示不重复起；Ollama 没跑也照起（检索不可用另报）。
+        后台线程执行（主线程不卡 40 秒）。"""
+        import threading as _th
+        import urllib.request as _ur
+
+        kb_dir = r"F:\Orangepi_number3\_tools\weknora"
+        kb_exe = os.path.join(kb_dir, "WeKnora-lite.exe")
+        kb_url = "http://127.0.0.1:8090/health"
+
+        def _work():
+            # 已在跑？
+            try:
+                _ur.urlopen(kb_url, timeout=3)
+                self._pet_notify("celebrate", "知识库已经在跑")
+                return
+            except Exception:
+                pass
+            if not os.path.isfile(kb_exe):
+                self._pet_notify("error", "知识库程序不存在")
+                return
+            # 无窗口拉起
+            logp = os.path.join(kb_dir, "pet_kb_start.log")
+            try:
+                lf = open(logp, "ab")
+            except Exception:
+                lf = subprocess.DEVNULL
+            try:
+                subprocess.Popen([kb_exe], cwd=kb_dir,
+                                 creationflags=0x08000000,
+                                 stdin=subprocess.DEVNULL,
+                                 stdout=lf, stderr=lf, close_fds=True)
+            except Exception as e:
+                self._pet_notify("error", "拉起失败：%s" % str(e)[:40])
+                return
+            finally:
+                try:
+                    if lf is not subprocess.DEVNULL:
+                        lf.close()
+                except Exception:
+                    pass
+            # 等健康 ≤40 秒
+            deadline = time.time() + 40.0
+            while time.time() < deadline:
+                try:
+                    _ur.urlopen(kb_url, timeout=2)
+                    self._pet_notify("celebrate", "知识库已启动")
+                    # Ollama 没跑提醒
+                    try:
+                        _ur.urlopen("http://127.0.0.1:11434/api/version",
+                                    timeout=3)
+                    except Exception:
+                        self._pet_notify("celebrate",
+                                         "知识库已启动但 Ollama 没跑，检索不可用")
+                    return
+                except Exception:
+                    time.sleep(0.5)
+            self._pet_notify("error", "等了 40 秒还没健康")
+
+        _th.Thread(target=_work, daemon=True).start()
+
+    def _chat_plan_confirm(self, steps, tools):
+        """0.0.81 EvoFlow①：Plan 确认（worker 问→主线程弹 QMessageBox）。
+        Yes=确认执行（调 page._plan_resolve(True)），No=取消。"""
+        from PySide6.QtWidgets import QMessageBox
+        step_text = "\n".join("  %d. %s" % (i + 1, s)
+                              for i, s in enumerate(steps or []))
+        reply = QMessageBox.question(
+            self, "执行计划确认",
+            "小橘要执行以下步骤：\n%s\n\n确认执行？" % (step_text or "(无步骤)"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        page = getattr(self, "_chat_page", None)
+        if page is not None and hasattr(page, "_plan_resolve"):
+            page._plan_resolve(reply == QMessageBox.StandardButton.Yes)
 
     def _pet_open_main(self, tab):
         """点桌宠＝呼出主窗并落到对应页（用户主动点击，允许激活）。"""
@@ -3555,11 +3726,17 @@ class MainWindow(QMainWindow):
         rv.addWidget(bar)
 
         # ---- 消息流（ChatPage 真链路：本地 Ollama+记忆召回+去网上查）----
-        self._chat_page = ChatPage(theme_name="dark")
+        # 0.0.84 C3：模型选择从 ui_cache qt_chat_model 恢复；变更即落盘
+        self._chat_page = ChatPage(
+            theme_name="dark",
+            model=(self._cache or {}).get("qt_chat_model"))
+        self._chat_page.model_changed.connect(self._chat_model_changed)
         # 0.0.69 桌宠状态联动：真实聊天信号 → 桌宠姿势（离屏无桌宠时空操作）
         self._chat_page.sent_sig.connect(lambda: self._pet_notify("think"))
         self._chat_page.phase_sig.connect(self._pet_phase)
         self._chat_page._done.connect(self._pet_chat_result)
+        self._chat_page._hitl_ask.connect(self._chat_hitl_ask)
+        self._chat_page.plan_confirm_sig.connect(self._chat_plan_confirm)
         if mode == "empty":
             self._chat_page.set_empty("还没聊过（空态演示）——在下面输入框说一句话试试")
         elif mode == "error":
@@ -4270,7 +4447,6 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, e):
         super().showEvent(e)
-
 
 
 
