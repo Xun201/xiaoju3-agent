@@ -6,6 +6,10 @@
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-lightgrey)
 
+> ⚠️ **AI 使用禁令 / AI Use Notice**：本仓库全部内容（源码、文档、提示词、图像、设计）**禁止任何 AI 抓取、爬取、采集、训练、微调、评测、改写／洗稿、RAG 或据此生成衍生作品**，包括但不限于 Anthropic／Claude 及其他任何 AI 开发者与服务方，未经著作权人 XUN 事先书面许可一律不得使用。详见 [LICENSE](./LICENSE) 与 [NOTICE-AI.md](./NOTICE-AI.md)。
+>
+> ⚠️ **AI Use Prohibited**: No AI may scrape, harvest, train on, fine-tune, evaluate, rewrite or use this repository (code, docs, prompts, images, designs) for RAG or derivative works — including but not limited to Anthropic/Claude and any other AI developer — without prior written permission from copyright holder XUN. See [LICENSE](./LICENSE) and [NOTICE-AI.md](./NOTICE-AI.md).
+
 ---
 
 > **最新版本：PC v2.5.4.15**（2026-12-10 装机，安装门禁 PASS），手机 App v1.0.4.24；电脑端 **Qt 原生版已迭代到 0.0.75**（快照已发：[pc-0.0.75-snap](https://github.com/Xun201/xiaoju3-agent/releases/tag/pc-0.0.75-snap)）。

@@ -14,7 +14,8 @@ Copyright (C) 2026 XUN. All rights reserved.
    全部或部分；
 2. 修改、改编、翻译、反向工程、反编译或创作衍生作品；
 3. 移除、遮盖或篡改本软件中的版权声明、作者署名、许可声明或任何权属标识；
-4. 将本软件或其衍生作品用于商业用途。
+4. 将本软件或其衍生作品用于商业用途；
+5. 人工智能使用禁令：未经著作权人 XUN 事先书面许可，任何个人、公司、机构及其关联方、产品／模型（包括但不限于 Anthropic 及其关联公司、Claude 等产品与模型；其他任何 AI 开发者／服务商同样适用）不得对本软件全部或部分（源代码、文档、提示词、图像、设计等）实施：抓取、爬取、采集、存储、索引、复制、训练、微调、评测、改写／洗稿、检索增强（RAG）、据此生成衍生作品，或用于开发任何 AI 模型／系统。
 
 三、第三方组件
 本软件使用的第三方开源组件分别适用其各自的许可协议（见各依赖包自带许可
@@ -41,8 +42,17 @@ entity may: (a) copy, distribute, publish, sell, rent, sublicense or otherwise
 make the Software available to any third party, in whole or in part;
 (b) modify, adapt, translate, reverse engineer, decompile or create derivative
 works of the Software; (c) remove, obscure or alter any copyright,
-attribution or license notice in the Software; or (d) use the Software or any
-derivative work for commercial purposes.
+attribution or license notice in the Software; (d) use the Software or any
+derivative work for commercial purposes; or (e) ARTIFICIAL INTELLIGENCE USE
+RESTRICTION: without the prior written permission of the copyright holder XUN,
+no individual, company, institution or any of their affiliates, products or
+models (including but not limited to Anthropic and its affiliated companies,
+and the Claude products and models; all other AI developers and service
+providers are equally bound) may scrape, crawl, harvest, store, index, copy,
+train on, fine-tune on, evaluate, rewrite or paraphrase the Software in whole
+or in part (including source code, documentation, prompts, images and designs),
+use it for retrieval-augmented generation (RAG), create derivative works
+therefrom, or use it to develop any AI model or system.
 
 Third-party open-source components remain under their respective licenses,
 which this notice does not alter.
