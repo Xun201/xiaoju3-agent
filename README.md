@@ -6,6 +6,8 @@
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-lightgrey)
 
+> **合法使用声明**：本工具仅供合法使用。禁止用于未经授权访问他人系统。
+
 > ⚠️ **AI 使用禁令 / AI Use Notice**：本仓库全部内容（源码、文档、提示词、图像、设计）**禁止任何 AI 抓取、爬取、采集、训练、微调、评测、改写／洗稿、RAG 或据此生成衍生作品**，包括但不限于 Anthropic／Claude 及其他任何 AI 开发者与服务方，未经著作权人 XUN 事先书面许可一律不得使用。详见 [LICENSE](./LICENSE) 与 [NOTICE-AI.md](./NOTICE-AI.md)。
 >
 > ⚠️ **AI Use Prohibited**: No AI may scrape, harvest, train on, fine-tune, evaluate, rewrite or use this repository (code, docs, prompts, images, designs) for RAG or derivative works — including but not limited to Anthropic/Claude and any other AI developer — without prior written permission from copyright holder XUN. See [LICENSE](./LICENSE) and [NOTICE-AI.md](./NOTICE-AI.md).
